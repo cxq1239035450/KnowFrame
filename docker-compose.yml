@@ -1,0 +1,41 @@
+# 本地开发依赖：PostgreSQL（含 pgvector）与 Redis
+name: knowframe
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: knowframe-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: knowframe
+      POSTGRES_PASSWORD: knowframe_dev
+      POSTGRES_DB: knowframe
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U knowframe -d knowframe']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: knowframe-redis
+    restart: unless-stopped
+    # BullMQ 依赖 Redis 持久化保证任务不丢失，且要求 noeviction
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:
+  redis_data:

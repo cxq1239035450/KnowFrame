@@ -1,0 +1,30 @@
+/* 全局样式：只放布局骨架，组件样式优先使用 Ant Design token */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+.app-layout {
+  min-height: 100%;
+}
+
+.app-sider {
+  border-inline-end: 1px solid rgba(5, 5, 5, 0.06);
+}
+
+.app-logo {
+  margin: 0 !important;
+  padding: 20px 24px 12px;
+}
+
+.app-content {
+  padding: 24px;
+  overflow: auto;
+}
+
+.pre-wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+}

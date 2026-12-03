@@ -1,0 +1,31 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node10",
+    "outDir": "./dist",
+    "baseUrl": "./",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "strictPropertyInitialization": false,
+    "incremental": true,
+    "types": ["node", "jest"],
+    "paths": {
+      "@common/*": ["src/common/*"],
+      "@configs/*": ["src/configs/*"],
+      "@decorators/*": ["src/common/decorators/*"],
+      "@dtos/*": ["src/common/dtos/*"],
+      "@enums/*": ["src/enums/*"],
+      "@exceptions/*": ["src/common/exceptions/*"],
+      "@filters/*": ["src/common/filters/*"],
+      "@guards/*": ["src/common/guards/*"],
+      "@integrations/*": ["src/integrations/*"],
+      "@interceptors/*": ["src/common/interceptors/*"],
+      "@middlewares/*": ["src/common/middlewares/*"],
+      "@modules/*": ["src/modules/*"],
+      "@pipes/*": ["src/common/pipes/*"],
+      "@utils/*": ["src/utils/*"]
+    }
+  },
+  "include": ["src", "jest.config.ts"]
+}
