@@ -20,7 +20,7 @@
 ```ts
 /**
  * @file 情报采集执行服务
- * @description 按任务关键词调用 crawler 接口采集资料，经清洗、去重、溯源后写入知识库，并发出采集完成事件。
+ * @description 按批次关键词调用 crawler 接口采集资料，经清洗、去重、溯源后写入情报资料；不直接写知识库，入库走审批。
  */
 ```
 
@@ -48,19 +48,20 @@
 
 | 模块 | 可以 import 的业务模块 |
 | --- | --- |
-| `orchestration` | `intel`、`knowledge`、`video` |
-| `intel` | `knowledge`（仅入库服务） |
+| `intel` | `knowledge`（仅入库审批服务 `KnowledgeCandidateService`，采集结果不直接入库） |
 | `knowledge` | 无 |
-| `video` | 无（所需资料由 `orchestration` 传入） |
+| `video` | `knowledge`（仅检索服务 `KnowledgeSearchService` 与入库审批服务 `KnowledgeCandidateService`） |
+| `home` | `intel`、`knowledge`、`video`（看板使用各模块的首页概览服务 `*OverviewService`；对话工具只使用各模块导出的业务服务，写操作按风险分级：L1 低风险任务在用户明确指令下执行，L2 审批入库、渲染、发布只生成待确认单，用户确认后才执行；不对外导出服务） |
 
 - 模块之间只能使用对方 Nest Module `exports` 的 Service 和对方公开的事件定义（`*.events.ts`），禁止 import 对方的 entity、repository 或内部文件。
-- 反方向的通知（采集完成、成片返回）通过领域事件（`@nestjs/event-emitter`）传递，不反向 import。
+- 写入知识库只能经过入库审批：业务模块提交候选，由 Agent 评估、人工在审批页通过（或在首页对话中确认 L2 审批待确认单）后才由 `knowledge` 写入条目。
+- 需要反方向通知时通过领域事件（`@nestjs/event-emitter`）传递，不反向 import。
 - 禁止使用 `forwardRef` 解决循环依赖；出现循环说明模块划分有问题，需要调整。
 - 业务模块禁止直接 import 外部厂商 SDK 或直接发起外部 HTTP 请求，必须通过接入层接口。
 
 ## 5. 接入层规范（apps/server/src/integrations）
 
-外部能力（`agent`、`llm`、`crawler`、`tts`、`video-gen`、`storage`）全部按“接口 + 适配器”的方式接入。
+外部能力（`agent`、`reviewer`、`llm`、`crawler`、`tts`、`video-gen`、`storage`、`wiki`）全部按“接口 + 适配器”的方式接入。
 
 ### 5.1 目录结构
 
@@ -92,19 +93,19 @@ integrations/
 export const AGENT_PORT = Symbol('AGENT_PORT')
 
 export interface AgentPort {
-  decomposeRequirement(input: DecomposeRequirementInput): Promise<TaskPlanStep[]>
+  collectIntel(input: CollectIntelInput): Promise<CollectIntelResult>
 }
 
-// modules/orchestration/intake/intake.service.ts
+// modules/intel/collectors/intel-collector.service.ts
 @Injectable()
-export class IntakeService {
+export class IntelCollectorService {
   constructor(@Inject(AGENT_PORT) private readonly agent: AgentPort) {}
 }
 ```
 
 ## 6. 对外 API 规范（供前端与外部 Agent 调用）
 
-- 所有接口挂在 `/api/v1` 下，路径用复数名词和 kebab-case，例如 `GET /api/v1/tasks/:id`、`GET /api/v1/knowledge-entries`。文档在 `/api/docs`。
+- 所有接口挂在 `/api/v1` 下，路径用复数名词和 kebab-case，例如 `GET /api/v1/intel-collections/:id`、`GET /api/v1/knowledge-entries`。文档在 `/api/docs`。
 - 每个 Controller 和 DTO 都要有 `@nestjs/swagger` 注解（`@ApiTags`、`@ApiOperation`、`@ApiOkResponse`），外部 Agent 依据 OpenAPI 文档接入。
 - 请求体与响应体的 schema 定义在 `packages/shared`，后端用 `nestjs-zod` 的 `createZodDto` 生成 DTO，由全局 `ZodValidationPipe` 校验。
 - 成功响应由 `TransformInterceptor` 统一包裹：`{ code: 200, msg, data, requestId }`。Controller 直接返回 `data`，不要自己包裹。
@@ -130,11 +131,11 @@ export class IntakeService {
 | --- | --- | --- |
 | 普通文件、目录 | kebab-case | `intel-pipeline.ts` |
 | Nest 文件 | kebab-case + 角色后缀 | `intel.module.ts`、`intel.controller.ts`、`intel.service.ts`、`intel.dto.ts`、`intel-item.entity.ts`、`intel.processor.ts`、`agent.port.ts`、`mock.adapter.ts` |
-| React 组件文件 | PascalCase | `TaskStatusTag.tsx` |
-| React Hook | `use` 开头的 camelCase | `useTaskList` |
+| React 组件文件 | PascalCase | `CollectionStatusTag.tsx` |
+| React Hook | `use` 开头的 camelCase | `useIntelCollections` |
 | 类、类型、Zod schema | PascalCase，schema 加 `Schema` 后缀，实体加 `Entity` 后缀 | `TaskSchema`、`TaskEntity` |
 | 函数、变量 | camelCase，函数以动词开头 | `collectCompetitors` |
-| 常量、注入 token | UPPER_SNAKE_CASE | `MAX_REWORK_ROUNDS`、`AGENT_PORT` |
+| 常量、注入 token | UPPER_SNAKE_CASE | `INTEL_MAX_KEYWORDS`、`AGENT_PORT` |
 | 数据库表、列 | snake_case，表名用复数 | `knowledge_versions.entry_id` |
 | 后端测试 | 放在模块的 `__test__/` 目录，`<被测文件>.spec.ts` | `intel/__test__/intel-pipeline.spec.ts` |
 | 前端测试 | 与被测文件同目录，`<被测文件>.test.ts(x)` | `lib/request.test.ts` |
@@ -177,8 +178,7 @@ src/
 - Controller 只负责 HTTP 层：接收参数、调用 Service、返回数据。
 - 实体只在本模块内使用，对外返回前用 mapper 显式转换为 shared 中的结构，禁止把实体直接返回给前端。
 - 配置通过 `ConfigService<Env, true>` 读取，启动时用 Zod 校验，缺失即报错退出；禁止在业务代码中直接读 `process.env`。
-- 长耗时任务异步执行，任务状态持久化；每个执行步骤必须**幂等**（同一输入重复执行不产生重复数据），使用确定性的幂等键（如队列 `jobId = <taskId>-produce-<round>`、知识条目 `sourceKey`），这是重试与恢复的前提。
-- 返工必须携带审核问题列表，返工轮数上限由 `MAX_REWORK_ROUNDS` 配置，超过上限转人工处理。
+- 长耗时任务异步执行，任务状态持久化；每个执行步骤必须**幂等**（同一输入重复执行不产生重复数据），使用确定性的幂等键（如队列 `jobId = <collectionId>-collect`、知识条目 `sourceKey`），这是重试与恢复的前提。
 - 状态流转使用条件更新（`UPDATE ... WHERE status = 当前状态`）或悲观锁，防止并发重复推进。
 
 ### 9.4 数据库（TypeORM + PostgreSQL）
@@ -195,7 +195,7 @@ src/
 - 队列名、任务名集中定义在 `enums/queue.enum.ts`。
 - 投递任务时必须指定确定性的 `jobId`（用 `-` 连接，BullMQ 不允许 `:`），相同步骤重复投递会被去重。
 - 处理器（`@Processor`）只注册在 `<模块>-worker.module.ts`，由 `WorkersModule` 汇总；API 进程是否同时消费由 `API_RUN_WORKERS` 控制，生产环境单独运行 worker。
-- 处理器失败时抛出错误交给 BullMQ 重试；重试耗尽后再发出失败事件，由编排模块处理任务状态。
+- 处理器失败时抛出错误交给 BullMQ 重试；重试耗尽后再把对应业务记录标记为失败。
 - 先提交状态变更，再投递队列任务。在事务中改状态时，必须等事务提交后再投递：worker 的回报是带前置状态的条件更新，提交前看不到新状态，回报会被丢弃。
 
 ## 10. 前端规范（apps/web）
@@ -206,11 +206,11 @@ src/
 src/
 ├── app/            # 根组件、路由、布局
 ├── pages/          # 路由页面，只做组合，可以组合多个 feature
-├── features/       # 按业务划分：tasks、intel、knowledge、video
-│   └── tasks/
-│       ├── api/tasks.api.ts   # 请求函数与 Query hooks
+├── features/       # 按业务划分：home、intel、knowledge、knowledge-approvals、video-analysis、video-studio
+│   └── intel/
+│       ├── api/intel.api.ts   # 请求函数与 Query hooks
 │       ├── components/
-│       └── task-status.ts     # 展示配置与纯函数
+│       └── intel-collection.ts # 展示配置与纯函数
 ├── components/     # 跨功能复用的通用组件
 ├── lib/            # 请求客户端、Query 客户端、格式化工具
 └── styles/
@@ -237,13 +237,13 @@ src/
 ## 12. 视频处理
 
 - FFmpeg 等外部命令只通过 video 模块内的封装调用，参数以数组传入，禁止拼接命令字符串。
-- 中间产物（分镜、镜头片段、音轨、字幕）按 `taskId` 和轮次组织存放，便于重试时复用。
+- 中间产物（参考图片、抽帧、成片）按所属记录 id（生成任务、渲染、分析）组织存放，便于重试时复用。
 - 媒体文件、模型权重等大文件不进 Git。
 - 质检必须输出结构化结果：分数 + 问题列表（问题类型、时间码、描述）。
 
 ## 13. 日志、配置与密钥
 
-- 后端使用 Nest `Logger` 输出结构化日志（对象），HTTP 日志带 `requestId`，任务相关日志带 `taskId`。
+- 后端使用 Nest `Logger` 输出结构化日志（对象），HTTP 日志带 `requestId`，队列任务相关日志带业务记录 id（如 `collectionId`、`generationId`）。
 - 日志中禁止输出密钥、令牌、Cookie 及用户隐私数据。
 - `apps/server/.env.example` 列出所需变量，真实的 `.env` 禁止提交。
 - 外部服务密钥只在后端读取，前端代码中不得出现任何密钥。
@@ -260,7 +260,7 @@ src/
 - 后端：Jest，Service 单元测试使用 mock 适配器和内存替身替代外部服务与数据库。
 - 前端：Vitest，纯函数与 hook 优先测试，接口请求使用 mock。
 - `packages/shared` 中的 schema 要有测试（Vitest），覆盖合法与非法样例。
-- 编排流程至少覆盖：正常完成、步骤失败后重试、审核不通过后返工、超过返工上限转人工。
+- 异步流程至少覆盖：正常完成、步骤失败后重试、重试耗尽后标记失败。
 
 ## 16. 提交前检查
 
@@ -278,8 +278,8 @@ pnpm build
 - 提交信息遵循 Conventional Commits，scope 使用模块名：
   - `feat(intel): 新增竞品采集`
   - `feat(integrations): 新增 mastra agent 适配器`
-  - `fix(web): 修复任务列表分页`
-  - `refactor(shared): 拆分任务 schema`
+  - `fix(web): 修复情报列表分页`
+  - `refactor(shared): 拆分情报 schema`
 - 一个提交只做一件事；改动接口或 schema 的提交需同时更新相关文档。
 
 ## 18. 文档同步

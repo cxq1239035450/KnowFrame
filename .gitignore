@@ -9,7 +9,8 @@ coverage/
 !.env.example
 
 # 本地运行产物
-storage/
+/storage/
+/apps/server/storage/
 logs/
 *.log
 
