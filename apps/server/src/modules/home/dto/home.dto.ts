@@ -1,0 +1,64 @@
+/**
+ * @file 首页 DTO
+ * @description 基于共享 schema 生成首页看板与 Agent 对话接口（看板查询、会话列表、会话详情、发送消息、记录建议操作执行状态、确认或取消待确认单）的请求与响应 DTO，用于参数校验与 OpenAPI 文档。
+ */
+import { createZodDto } from 'nestjs-zod'
+import { z } from 'zod'
+import {
+  ASSISTANT_MAX_ACTIONS,
+  AssistantConversationDetailSchema,
+  AssistantConversationListQuerySchema,
+  AssistantConversationSchema,
+  ConfirmAssistantToolCallRequestSchema,
+  DashboardQuerySchema,
+  DashboardSchema,
+  pageResultSchema,
+  RecordAssistantActionExecutionRequestSchema,
+  SendAssistantMessageRequestSchema,
+} from '@knowframe/shared'
+
+export const AssistantActionParamSchema = z.object({
+  id: z.uuid(),
+  actionIndex: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(ASSISTANT_MAX_ACTIONS - 1),
+})
+
+export const AssistantToolCallParamSchema = z.object({
+  id: z.uuid(),
+  toolCallId: z.string().min(1).max(120),
+})
+
+export class DashboardQueryDto extends createZodDto(DashboardQuerySchema) {}
+
+export class DashboardDto extends createZodDto(DashboardSchema) {}
+
+export class AssistantConversationListQueryDto extends createZodDto(
+  AssistantConversationListQuerySchema,
+) {}
+
+export class AssistantConversationPageDto extends createZodDto(
+  pageResultSchema(AssistantConversationSchema),
+) {}
+
+export class AssistantConversationDetailDto extends createZodDto(
+  AssistantConversationDetailSchema,
+) {}
+
+export class SendAssistantMessageRequestDto extends createZodDto(
+  SendAssistantMessageRequestSchema,
+) {}
+
+export class AssistantActionParamDto extends createZodDto(AssistantActionParamSchema) {}
+
+export class AssistantToolCallParamDto extends createZodDto(AssistantToolCallParamSchema) {}
+
+export class ConfirmAssistantToolCallRequestDto extends createZodDto(
+  ConfirmAssistantToolCallRequestSchema,
+) {}
+
+export class RecordAssistantActionExecutionRequestDto extends createZodDto(
+  RecordAssistantActionExecutionRequestSchema,
+) {}

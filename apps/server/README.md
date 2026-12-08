@@ -1,6 +1,6 @@
 # @knowframe/server — NestJS 后端
 
-提供 `/api/v1` REST API 和 OpenAPI 文档（`/api/docs`），承载全部业务逻辑。外部能力（Agent、大模型、TTS、视频生成、爬虫、存储）通过 `src/integrations` 中的接口接入，默认全部使用 mock 适配器。
+提供 `/api/v1` REST API 和 OpenAPI 文档（`/api/docs`），承载全部业务逻辑。外部能力（Agent、bot 校验、大模型、TTS、视频生成、爬虫、存储、发布、Wiki）通过 `src/integrations` 中的接口接入，默认全部使用 mock 适配器。
 
 ## 结构
 
@@ -11,23 +11,19 @@
 | `src/workers.module.ts` | 汇总各模块的队列处理器 |
 | `src/common` | `exceptions`、`filters`、`interceptors`、`middlewares`、`dtos`，以及 `modules/infra`（配置、TypeORM、BullMQ、事件）与 `modules/health` |
 | `src/configs` | 环境变量 Zod 校验、TypeORM 选项与 CLI 数据源、队列默认策略、Swagger |
-| `src/modules/orchestration` | ④ 任务编排：需求拆解、状态机调度、审核与返工 |
-| `src/modules/intel` | ① 情报中心：采集、清洗、去重、溯源标注 |
-| `src/modules/knowledge` | ② 知识库：入库、版本、语义检索 |
-| `src/modules/video` | ③ 生成视频：脚本分镜、镜头、配音、字幕、合成、质检 |
+| `src/modules/intel` | ① 情报中心：热点资讯采集（清洗、去重、溯源标注）、行业采集配置与爆款内容采集、用户画像推断、爆款规律总结、每日定时采集 |
+| `src/modules/knowledge` | ② 知识库：入库审批、入库、版本、语义检索 |
+| `src/modules/video` | ③ 生成视频：视频分析；视频工作室（脚本生成、ffmpeg/Remotion 渲染、评分、发布与数据同步） |
 | `src/integrations` | 外部能力接口与适配器 |
 | `src/migrations` | TypeORM 迁移（含 pgvector 扩展与 HNSW 索引） |
 
 ## 模块依赖
 
 ```text
-orchestration ──► intel ──► knowledge
-      │                        ▲
-      ├────────────────────────┘
-      └──► video
+intel ──► knowledge ◄── video
 ```
 
-反方向的结果回传通过领域事件完成，不反向 import。详见 `AGENTS.md` 第 4 节。
+intel 与 video 只使用 knowledge 导出的入库审批与检索服务，二者互不依赖。详见 `AGENTS.md` 第 4 节。
 
 ## 运行
 
