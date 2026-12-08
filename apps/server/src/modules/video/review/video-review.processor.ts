@@ -1,0 +1,66 @@
+/**
+ * @file 视频 bot 校验队列处理器
+ * @description 消费 video-review 队列，按任务名分派脚本校验与视频分析校验；校验在外部 bot 中执行，允许少量并发，与本机的渲染、抽帧队列互不阻塞。重试耗尽（或不可重试）后把对应校验标记为 failed。只在 worker 中注册。
+ */
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq'
+import { Logger } from '@nestjs/common'
+import { type Job, UnrecoverableError } from 'bullmq'
+import { JobName, QueueName } from '@enums/queue.enum'
+import { isFinalFailure, toQueueError } from '@utils/queue-error.util'
+import { VideoAnalysisReviewService } from '../analysis/video-analysis-review.service'
+import { VideoScriptReviewService } from '../studio/video-script-review.service'
+import { toErrorMessage } from '../studio/video-studio.jobs'
+import type {
+  AnalysisReviewJobData,
+  ScriptReviewJobData,
+  VideoReviewJobData,
+  VideoReviewJobResult,
+} from './video-review.jobs'
+
+export const VIDEO_REVIEW_CONCURRENCY = 2
+
+type ReviewJob = Job<VideoReviewJobData>
+
+const isScriptReview = (job: ReviewJob): job is Job<ScriptReviewJobData> =>
+  job.name === JobName.STUDIO_SCRIPT_REVIEW
+
+const isAnalysisReview = (job: ReviewJob): job is Job<AnalysisReviewJobData> =>
+  job.name === JobName.ANALYSIS_REVIEW
+
+@Processor(QueueName.VIDEO_REVIEW, { concurrency: VIDEO_REVIEW_CONCURRENCY })
+export class VideoReviewProcessor extends WorkerHost {
+  private readonly logger = new Logger(VideoReviewProcessor.name)
+
+  constructor(
+    private readonly scriptReview: VideoScriptReviewService,
+    private readonly analysisReview: VideoAnalysisReviewService,
+  ) {
+    super()
+  }
+
+  async process(job: ReviewJob): Promise<VideoReviewJobResult> {
+    const jobId = job.id ?? `${job.name}-${JSON.stringify(job.data)}`
+    try {
+      if (isScriptReview(job)) return await this.scriptReview.run(job.data, jobId)
+      if (isAnalysisReview(job)) return await this.analysisReview.run(job.data, jobId)
+    } catch (error) {
+      throw toQueueError(error)
+    }
+    throw new UnrecoverableError(`未知的 video-review 任务：${job.name}`)
+  }
+
+  @OnWorkerEvent('failed')
+  async onFailed(job: ReviewJob | undefined, error: Error): Promise<void> {
+    if (!job || !isFinalFailure(job, error)) return
+    try {
+      if (isScriptReview(job)) await this.scriptReview.markFailed(job.data, error)
+      else if (isAnalysisReview(job)) await this.analysisReview.markFailed(job.data, error)
+    } catch (bookkeeping) {
+      this.logger.error({
+        msg: '记录 bot 校验失败状态时出错',
+        jobId: job.id,
+        reason: toErrorMessage(bookkeeping),
+      })
+    }
+  }
+}
