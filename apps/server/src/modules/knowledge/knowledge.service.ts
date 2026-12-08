@@ -5,7 +5,12 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
-import type { KnowledgeEntry, KnowledgeListQuery, KnowledgeVersion, PageResult } from '@knowframe/shared'
+import type {
+  KnowledgeEntry,
+  KnowledgeListQuery,
+  KnowledgeVersion,
+  PageResult,
+} from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { KnowledgeEntryEntity } from './entities/knowledge-entry.entity'
@@ -34,7 +39,10 @@ export class KnowledgeService {
     if (!(await this.entryRepository.exists({ where: { id: entryId } }))) {
       throw BusinessException.notFound('知识条目', entryId)
     }
-    const versions = await this.versionRepository.find({ where: { entryId }, order: { version: 'DESC' } })
+    const versions = await this.versionRepository.find({
+      where: { entryId },
+      order: { version: 'DESC' },
+    })
     return versions.map(toKnowledgeVersionView)
   }
 }

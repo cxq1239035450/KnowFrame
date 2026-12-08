@@ -27,7 +27,11 @@ export class KnowledgeEntryEntity {
   category: string | null
 
   @Index({ unique: true })
-  @Column({ type: 'varchar', length: 128, comment: '幂等键：资料为 intel:<内容哈希>，作品为 task:<任务 id>' })
+  @Column({
+    type: 'varchar',
+    length: 128,
+    comment: '幂等键：资料为 intel:<内容哈希>，作品为 task:<任务 id>',
+  })
   sourceKey: string
 
   @Column({ type: 'int', default: 1, comment: '当前生效的版本号' })

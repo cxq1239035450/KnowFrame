@@ -26,10 +26,19 @@ export class KnowledgeVersionEntity {
   @Column({ type: 'text', nullable: true, comment: '来源地址' })
   sourceUrl: string | null
 
-  @Column({ type: 'jsonb', nullable: true, comment: '元数据：资料的溯源信息，或作品的任务、引用与审核信息' })
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    comment: '元数据：资料的溯源信息，或作品的任务、引用与审核信息',
+  })
   metadata: Record<string, unknown> | null
 
-  @Column({ type: 'vector', length: EMBEDDING_DIMENSIONS, select: false, comment: '正文向量，用于语义检索' })
+  @Column({
+    type: 'vector',
+    length: EMBEDDING_DIMENSIONS,
+    select: false,
+    comment: '正文向量，用于语义检索',
+  })
   embedding: number[]
 
   @CreateDateColumn({ type: 'timestamptz', comment: '创建时间' })

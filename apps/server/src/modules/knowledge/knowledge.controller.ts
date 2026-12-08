@@ -4,7 +4,12 @@
  */
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common'
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
-import type { KnowledgeEntry, KnowledgeSearchHit, KnowledgeVersion, PageResult } from '@knowframe/shared'
+import type {
+  KnowledgeEntry,
+  KnowledgeSearchHit,
+  KnowledgeVersion,
+  PageResult,
+} from '@knowframe/shared'
 import { IdParamDto } from '@dtos/id-param.dto'
 import {
   KnowledgeEntryPageDto,
