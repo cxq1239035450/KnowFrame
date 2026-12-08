@@ -11,7 +11,9 @@ export const SWAGGER_PATH = 'api/docs'
 export function setupSwagger(app: INestApplication): void {
   const options = new DocumentBuilder()
     .setTitle('KnowFrame API')
-    .setDescription('情报采集、知识库、视频生产与任务编排接口。所有响应统一包裹为 { code, msg, data, requestId }。')
+    .setDescription(
+      '情报中心、知识库与入库审批、视频分析、视频生成与发布接口。所有响应统一包裹为 { code, msg, data, requestId }。',
+    )
     .setVersion('1.0.0')
     .build()
   const document = cleanupOpenApiDoc(SwaggerModule.createDocument(app, options))

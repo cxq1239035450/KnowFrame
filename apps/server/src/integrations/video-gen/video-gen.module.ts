@@ -1,6 +1,6 @@
 /**
  * @file 视频生成能力模块
- * @description 根据 VIDEO_GEN_PROVIDER 选择适配器并以 VIDEO_GEN_PORT 导出。
+ * @description 根据 VIDEO_GEN_PROVIDER 选择适配器并以 VIDEO_GEN_PORT 导出。当前没有业务模块 import 本模块，保留供后续接入视频生成模型使用。
  */
 import { Module } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'

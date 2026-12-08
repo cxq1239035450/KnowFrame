@@ -1,18 +1,447 @@
 /**
  * @file Agent mock 适配器
- * @description 不调用外部服务，按固定流程（采集 → 检索 → 制作 → 审核）生成计划，用于本地开发与测试。
+ * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、分镜三个维度与 11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）。用于本地开发与测试。
  */
-import { TaskStepType, type TaskPlanStep } from '@knowframe/shared'
-import type { AgentPort, DecomposeRequirementInput } from '../agent.port'
+import { createHash } from 'crypto'
+import { mkdir, writeFile } from 'fs/promises'
+import { dirname } from 'path'
+import {
+  AssistantActionType,
+  detectSocialPlacement,
+  IntelSourceType,
+  KnowledgeAssessmentRecommendation,
+  PersonaConfidence,
+  SOCIAL_PLACEMENT_PLATFORM,
+  SocialPlacement,
+  SocialPlatform,
+  SocialVideoSource,
+} from '@knowframe/shared'
+import type { EngineInfo } from '../../integration.types'
+import { planMockToolCalls } from '../../mock-tool-planner'
+import type {
+  AgentCapability,
+  AgentPort,
+  AnalyzeVideoInput,
+  AssessKnowledgeInput,
+  AssessKnowledgeResult,
+  AuthorVideoCompositionInput,
+  CollectIntelInput,
+  CollectIntelResult,
+  DraftVideoScriptInput,
+  DraftVideoScriptResult,
+  StructuredOutputResult,
+  StructuredTaskInput,
+} from '../agent.port'
+
+const digestOf = (text: string): string =>
+  createHash('sha256').update(text).digest('hex').slice(0, 8)
+
+const MOCK_PLACEMENT_URLS: Record<SocialPlacement, (id: string) => string> = {
+  [SocialPlacement.YOUTUBE_SHORTS]: id => `https://www.youtube.com/shorts/${id}`,
+  [SocialPlacement.YOUTUBE_VIDEO]: id => `https://www.youtube.com/watch?v=${id}`,
+  // TikTok 视频 id 是纯数字
+  [SocialPlacement.TIKTOK_FEED]: id => `https://www.tiktok.com/@mock/video/${parseInt(id, 16)}`,
+  [SocialPlacement.INSTAGRAM_REELS]: id => `https://www.instagram.com/reel/${id}/`,
+  [SocialPlacement.INSTAGRAM_POST]: id => `https://www.instagram.com/p/${id}/`,
+  [SocialPlacement.FACEBOOK_REELS]: id => `https://www.facebook.com/reel/${id}`,
+  [SocialPlacement.FACEBOOK_VIDEO]: id => `https://www.facebook.com/watch/?v=${id}`,
+}
+
+/** 图文帖没有时长 */
+const MOCK_DURATIONS: Record<SocialPlacement, number | null> = {
+  [SocialPlacement.YOUTUBE_SHORTS]: 30,
+  [SocialPlacement.YOUTUBE_VIDEO]: 480,
+  [SocialPlacement.TIKTOK_FEED]: 20,
+  [SocialPlacement.INSTAGRAM_REELS]: 15,
+  [SocialPlacement.INSTAGRAM_POST]: null,
+  [SocialPlacement.FACEBOOK_REELS]: 20,
+  [SocialPlacement.FACEBOOK_VIDEO]: 180,
+}
+
+const MOCK_CONTENT_TAGS = [
+  '产品测评',
+  '使用前后对比',
+  '居家场景',
+  '性价比',
+  '痛点直击',
+  '结果前置钩子',
+  '真人出镜',
+  '竖屏特写',
+  '轻松幽默',
+  '真实分享',
+  '生活技巧',
+]
+
+const MOCK_ANALYSIS_TAGS = [
+  '日用好物',
+  '痛点引入',
+  '提问式开场',
+  '大字幕',
+  '真人演示',
+  '产品特写',
+  '快节奏剪辑',
+  '竖屏',
+  '年轻用户',
+  '一键操作',
+  '行动引导',
+]
+
+const MOCK_ACCOUNT_URLS: Record<SocialPlatform, string> = {
+  [SocialPlatform.TIKTOK]: 'https://www.tiktok.com/@mock',
+  [SocialPlatform.YOUTUBE]: 'https://www.youtube.com/@mock',
+  [SocialPlatform.FACEBOOK]: 'https://www.facebook.com/mock',
+  [SocialPlatform.INSTAGRAM]: 'https://www.instagram.com/mock/',
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isSocialPlacement = (value: string): value is SocialPlacement => value in MOCK_PLACEMENT_URLS
+
+/** 读取 JSON Schema 中某个属性路径上的 enum 取值 */
+function schemaNodeAt(schema: unknown, path: readonly string[]): Record<string, unknown> | null {
+  let node: unknown = schema
+  for (const key of path) node = isRecord(node) ? node[key] : undefined
+  return isRecord(node) ? node : null
+}
+
+export function schemaEnumAt(schema: unknown, path: readonly string[]): string[] {
+  const values = schemaNodeAt(schema, path)?.enum
+  return Array.isArray(values) ? values.filter((v): v is string => typeof v === 'string') : []
+}
+
+/** 读取 brief.json 中的 title 与 shots，按时间轴显示字幕的最小 Remotion 组件 */
+const MOCK_COMPOSITION = `import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
+
+type Shot = { startSec: number; endSec: number; visual: string; caption: string }
+type Props = { title: string; shots: Shot[] }
+
+const Caption = ({ text }: { text: string }) => {
+  const frame = useCurrentFrame()
+  const opacity = interpolate(frame, [0, 10], [0, 1], { extrapolateRight: 'clamp' })
+  return (
+    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', padding: 80 }}>
+      <div style={{ opacity, color: 'white', fontSize: 56, fontWeight: 700, textAlign: 'center' }}>{text}</div>
+    </AbsoluteFill>
+  )
+}
+
+export const Video = ({ title, shots }: Props) => {
+  const { fps } = useVideoConfig()
+  return (
+    <AbsoluteFill style={{ background: 'linear-gradient(160deg, #1e3a8a, #7c3aed)' }}>
+      {shots.map((shot, index) => (
+        <Sequence
+          key={index}
+          from={Math.round(shot.startSec * fps)}
+          durationInFrames={Math.max(1, Math.round((shot.endSec - shot.startSec) * fps))}
+        >
+          <Caption text={shot.caption || title} />
+        </Sequence>
+      ))}
+    </AbsoluteFill>
+  )
+}
+`
 
 export class MockAgentAdapter implements AgentPort {
-  async decomposeRequirement(input: DecomposeRequirementInput): Promise<TaskPlanStep[]> {
-    const keywords = input.keywords.join('、')
-    return [
-      { type: TaskStepType.COLLECT, description: `采集与「${keywords}」相关的行业、竞品与参考内容` },
-      { type: TaskStepType.RETRIEVE, description: '从知识库检索产品资料、可用素材与历史经验' },
-      { type: TaskStepType.PRODUCE, description: `根据需求制作视频：${input.title}` },
-      { type: TaskStepType.REVIEW, description: '汇总成片、评分与问题，提交人工审核' },
-    ]
+  readonly engine: EngineInfo = { id: 'mock', label: '本地模拟 Agent（确定性输出）' }
+
+  engineOf(_capability: AgentCapability): EngineInfo {
+    return this.engine
+  }
+
+  async draftVideoScript(input: DraftVideoScriptInput): Promise<DraftVideoScriptResult> {
+    const digest = digestOf(input.prompt)
+    // 分段时长由调用方按设定时长规范化，这里只给出相对顺序
+    return {
+      draft: {
+        title: `模拟脚本 ${digest}`,
+        imageDescription: input.image ? `参考图片（${input.image.extension}）` : '',
+        script: `0–1 秒：开场钩子\n1–2 秒：核心卖点\n2–3 秒：行动引导（${digest}）`,
+        shots: [
+          { startSec: 0, endSec: 1, visual: '主体特写，镜头缓慢推进', caption: '开场钩子' },
+          { startSec: 1, endSec: 2, visual: '展示核心卖点', caption: '核心卖点' },
+          { startSec: 2, endSec: 3, visual: '品牌收尾画面', caption: '立即了解' },
+        ],
+        videoPrompt: `Close-up product shot, slow push-in, soft light, mock ${digest}`,
+        negativePrompt: 'blurry, watermark',
+        publishCopy: `模拟发布文案：开场钩子、核心卖点、行动引导（${digest}）`,
+        hashtags: ['#mock', `#mock${digest}`],
+        creativeBasis: {
+          hookPattern: '痛点提问',
+          rationale: `模拟创作依据（${digest}）`,
+          // 只引用提示词中实际出现的资料编号，便于端到端检查引用链路
+          refs: ['P1', 'T1', 'K1'].filter(ref => input.prompt.includes(`[${ref}]`)),
+        },
+      },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  async authorVideoComposition(input: AuthorVideoCompositionInput): Promise<void> {
+    await mkdir(dirname(input.targetFile), { recursive: true })
+    await writeFile(input.targetFile, MOCK_COMPOSITION, 'utf8')
+  }
+
+  async collectIntel(input: CollectIntelInput): Promise<CollectIntelResult> {
+    const digest = digestOf(input.prompt)
+    const types = Object.values(IntelSourceType)
+    const documents = types.slice(0, Math.max(1, input.maxItems)).map((sourceType, index) => ({
+      url: `https://example.com/mock/${digest}/${sourceType}`,
+      sourceName: '模拟来源',
+      title: `模拟资料 ${digest}-${index + 1}`,
+      content: `这是 mock Agent 按采集要求（${digest}）生成的第 ${index + 1} 篇${sourceType}资料正文。`,
+      sourceType,
+      publishedAt: '2026-01-01T00:00:00.000Z',
+    }))
+    return { documents, engine: this.engine.id, durationMs: 0 }
+  }
+
+  async analyzeVideo(input: AnalyzeVideoInput): Promise<StructuredOutputResult> {
+    const digest = digestOf(input.prompt)
+    return {
+      output: {
+        summary: `模拟分析 ${digest}：共查看 ${input.frames.length} 张关键帧`,
+        product: {
+          present: true,
+          name: '模拟产品',
+          category: '日用小家电',
+          sellingPoints: ['一键操作', '小巧便携'],
+          presentation: '第 3 秒起真人手持演示核心功能',
+          scenarios: '居家与办公桌面',
+          audience: '短视频平台的年轻用户',
+        },
+        script: {
+          theme: '用一个日常痛点引出产品',
+          hook: { description: '开场直接抛出问题', techniques: ['提问式开场', '大字幕'] },
+          structure: [
+            { startSec: 0, endSec: 3, purpose: '开场钩子', description: '提出痛点' },
+            { startSec: 3, endSec: 8, purpose: '卖点', description: '展示核心功能' },
+            { startSec: 8, endSec: 10, purpose: '行动引导', description: '引导关注' },
+          ],
+          copywriting: '短句口播，先问后答（根据字幕推断）',
+          callToAction: '关注账号了解更多',
+        },
+        storyboard: {
+          shots: [
+            {
+              startSec: 0,
+              endSec: 3,
+              shotSize: '近景',
+              camera: '固定',
+              visual: '人物皱眉面对问题',
+              caption: '你是不是也遇到过？',
+              transition: '硬切',
+            },
+            {
+              startSec: 3,
+              endSec: 8,
+              shotSize: '特写',
+              camera: '推',
+              visual: '手持产品演示功能',
+              caption: '一键搞定',
+              transition: '硬切',
+            },
+            {
+              startSec: 8,
+              endSec: 10,
+              shotSize: '中景',
+              camera: '固定',
+              visual: '人物面对镜头微笑',
+              caption: '关注我',
+              transition: null,
+            },
+          ],
+          style: '竖屏、主体居中、字幕在上方安全区',
+          audio: '轻快背景音乐配口播',
+          pacing: '平均 2–3 秒一个镜头',
+        },
+        tags: MOCK_ANALYSIS_TAGS,
+        takeaways: ['前 3 秒抛出问题', '字幕放在安全区'],
+        risks: [],
+      },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  async assessKnowledgeCandidate(input: AssessKnowledgeInput): Promise<AssessKnowledgeResult> {
+    const digest = digestOf(input.prompt)
+    const score = 60 + (parseInt(digest.slice(0, 2), 16) % 40)
+    return {
+      recommendation: KnowledgeAssessmentRecommendation.ACCEPT,
+      score,
+      reasons: [`mock 评估（${digest}）：内容完整、来源可追溯`],
+      suggestedTitle: null,
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  /** 每个版位（取自 schema 中 placement 的 enum）一条内容，链接符合该版位的形态，部分互动数据为 null */
+  async collectSocialVideos(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    const item = ['properties', 'videos', 'items', 'properties']
+    const placements = schemaEnumAt(input.outputSchema, [...item, 'placement']).filter(
+      isSocialPlacement,
+    )
+    const videos = placements.map(placement => {
+      const digest = digestOf(`${input.prompt}|${placement}`)
+      const platform = SOCIAL_PLACEMENT_PLATFORM[placement]
+      return {
+        placement,
+        url: MOCK_PLACEMENT_URLS[placement](digest),
+        accountName: `mock_${platform}`,
+        accountUrl: MOCK_ACCOUNT_URLS[platform],
+        title: `模拟爆款内容 ${digest}`,
+        description: `mock Agent 为 ${placement} 生成的爆款内容（${digest}）`,
+        publishedAt: '2026-01-01T00:00:00.000Z',
+        durationSec: MOCK_DURATIONS[placement],
+        hookSummary: `开头 3 秒直接展示使用前后对比（${placement}）`,
+        hashtags: ['#mock', `#${platform}`],
+        contentTags: MOCK_CONTENT_TAGS,
+        views: 1000 + parseInt(digest.slice(0, 4), 16),
+        likes: 100 + parseInt(digest.slice(4, 6), 16),
+        comments: null,
+        shares: null,
+        sampleComments: ['模拟评论：看起来不错', '模拟评论：哪里可以买到？'],
+        popularityReason: '模拟原因：开头直接展示产品效果',
+        dataSource: SocialVideoSource.SEARCH,
+      }
+    })
+    return { output: { videos }, engine: this.engine.id, durationMs: 0 }
+  }
+
+  /** 依据取自 JSON Schema 中允许的内容链接，按首条链接识别版位，置信度固定为 low */
+  async inferAudiencePersona(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    const digest = digestOf(input.prompt)
+    const urls = schemaEnumAt(input.outputSchema, [
+      'properties',
+      'evidence',
+      'items',
+      'properties',
+      'url',
+    ])
+    const placement = (urls[0] && detectSocialPlacement(urls[0])) ?? '未知版位'
+    return {
+      output: {
+        summary: `模拟用户画像（${placement}，${digest}）：关注产品效果与价格的年轻用户`,
+        ageRange: '18–34 岁（推断）',
+        genderSkew: '无法判断',
+        regions: [],
+        languages: ['英语'],
+        interests: ['产品测评', '生活方式'],
+        painPoints: ['担心价格偏高'],
+        contentPreferences: ['开头直接展示效果的短视频'],
+        hookPatterns: [`${placement}：开头直接展示使用效果`],
+        pacingPreferences: [`${placement}：节奏紧凑，2–3 秒一个画面`],
+        tone: '轻松、真实',
+        confidence: PersonaConfidence.LOW,
+        evidence: urls.slice(0, 3).map(url => ({ url, note: '模拟依据：评论多在询问价格' })),
+        caveats: ['mock 输出，仅用于本地开发'],
+      },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  /** 依据与版位说明取自 JSON Schema 中允许的内容链接与版位 */
+  async summarizeSocialTrends(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    const digest = digestOf(input.prompt)
+    const urls = schemaEnumAt(input.outputSchema, [
+      'properties',
+      'evidence',
+      'items',
+      'properties',
+      'url',
+    ])
+    const placements = schemaEnumAt(input.outputSchema, [
+      'properties',
+      'placementNotes',
+      'items',
+      'properties',
+      'placement',
+    ])
+    return {
+      output: {
+        summary: `模拟爆款规律总结（${digest}）：效果对比与真实测评类内容表现最好`,
+        topicDirections: ['使用前后对比', '真实测评'],
+        hookPatterns: ['开头 3 秒展示结果画面'],
+        copywritingTips: ['标题直接写出痛点'],
+        hashtagSuggestions: ['#mock'],
+        postingTimeObservations: ['模拟观察：晚间发布的内容互动更高'],
+        placementNotes: placements.map(placement => ({
+          placement,
+          note: `模拟说明：${placement} 以短平快的效果展示为主`,
+        })),
+        evidence: urls.slice(0, 3).map(url => ({ url, note: '模拟依据：效果对比带来高互动' })),
+        caveats: ['mock 输出，仅用于本地开发'],
+        confidence: PersonaConfidence.LOW,
+      },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  /**
+   * 首页助手的结构化工具循环：可调用的工具取自 JSON Schema 中 toolCalls.items.properties.name 的 enum（maxItems 为 0 表示本步不能再调用工具），
+   * 已完成的步数与已调用的工具从提示词中的“【第 N 步】”“【工具结果】name”标记识别，按问题关键词确定性地选择工具；不再调用工具时给出固定说明与一条跳转建议（功能页取自 section 的 enum）。
+   */
+  async answerAssistant(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    const question = /## 用户的问题\n([\s\S]*?)(?:\n\n|$)/.exec(input.prompt)?.[1]?.trim() ?? ''
+    const toolCallsSchema = schemaNodeAt(input.outputSchema, ['properties', 'toolCalls'])
+    const available =
+      toolCallsSchema?.maxItems === 0
+        ? []
+        : schemaEnumAt(input.outputSchema, [
+            'properties',
+            'toolCalls',
+            'items',
+            'properties',
+            'name',
+          ])
+    const called = [...input.prompt.matchAll(/【工具结果】([a-z_]+)/g)].map(match => match[1] ?? '')
+    const planned = planMockToolCalls({
+      question,
+      completedSteps: [...input.prompt.matchAll(/【第 \d+ 步】/g)].length,
+      available: new Set(available),
+      called: new Set(called),
+    })
+    if (planned.length > 0) {
+      return {
+        output: {
+          reply: '',
+          toolCalls: planned.map(call => ({ name: call.name, arguments: JSON.stringify(call.args) })),
+          actions: [],
+        },
+        engine: this.engine.id,
+        durationMs: 0,
+      }
+    }
+
+    const [section] = schemaEnumAt(input.outputSchema, [
+      'properties',
+      'actions',
+      'items',
+      'properties',
+      'section',
+    ])
+    const digest = digestOf(question)
+    const reply =
+      called.length > 0
+        ? `这是本地模拟 Agent 的回答（${digest}）：已依次调用 ${called.join(' → ')}，结果见上方工具轨迹；需要确认的操作请点击卡片或回复“确认执行”。`
+        : `这是本地模拟 Agent 的回答（${digest}）。我已完成看板数据、Bot 评分表健康度与双审一致性的检查；配置 AGENT_PROVIDER=mastra 后可获得真实诊断与推理。`
+    return {
+      output: {
+        reply,
+        toolCalls: [],
+        actions: section
+          ? [{ type: AssistantActionType.NAVIGATE, section, label: '查看相关页面' }]
+          : [],
+      },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
   }
 }

@@ -1,18 +1,154 @@
 /**
  * @file Agent 能力接口
- * @description 定义需求拆解等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入。
+ * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估与首页助手问答等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
  */
-import type { TaskPlanStep } from '@knowframe/shared'
+import type { IntelSourceType, KnowledgeAssessmentRecommendation } from '@knowframe/shared'
+import type { EngineInfo, ImageAsset } from '../integration.types'
 
 export const AGENT_PORT = Symbol('AGENT_PORT')
 
-export interface DecomposeRequirementInput {
+export interface DraftVideoScriptInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  prompt: string
+  /** 返回结果必须符合的 JSON Schema */
+  outputSchema: Record<string, unknown>
+  /** 参考图片，Agent 需要查看它再写脚本 */
+  image?: ImageAsset
+  timeoutMs: number
+}
+
+export interface DraftVideoScriptResult {
+  /** Agent 返回的结构化草稿，未经业务规范化，由调用方校验 */
+  draft: Record<string, unknown>
+  engine: string
+  durationMs: number
+}
+
+export interface AuthorVideoCompositionInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行 */
+  idempotencyKey: string
+  prompt: string
+  /** Agent 的工作目录（Remotion 项目根目录） */
+  workspaceDir: string
+  /** Agent 必须写出的主组件文件（绝对路径，位于 workspaceDir 内） */
+  targetFile: string
+  timeoutMs: number
+}
+
+/** Agent 能力，每项能力可配置不同的执行引擎 */
+export const AgentCapability = {
+  VIDEO_SCRIPT: 'video-script',
+  VIDEO_COMPOSITION: 'video-composition',
+  INTEL_COLLECT: 'intel-collect',
+  VIDEO_ANALYSIS: 'video-analysis',
+  KNOWLEDGE_ASSESS: 'knowledge-assess',
+  /** 联网搜索各社媒版位的爆款内容 */
+  INTEL_SOCIAL: 'intel-social',
+  /** 根据某个版位爆款内容的评论与互动推断用户画像 */
+  AUDIENCE_PERSONA: 'audience-persona',
+  /** 总结一个采集批次爆款内容的共性规律 */
+  INTEL_SOCIAL_SUMMARY: 'intel-social-summary',
+  /** 首页助手：依据看板数据与知识库回答用户问题 */
+  ASSISTANT_CHAT: 'assistant-chat',
+} as const
+export type AgentCapability = (typeof AgentCapability)[keyof typeof AgentCapability]
+
+export interface CollectIntelInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  /** 采集要求（关键词、来源类型、筛选标准），由情报模块组织；返回格式由适配器约束 */
+  prompt: string
+  /** 最多返回的资料数，超出部分由适配器截断 */
+  maxItems: number
+  timeoutMs: number
+}
+
+/** Agent 采集到的一篇资料 */
+export interface CollectedIntelDocument {
+  url: string
+  sourceName: string
   title: string
-  requirement: string
-  keywords: string[]
+  /** 正文（纯文本或 Markdown），由情报管线清洗 */
+  content: string
+  sourceType: IntelSourceType
+  /** ISO 8601，未知时为 null */
+  publishedAt: string | null
+}
+
+export interface CollectIntelResult {
+  documents: CollectedIntelDocument[]
+  engine: string
+  durationMs: number
+}
+
+export interface AnalyzeVideoInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  prompt: string
+  /** 返回结果必须符合的 JSON Schema */
+  outputSchema: Record<string, unknown>
+  /** 按时间顺序抽取的关键帧，提示词中说明各帧对应的时间点 */
+  frames: ImageAsset[]
+  timeoutMs: number
+}
+
+/** 联网执行、返回结构化结果的 Agent 任务；提示词与 JSON Schema 由业务模块组织，结果由业务模块校验 */
+export interface StructuredTaskInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  prompt: string
+  /** 返回结果必须符合的 JSON Schema（需满足 codex 的严格结构化输出规则） */
+  outputSchema: Record<string, unknown>
+  timeoutMs: number
+}
+
+export interface StructuredOutputResult {
+  /** Agent 返回的结构化结果，未经业务校验，由调用方校验 */
+  output: Record<string, unknown>
+  engine: string
+  durationMs: number
+}
+
+export interface AssessKnowledgeInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  /** 待入库的内容、来源与 bot 评分表，由知识库模块组织；返回格式由适配器约束 */
+  prompt: string
+  timeoutMs: number
+}
+
+export interface AssessKnowledgeResult {
+  recommendation: KnowledgeAssessmentRecommendation
+  /** 入库价值，0–100 */
+  score: number
+  reasons: string[]
+  suggestedTitle: string | null
+  engine: string
+  durationMs: number
 }
 
 export interface AgentPort {
-  /** 把用户需求拆解为有序的执行计划 */
-  decomposeRequirement(input: DecomposeRequirementInput): Promise<TaskPlanStep[]>
+  /** 当前使用的 Agent 服务 */
+  readonly engine: EngineInfo
+  /** 某项能力实际使用的执行引擎 */
+  engineOf(capability: AgentCapability): EngineInfo
+  /** 根据提示词（和参考图片）编写短视频脚本，返回符合 outputSchema 的结构化结果 */
+  draftVideoScript(input: DraftVideoScriptInput): Promise<DraftVideoScriptResult>
+  /** 在 Remotion 项目中编写画面代码，完成后 targetFile 必须存在 */
+  authorVideoComposition(input: AuthorVideoCompositionInput): Promise<void>
+  /** 按要求上网搜索并抓取资料，返回带来源的文档 */
+  collectIntel(input: CollectIntelInput): Promise<CollectIntelResult>
+  /** 查看关键帧与视频信息，返回符合 outputSchema 的分析结果 */
+  analyzeVideo(input: AnalyzeVideoInput): Promise<StructuredOutputResult>
+  /** 评估一条内容是否值得写入知识库 */
+  assessKnowledgeCandidate(input: AssessKnowledgeInput): Promise<AssessKnowledgeResult>
+  /** 联网搜索行业关键词与 Hashtag 在各版位的爆款内容，返回符合 outputSchema 的结果 */
+  collectSocialVideos(input: StructuredTaskInput): Promise<StructuredOutputResult>
+  /** 根据给定版位的爆款内容（可打开链接查看更多评论）推断用户画像，返回符合 outputSchema 的结果 */
+  inferAudiencePersona(input: StructuredTaskInput): Promise<StructuredOutputResult>
+  /** 根据一个采集批次的爆款内容总结选题、钩子、文案与发布规律，返回符合 outputSchema 的结果 */
+  summarizeSocialTrends(input: StructuredTaskInput): Promise<StructuredOutputResult>
+  /** 首页助手多步工具循环中的一步：依据提示词中的业务上下文与之前步骤的工具结果，给出回答或要调用的工具（自身只读，不联网、不改文件；工具由后端执行），返回符合 outputSchema 的结果 */
+  answerAssistant(input: StructuredTaskInput): Promise<StructuredOutputResult>
 }

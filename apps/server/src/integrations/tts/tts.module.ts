@@ -1,6 +1,6 @@
 /**
  * @file 配音能力模块
- * @description 根据 TTS_PROVIDER 选择适配器并以 TTS_PORT 导出。
+ * @description 根据 TTS_PROVIDER 选择适配器并以 TTS_PORT 导出。当前没有业务模块 import 本模块，保留供后续自动配音使用。
  */
 import { Module } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
