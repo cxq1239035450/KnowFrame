@@ -1,0 +1,136 @@
+/**
+ * @file 行业采集配置表单转换与校验
+ * @description 行业采集配置与编辑表单之间的转换（语言 null 对应“不限”）、把表单转换为新增 / 修改请求体并给出中文校验提示（至少一个关键词或 Hashtag、Hashtag 规范化、至少一个版位），以及选中某个配置后预填手动采集表单的检索参数；纯函数。
+ */
+import {
+  ALL_SOCIAL_PLACEMENTS,
+  type CreateIntelTopicRequest,
+  CreateIntelTopicRequestSchema,
+  INTEL_TOPIC_MAX_HASHTAGS,
+  INTEL_TOPIC_MAX_KEYWORDS,
+  type IntelTopic,
+  type OutputLanguage,
+  PublishMarket,
+  type SocialPlacement,
+  type UpdateIntelTopicRequest,
+  UpdateIntelTopicRequestSchema,
+} from '@knowframe/shared'
+import type { z } from 'zod'
+import { buildSearchTerms } from './search-terms'
+import {
+  ANY_LANGUAGE,
+  fromLanguageChoice,
+  type LanguageChoice,
+  toLanguageChoice,
+} from './social-labels'
+
+export interface IntelTopicFormValues {
+  name: string
+  keywords: string[]
+  hashtags: string[]
+  placements: SocialPlacement[]
+  market: PublishMarket
+  language: LanguageChoice
+  enabled: boolean
+}
+
+export const EMPTY_INTEL_TOPIC_FORM: IntelTopicFormValues = {
+  name: '',
+  keywords: [],
+  hashtags: [],
+  placements: [...ALL_SOCIAL_PLACEMENTS],
+  market: PublishMarket.GLOBAL,
+  language: ANY_LANGUAGE,
+  enabled: true,
+}
+
+export function toIntelTopicFormValues(topic: IntelTopic): IntelTopicFormValues {
+  return {
+    name: topic.name,
+    keywords: [...topic.keywords],
+    hashtags: [...topic.hashtags],
+    placements: [...topic.placements],
+    market: topic.market,
+    language: toLanguageChoice(topic.language),
+    enabled: topic.enabled,
+  }
+}
+
+/** 选中行业采集配置后预填到手动采集表单的检索参数，用户仍可修改 */
+export interface TopicSearchPrefill {
+  keywords: string[]
+  hashtags: string[]
+  placements: SocialPlacement[]
+  market: PublishMarket
+  language: LanguageChoice
+}
+
+export function toTopicSearchPrefill(topic: IntelTopic): TopicSearchPrefill {
+  return {
+    keywords: [...topic.keywords],
+    hashtags: [...topic.hashtags],
+    placements: [...topic.placements],
+    market: topic.market,
+    language: toLanguageChoice(topic.language),
+  }
+}
+
+export type TopicRequestResult<T> = { ok: true; value: T } | { ok: false; error: string }
+
+function firstIssueMessage(error: z.ZodError, fallback: string): string {
+  return error.issues.find(issue => issue.code === 'custom')?.message ?? fallback
+}
+
+type NormalizedTopic = Omit<IntelTopicFormValues, 'language'> & { language: OutputLanguage | null }
+
+/** 前端先校验并规范化，返回可直接交给 shared schema 的字段 */
+function normalizeTopicForm(values: IntelTopicFormValues): TopicRequestResult<NormalizedTopic> {
+  const name = values.name.trim()
+  if (!name) return { ok: false, error: '请填写名称' }
+  const terms = buildSearchTerms(values, {
+    maxKeywords: INTEL_TOPIC_MAX_KEYWORDS,
+    maxHashtags: INTEL_TOPIC_MAX_HASHTAGS,
+  })
+  if (!terms.ok) return terms
+  const placements = ALL_SOCIAL_PLACEMENTS.filter(placement =>
+    values.placements.includes(placement),
+  )
+  if (placements.length === 0) return { ok: false, error: '请至少选择一个版位' }
+  return {
+    ok: true,
+    value: {
+      name,
+      keywords: terms.keywords,
+      hashtags: terms.hashtags,
+      placements,
+      market: values.market,
+      language: fromLanguageChoice(values.language),
+      enabled: values.enabled,
+    },
+  }
+}
+
+const INVALID_TOPIC = '行业采集配置不合法，请检查名称、关键词、Hashtag 与版位'
+
+export function buildCreateIntelTopicRequest(
+  values: IntelTopicFormValues,
+): TopicRequestResult<CreateIntelTopicRequest> {
+  const normalized = normalizeTopicForm(values)
+  if (!normalized.ok) return normalized
+  const parsed = CreateIntelTopicRequestSchema.safeParse(normalized.value)
+  return parsed.success
+    ? { ok: true, value: parsed.data }
+    : { ok: false, error: firstIssueMessage(parsed.error, INVALID_TOPIC) }
+}
+
+/** 编辑时提交全部字段，服务端按传入字段覆盖 */
+export function buildUpdateIntelTopicRequest(
+  values: IntelTopicFormValues,
+): TopicRequestResult<UpdateIntelTopicRequest> {
+  const normalized = normalizeTopicForm(values)
+  if (!normalized.ok) return normalized
+  const parsed = UpdateIntelTopicRequestSchema.safeParse(normalized.value)
+  return parsed.success
+    ? { ok: true, value: parsed.data }
+    : { ok: false, error: firstIssueMessage(parsed.error, INVALID_TOPIC) }
+}

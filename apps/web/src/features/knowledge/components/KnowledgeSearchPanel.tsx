@@ -12,7 +12,11 @@ const TOP_K = 5
 function SearchHitCard({ hit }: { hit: KnowledgeSearchHit }): React.JSX.Element {
   const { citation } = hit
   return (
-    <Card size="small" title={hit.title} extra={<Tag color="blue">相似度 {(hit.score * 100).toFixed(1)}%</Tag>}>
+    <Card
+      size="small"
+      title={hit.title}
+      extra={<Tag color="blue">相似度 {(hit.score * 100).toFixed(1)}%</Tag>}
+    >
       <Typography.Paragraph className="pre-wrap">{hit.excerpt}</Typography.Paragraph>
       <Typography.Text type="secondary">
         引用：条目 {citation.entryId.slice(0, 8)} · 第 {citation.version} 版

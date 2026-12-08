@@ -1,13 +1,15 @@
 /**
  * @file 路由表
- * @description 定义页面路由：任务列表与详情、情报资料、知识库；根路径重定向到任务列表。
+ * @description 定义页面路由：首页（根路径）、情报中心、视频分析、视频生成与评分、知识库、入库审批。
  */
-import { createBrowserRouter, Navigate } from 'react-router'
+import { createBrowserRouter } from 'react-router'
+import { HomePage } from '@/pages/HomePage'
 import { IntelPage } from '@/pages/IntelPage'
+import { KnowledgeApprovalsPage } from '@/pages/KnowledgeApprovalsPage'
 import { KnowledgePage } from '@/pages/KnowledgePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
-import { TaskDetailPage } from '@/pages/TaskDetailPage'
-import { TaskListPage } from '@/pages/TaskListPage'
+import { VideoAnalysisPage } from '@/pages/VideoAnalysisPage'
+import { VideoStudioPage } from '@/pages/VideoStudioPage'
 import { AppLayout } from './AppLayout'
 
 export const router = createBrowserRouter([
@@ -15,11 +17,12 @@ export const router = createBrowserRouter([
     path: '/',
     element: <AppLayout />,
     children: [
-      { index: true, element: <Navigate to="/tasks" replace /> },
-      { path: 'tasks', element: <TaskListPage /> },
-      { path: 'tasks/:id', element: <TaskDetailPage /> },
+      { index: true, element: <HomePage /> },
       { path: 'intel', element: <IntelPage /> },
+      { path: 'video-analysis', element: <VideoAnalysisPage /> },
+      { path: 'video-studio', element: <VideoStudioPage /> },
       { path: 'knowledge', element: <KnowledgePage /> },
+      { path: 'knowledge-approvals', element: <KnowledgeApprovalsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

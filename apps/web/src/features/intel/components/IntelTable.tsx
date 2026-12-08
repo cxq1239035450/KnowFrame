@@ -1,6 +1,6 @@
 /**
- * @file 情报资料表格
- * @description 分页展示情报资料及其溯源信息（来源、采集时间、发布时间），可按来源类型筛选、展开查看正文。
+ * @file 热点资讯表格
+ * @description 分页展示热点资讯（按关键词采集的情报资料）及其溯源信息（来源、采集时间、发布时间），可按来源类型筛选、展开查看正文。
  */
 import type { IntelItem, IntelSourceType } from '@knowframe/shared'
 import { Alert, Flex, Select, Table, Tag, Typography } from 'antd'
@@ -19,7 +19,9 @@ const COLUMNS: ColumnsType<IntelItem> = [
     title: '来源类型',
     dataIndex: ['provenance', 'sourceType'],
     width: 110,
-    render: (type: IntelSourceType) => <Tag color={INTEL_SOURCE_META[type].color}>{INTEL_SOURCE_META[type].label}</Tag>,
+    render: (type: IntelSourceType) => (
+      <Tag color={INTEL_SOURCE_META[type].color}>{INTEL_SOURCE_META[type].label}</Tag>
+    ),
   },
   {
     title: '来源',
@@ -32,7 +34,12 @@ const COLUMNS: ColumnsType<IntelItem> = [
       </Typography.Link>
     ),
   },
-  { title: '发布时间', dataIndex: ['provenance', 'publishedAt'], width: 180, render: formatDateTime },
+  {
+    title: '发布时间',
+    dataIndex: ['provenance', 'publishedAt'],
+    width: 180,
+    render: formatDateTime,
+  },
   { title: '采集时间', dataIndex: ['provenance', 'fetchedAt'], width: 180, render: formatDateTime },
 ]
 
@@ -57,7 +64,7 @@ export function IntelTable(): React.JSX.Element {
           }}
         />
       </Flex>
-      {error && <Alert type="error" showIcon message={getErrorMessage(error)} />}
+      {error && <Alert type="error" showIcon title={getErrorMessage(error)} />}
       <Table
         rowKey="id"
         columns={COLUMNS}
@@ -68,8 +75,16 @@ export function IntelTable(): React.JSX.Element {
             <Typography.Paragraph className="pre-wrap">{item.content}</Typography.Paragraph>
           ),
         }}
-        pagination={{ current: page, pageSize: PAGE_SIZE, total: data?.total ?? 0, onChange: setPage, showSizeChanger: false }}
-        locale={{ emptyText: '暂无情报资料，创建任务后会自动采集' }}
+        pagination={{
+          current: page,
+          pageSize: PAGE_SIZE,
+          total: data?.total ?? 0,
+          onChange: setPage,
+          showSizeChanger: false,
+        }}
+        locale={{
+          emptyText: '暂无热点资讯，创建任务、在“采集批次”中手动采集或每日定时采集后会出现在这里',
+        }}
       />
     </Flex>
   )

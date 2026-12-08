@@ -13,11 +13,19 @@ interface KnowledgeVersionDrawerProps {
   onClose: () => void
 }
 
-export function KnowledgeVersionDrawer({ entry, onClose }: KnowledgeVersionDrawerProps): React.JSX.Element {
+export function KnowledgeVersionDrawer({
+  entry,
+  onClose,
+}: KnowledgeVersionDrawerProps): React.JSX.Element {
   const { data, isLoading, error } = useKnowledgeVersions(entry?.id)
 
   return (
-    <Drawer title={entry ? `版本历史：${entry.title}` : '版本历史'} size="large" open={Boolean(entry)} onClose={onClose}>
+    <Drawer
+      title={entry ? `版本历史：${entry.title}` : '版本历史'}
+      size="large"
+      open={Boolean(entry)}
+      onClose={onClose}
+    >
       {isLoading && <Spin />}
       {error && <Alert type="error" showIcon message={getErrorMessage(error)} />}
       {data && data.length === 0 && <Empty />}
@@ -42,11 +50,18 @@ export function KnowledgeVersionDrawer({ entry, onClose }: KnowledgeVersionDrawe
                 </Typography.Link>
               </Typography.Paragraph>
             )}
-            <Typography.Paragraph className="pre-wrap" ellipsis={{ rows: 6, expandable: true, symbol: '展开' }}>
+            <Typography.Paragraph
+              className="pre-wrap"
+              ellipsis={{ rows: 6, expandable: true, symbol: '展开' }}
+            >
               {version.content}
             </Typography.Paragraph>
             {version.metadata && (
-              <Typography.Paragraph type="secondary" className="pre-wrap" ellipsis={{ rows: 2, expandable: true, symbol: '元数据' }}>
+              <Typography.Paragraph
+                type="secondary"
+                className="pre-wrap"
+                ellipsis={{ rows: 2, expandable: true, symbol: '元数据' }}
+              >
                 {JSON.stringify(version.metadata, null, 2)}
               </Typography.Paragraph>
             )}

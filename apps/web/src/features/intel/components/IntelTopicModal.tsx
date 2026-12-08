@@ -1,0 +1,136 @@
+/**
+ * @file 行业采集配置编辑弹窗
+ * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）与启用状态；提交前在前端校验（至少一个关键词或 Hashtag），服务端错误（如名称重复 409）显示在弹窗内。
+ */
+import {
+  INTEL_TOPIC_MAX_HASHTAGS,
+  INTEL_TOPIC_MAX_KEYWORDS,
+  INTEL_TOPIC_MAX_NAME_LENGTH,
+  type IntelTopic,
+} from '@knowframe/shared'
+import { Alert, App, Col, Form, Input, Modal, Row, Switch } from 'antd'
+import { getErrorMessage } from '@/lib/request'
+import { useCreateIntelTopic, useUpdateIntelTopic } from '../api/intel-social.api'
+import {
+  buildCreateIntelTopicRequest,
+  buildUpdateIntelTopicRequest,
+  EMPTY_INTEL_TOPIC_FORM,
+  type IntelTopicFormValues,
+  toIntelTopicFormValues,
+} from '../intel-topic-form'
+import {
+  HashtagsField,
+  KeywordsField,
+  LanguageField,
+  MarketField,
+  PlacementsField,
+} from './SearchFields'
+
+interface IntelTopicModalProps {
+  /** 修改的配置；未提供时为新增 */
+  topic?: IntelTopic
+  onClose: () => void
+}
+
+export function IntelTopicModal({ topic, onClose }: IntelTopicModalProps): React.JSX.Element {
+  const [form] = Form.useForm<IntelTopicFormValues>()
+  const { message } = App.useApp()
+  const create = useCreateIntelTopic()
+  const update = useUpdateIntelTopic()
+  const mutation = topic ? update : create
+
+  /** 返回 false 表示前端校验未通过，已提示原因 */
+  const submit = async (values: IntelTopicFormValues): Promise<boolean> => {
+    if (topic) {
+      const body = buildUpdateIntelTopicRequest(values)
+      if (!body.ok) {
+        message.error(body.error)
+        return false
+      }
+      await update.mutateAsync({ id: topic.id, body: body.value })
+    } else {
+      const body = buildCreateIntelTopicRequest(values)
+      if (!body.ok) {
+        message.error(body.error)
+        return false
+      }
+      await create.mutateAsync(body.value)
+    }
+    return true
+  }
+
+  const handleOk = async (): Promise<void> => {
+    let values: IntelTopicFormValues
+    try {
+      values = { ...EMPTY_INTEL_TOPIC_FORM, ...(await form.validateFields()) }
+    } catch {
+      return
+    }
+    try {
+      if (!(await submit(values))) return
+      message.success(topic ? '已保存行业采集配置' : '已新增行业采集配置')
+      onClose()
+    } catch {
+      // 服务端错误（如名称重复 409）由 mutation.error 显示在弹窗内
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title={topic ? `编辑行业采集配置：${topic.name}` : '新增行业采集配置'}
+      width={760}
+      okText="保存"
+      confirmLoading={mutation.isPending}
+      onOk={() => void handleOk()}
+      onCancel={onClose}
+    >
+      {mutation.error && (
+        <Alert
+          type="error"
+          showIcon
+          title={`保存失败：${getErrorMessage(mutation.error)}`}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={topic ? toIntelTopicFormValues(topic) : EMPTY_INTEL_TOPIC_FORM}
+        disabled={mutation.isPending}
+      >
+        <Form.Item
+          name="name"
+          label="名称"
+          rules={[{ required: true, whitespace: true, message: '请填写名称' }]}
+        >
+          <Input placeholder="如：美妆护肤" maxLength={INTEL_TOPIC_MAX_NAME_LENGTH} />
+        </Form.Item>
+        <KeywordsField
+          max={INTEL_TOPIC_MAX_KEYWORDS}
+          extra="用于检索热点资讯与爆款内容；关键词与 Hashtag 至少填写一项"
+        />
+        <HashtagsField max={INTEL_TOPIC_MAX_HASHTAGS} />
+        <PlacementsField />
+        <Row gutter={16}>
+          <Col span={9}>
+            <MarketField />
+          </Col>
+          <Col span={9}>
+            <LanguageField />
+          </Col>
+          <Col span={6}>
+            <Form.Item
+              name="enabled"
+              label="启用"
+              valuePropName="checked"
+              tooltip="停用后不参与每日定时采集"
+            >
+              <Switch />
+            </Form.Item>
+          </Col>
+        </Row>
+      </Form>
+    </Modal>
+  )
+}

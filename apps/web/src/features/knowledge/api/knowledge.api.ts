@@ -1,6 +1,6 @@
 /**
  * @file 知识库接口与 Query hooks
- * @description 封装知识条目列表、版本历史与语义检索请求。
+ * @description 封装知识条目列表、版本历史与语义检索的请求。
  */
 import {
   KnowledgeEntrySchema,
@@ -21,7 +21,8 @@ const SearchHitListSchema = z.array(KnowledgeSearchHitSchema)
 export function useKnowledgeEntries(query: Partial<KnowledgeListQuery>) {
   return useQuery({
     queryKey: ['knowledge-entries', query],
-    queryFn: ({ signal }) => request('/knowledge-entries', { query, schema: EntryPageSchema, signal }),
+    queryFn: ({ signal }) =>
+      request('/knowledge-entries', { query, schema: EntryPageSchema, signal }),
     placeholderData: keepPreviousData,
   })
 }
@@ -29,7 +30,8 @@ export function useKnowledgeEntries(query: Partial<KnowledgeListQuery>) {
 export function useKnowledgeVersions(entryId: string | undefined) {
   return useQuery({
     queryKey: ['knowledge-entries', entryId, 'versions'],
-    queryFn: ({ signal }) => request(`/knowledge-entries/${entryId}/versions`, { schema: VersionListSchema, signal }),
+    queryFn: ({ signal }) =>
+      request(`/knowledge-entries/${entryId}/versions`, { schema: VersionListSchema, signal }),
     enabled: Boolean(entryId),
   })
 }
