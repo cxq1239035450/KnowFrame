@@ -1,6 +1,6 @@
 /**
  * @file 知识库 schema
- * @description 定义知识条目、版本、检索请求与带引用依据的检索结果。
+ * @description 定义知识条目、版本、检索请求（可按条目类型限定范围）、以及带引用依据的检索结果。
  */
 import { z } from 'zod'
 import { KnowledgeEntryKind } from '../enums/knowledge.enum'
@@ -48,6 +48,8 @@ export type KnowledgeListQuery = z.infer<typeof KnowledgeListQuerySchema>
 export const KnowledgeSearchRequestSchema = z.object({
   query: z.string().trim().min(1).max(1000),
   topK: z.number().int().min(1).max(20).default(5),
+  /** 只在这些条目类型中检索；不传时检索全部类型 */
+  kinds: z.array(z.enum(KnowledgeEntryKind)).min(1).optional(),
 })
 export type KnowledgeSearchRequest = z.infer<typeof KnowledgeSearchRequestSchema>
 

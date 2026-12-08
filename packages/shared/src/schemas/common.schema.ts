@@ -31,7 +31,6 @@ export type PageResult<T> = {
 
 /** uuid 路径参数 */
 export const IdParamSchema = z.object({ id: z.uuid() })
-export type IdParam = z.infer<typeof IdParamSchema>
 
 /** 统一成功响应 */
 export type ApiSuccessResponse<T> = {

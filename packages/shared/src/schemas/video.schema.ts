@@ -1,6 +1,6 @@
 /**
  * @file 视频 schema
- * @description 定义分镜、质检报告与成片交付物的数据结构。
+ * @description 定义分镜、质检报告与成片交付物的数据结构；作品归档入库与 Wiki 发布以此为输入（目前没有生成交付物的流程调用它们）。
  */
 import { z } from 'zod'
 import { QcIssueType } from '../enums/video.enum'

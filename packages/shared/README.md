@@ -6,8 +6,9 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| `src/schemas` | 按业务划分的 Zod schema：`common`（分页、统一响应）、`task`、`intel`、`knowledge`、`video`、`review` |
-| `src/enums` | 任务状态、来源类型、条目类型、审核结论、质检问题类型、错误码（`as const` 对象 + 同名类型） |
+| `src/schemas` | 按业务划分的 Zod schema：`common`（分页、统一响应）、`intel` / `intel-social`（热点资讯、爆款内容、画像、爆款规律）、`knowledge` / `knowledge-candidate`（知识条目与入库审批）、`video-analysis`、`video-studio`、`video-publication`、`video`（作品交付物，供作品归档）、`bot-review`（bot 评分表） |
+| `src/enums` | 情报、知识库、视频分析 / 生成 / 发布、bot 评分维度、错误码等枚举（`as const` 对象 + 同名类型） |
+| `src/constants` | 前后端共用的常量与纯函数（如关键词上限、版位识别、发布平台与市场配置） |
 | `src/index.ts` | 统一导出 |
 | `src/__test__` | schema 测试（Vitest） |
 

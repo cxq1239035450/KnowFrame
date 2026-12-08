@@ -1,9 +1,9 @@
 /**
  * @file 情报枚举
- * @description 定义情报资料的来源类型。
+ * @description 定义情报资料的来源类型、采集方式、采集批次的类型 / 触发方式 / 状态，以及爆款内容与用户画像所用的社媒平台、平台版位、画像状态与置信度、爆款规律总结状态、爆款内容数据来源与排序方式。
  */
 
-/** 情报来源类型 */
+/** 情报来源类型；新的采集只采行业动态，竞品与参考保留用于展示历史资料 */
 export const IntelSourceType = {
   /** 行业动态 */
   INDUSTRY: 'industry',
@@ -13,3 +13,111 @@ export const IntelSourceType = {
   REFERENCE: 'reference',
 } as const
 export type IntelSourceType = (typeof IntelSourceType)[keyof typeof IntelSourceType]
+
+/** 采集方式 */
+export const IntelCollector = {
+  /** Mastra Agent（agy / codex）自行搜索并抓取网页 */
+  AGENT: 'agent',
+  /** crawler 接口（如 Firecrawl） */
+  CRAWLER: 'crawler',
+} as const
+export type IntelCollector = (typeof IntelCollector)[keyof typeof IntelCollector]
+
+/** 采集批次状态：collecting → reviewing（bot 校验）→ completed，采集失败为 failed */
+export const IntelCollectionStatus = {
+  COLLECTING: 'collecting',
+  REVIEWING: 'reviewing',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+} as const
+export type IntelCollectionStatus =
+  (typeof IntelCollectionStatus)[keyof typeof IntelCollectionStatus]
+
+/** 采集批次类型 */
+export const IntelCollectionKind = {
+  /** 热点资讯：按关键词采集行业动态 */
+  NEWS: 'news',
+  /** 爆款内容：按行业关键词/Hashtag 与版位采集各社媒平台的爆款内容 */
+  SOCIAL: 'social',
+} as const
+export type IntelCollectionKind = (typeof IntelCollectionKind)[keyof typeof IntelCollectionKind]
+
+/** 采集批次的触发方式 */
+export const IntelTrigger = {
+  MANUAL: 'manual',
+  /** 每日定时采集 */
+  SCHEDULE: 'schedule',
+} as const
+export type IntelTrigger = (typeof IntelTrigger)[keyof typeof IntelTrigger]
+
+/** 爆款内容与用户画像覆盖的社媒平台 */
+export const SocialPlatform = {
+  TIKTOK: 'tiktok',
+  YOUTUBE: 'youtube',
+  FACEBOOK: 'facebook',
+  INSTAGRAM: 'instagram',
+} as const
+export type SocialPlatform = (typeof SocialPlatform)[keyof typeof SocialPlatform]
+
+/** 爆款内容采集与用户画像所用的平台版位，每个版位只属于一个社媒平台 */
+export const SocialPlacement = {
+  /** YouTube Shorts 竖屏短视频，链接形如 `/shorts/<id>` */
+  YOUTUBE_SHORTS: 'youtube-shorts',
+  /** YouTube 横屏中长视频，链接形如 `/watch?v=<id>`、`youtu.be/<id>` */
+  YOUTUBE_VIDEO: 'youtube-video',
+  /** TikTok 信息流视频，链接形如 `/@<账号>/video/<id>` */
+  TIKTOK_FEED: 'tiktok-feed',
+  /** Instagram Reels 短视频，链接形如 `/reel/<code>` */
+  INSTAGRAM_REELS: 'instagram-reels',
+  /** Instagram 图文 / 轮播帖，链接形如 `/p/<code>` */
+  INSTAGRAM_POST: 'instagram-post',
+  /** Facebook Reels 短视频，链接形如 `/reel/<id>` */
+  FACEBOOK_REELS: 'facebook-reels',
+  /** Facebook 常规视频，链接形如 `/videos/<id>`、`/watch/?v=<id>`、`fb.watch/<code>` */
+  FACEBOOK_VIDEO: 'facebook-video',
+} as const
+export type SocialPlacement = (typeof SocialPlacement)[keyof typeof SocialPlacement]
+
+/** 用户画像状态：generating（Agent 推断中）→ completed，失败为 failed，可重新生成新版本 */
+export const AudiencePersonaStatus = {
+  GENERATING: 'generating',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+} as const
+export type AudiencePersonaStatus =
+  (typeof AudiencePersonaStatus)[keyof typeof AudiencePersonaStatus]
+
+/** 爆款内容批次的爆款规律总结状态：none（没有可总结的内容或尚未提交）→ generating → completed，失败为 failed，可重新生成 */
+export const TrendSummaryStatus = {
+  NONE: 'none',
+  GENERATING: 'generating',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+} as const
+export type TrendSummaryStatus = (typeof TrendSummaryStatus)[keyof typeof TrendSummaryStatus]
+
+/** 画像推断的置信度：证据越少、越间接，置信度越低 */
+export const PersonaConfidence = {
+  LOW: 'low',
+  MEDIUM: 'medium',
+  HIGH: 'high',
+} as const
+export type PersonaConfidence = (typeof PersonaConfidence)[keyof typeof PersonaConfidence]
+
+/** 热门视频数据的来源：Agent 的网页工具打不开多数社媒页面，只能依据搜索结果中的页面摘录 */
+export const SocialVideoSource = {
+  /** Agent 打开了视频页面核对 */
+  PAGE: 'page',
+  /** 来自搜索结果中该视频页面的摘录，未打开页面核对 */
+  SEARCH: 'search',
+} as const
+export type SocialVideoSource = (typeof SocialVideoSource)[keyof typeof SocialVideoSource]
+
+/** 热门视频列表排序 */
+export const SocialVideoSort = {
+  /** 按发布时间（未知时按最近采集时间）倒序 */
+  RECENT: 'recent',
+  /** 按播放量倒序，没有播放量的排在最后 */
+  VIEWS: 'views',
+} as const
+export type SocialVideoSort = (typeof SocialVideoSort)[keyof typeof SocialVideoSort]

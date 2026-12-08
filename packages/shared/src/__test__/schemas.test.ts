@@ -1,16 +1,22 @@
 /**
  * @file 共享 schema 测试
- * @description 验证各 schema 对合法与非法样例的校验结果，保证前后端契约稳定。
+ * @description 验证各 schema 对合法与非法样例的校验结果，以及发布平台画像回退与投放位置到爆款版位的映射，保证前后端契约稳定。
  */
 import { describe, expect, it } from 'vitest'
 import {
-  CreateReviewSchema,
-  CreateTaskSchema,
+  CreateIntelCollectionRequestSchema,
+  findAudience,
+  hasMarketAudience,
   KnowledgeSearchRequestSchema,
   PaginationQuerySchema,
   ProvenanceSchema,
+  PUBLISH_AUDIENCES,
+  PUBLISH_MARKETS,
+  PUBLISH_TO_SOCIAL_PLACEMENTS,
+  PublishMarket,
+  PublishPlacement,
   QcIssueSchema,
-  ReviewDecision,
+  socialPlacementsForPublish,
 } from '../index'
 
 describe('PaginationQuerySchema', () => {
@@ -23,22 +29,6 @@ describe('PaginationQuerySchema', () => {
   })
 })
 
-describe('CreateTaskSchema', () => {
-  it('接受合法任务并去除首尾空格', () => {
-    const result = CreateTaskSchema.parse({
-      title: '  新品发布视频 ',
-      requirement: '制作 60 秒产品介绍',
-      keywords: ['新品'],
-    })
-    expect(result.title).toBe('新品发布视频')
-  })
-
-  it('拒绝空关键词列表', () => {
-    const result = CreateTaskSchema.safeParse({ title: 'a', requirement: 'b', keywords: [] })
-    expect(result.success).toBe(false)
-  })
-})
-
 describe('ProvenanceSchema', () => {
   const valid = {
     sourceType: 'industry',
@@ -48,8 +38,18 @@ describe('ProvenanceSchema', () => {
     publishedAt: null,
   }
 
-  it('允许发布时间为空', () => {
-    expect(ProvenanceSchema.safeParse(valid).success).toBe(true)
+  it('允许发布时间为空，市场、语言与行业采集配置有默认值', () => {
+    expect(ProvenanceSchema.parse(valid)).toEqual({
+      ...valid,
+      market: 'global',
+      language: null,
+      topicId: null,
+    })
+  })
+
+  it('拒绝未知的市场与语言', () => {
+    expect(ProvenanceSchema.safeParse({ ...valid, market: 'mars' }).success).toBe(false)
+    expect(ProvenanceSchema.safeParse({ ...valid, language: 'xx' }).success).toBe(false)
   })
 
   it('拒绝缺少来源地址的资料', () => {
@@ -58,26 +58,6 @@ describe('ProvenanceSchema', () => {
 
   it('拒绝未知的来源类型', () => {
     expect(ProvenanceSchema.safeParse({ ...valid, sourceType: 'rumor' }).success).toBe(false)
-  })
-})
-
-describe('CreateReviewSchema', () => {
-  it('通过时不要求问题列表', () => {
-    const result = CreateReviewSchema.parse({ decision: ReviewDecision.APPROVED })
-    expect(result).toEqual({ decision: 'approved', comments: '', issues: [] })
-  })
-
-  it('打回时必须提供至少一个问题', () => {
-    const result = CreateReviewSchema.safeParse({ decision: ReviewDecision.REJECTED })
-    expect(result.success).toBe(false)
-  })
-
-  it('打回且带问题时校验通过', () => {
-    const result = CreateReviewSchema.safeParse({
-      decision: ReviewDecision.REJECTED,
-      issues: ['字幕与配音不同步'],
-    })
-    expect(result.success).toBe(true)
   })
 })
 
@@ -92,5 +72,81 @@ describe('QcIssueSchema', () => {
     const base = { type: 'subtitle', description: '字幕错字' }
     expect(QcIssueSchema.safeParse({ ...base, timecode: '00:00:05' }).success).toBe(true)
     expect(QcIssueSchema.safeParse({ ...base, timecode: '5s' }).success).toBe(false)
+  })
+})
+
+describe('KnowledgeSearchRequestSchema.kinds', () => {
+  it('可选地限定条目类型，拒绝空列表与未知类型', () => {
+    expect(KnowledgeSearchRequestSchema.parse({ query: 'a' }).kinds).toBeUndefined()
+    expect(KnowledgeSearchRequestSchema.parse({ query: 'a', kinds: ['persona'] }).kinds).toEqual([
+      'persona',
+    ])
+    expect(KnowledgeSearchRequestSchema.safeParse({ query: 'a', kinds: [] }).success).toBe(false)
+    expect(KnowledgeSearchRequestSchema.safeParse({ query: 'a', kinds: ['x'] }).success).toBe(false)
+  })
+})
+
+describe('CreateIntelCollectionRequestSchema', () => {
+  it('默认不关联行业采集配置、全球市场、不限语言；不再接受来源类型', () => {
+    const parsed = CreateIntelCollectionRequestSchema.parse({
+      keywords: ['a', 'a'],
+      sourceTypes: ['competitor'],
+    })
+    expect(parsed).toEqual({
+      keywords: ['a'],
+      topicId: null,
+      market: 'global',
+      language: null,
+    })
+  })
+
+  it('拒绝空关键词与未知市场', () => {
+    expect(CreateIntelCollectionRequestSchema.safeParse({ keywords: [] }).success).toBe(false)
+    expect(
+      CreateIntelCollectionRequestSchema.safeParse({ keywords: ['a'], market: 'mars' }).success,
+    ).toBe(false)
+  })
+})
+
+describe('发布平台与爆款版位映射', () => {
+  it('投放位置按优先级映射到爆款内容版位', () => {
+    expect(socialPlacementsForPublish('youtube-shorts')).toEqual(['youtube-shorts'])
+    expect(socialPlacementsForPublish('youtube-video')).toEqual(['youtube-video'])
+    expect(socialPlacementsForPublish('tiktok-feed')).toEqual(['tiktok-feed'])
+    expect(socialPlacementsForPublish('tiktok-stories')).toEqual(['tiktok-feed'])
+    expect(socialPlacementsForPublish('instagram-reels')).toEqual([
+      'instagram-reels',
+      'instagram-post',
+    ])
+    expect(socialPlacementsForPublish('instagram-stories')).toEqual([
+      'instagram-reels',
+      'instagram-post',
+    ])
+    expect(socialPlacementsForPublish('facebook-reels')).toEqual([
+      'facebook-reels',
+      'facebook-video',
+    ])
+    expect(socialPlacementsForPublish('facebook-stories')).toEqual([
+      'facebook-reels',
+      'facebook-video',
+    ])
+    expect(Object.keys(PUBLISH_TO_SOCIAL_PLACEMENTS).sort()).toEqual(
+      Object.values(PublishPlacement).sort(),
+    )
+  })
+
+  it('没有市场专属画像时回退到全球通用画像', () => {
+    expect(findAudience('tiktok', 'jp')).toBe(PUBLISH_AUDIENCES.tiktok.global)
+    expect(hasMarketAudience('tiktok', 'jp')).toBe(false)
+    expect(findAudience('tiktok', 'us')).toBe(PUBLISH_AUDIENCES.tiktok.us)
+    expect(hasMarketAudience('tiktok', 'us')).toBe(true)
+    expect(hasMarketAudience('youtube', 'global')).toBe(true)
+  })
+
+  it('每个目标市场都有中文名称且不重复', () => {
+    expect(PUBLISH_MARKETS.map(market => market.id).sort()).toEqual(
+      Object.values(PublishMarket).sort(),
+    )
+    expect(PUBLISH_MARKETS.every(market => market.label.length > 0)).toBe(true)
   })
 })
