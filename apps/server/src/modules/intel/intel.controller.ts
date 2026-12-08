@@ -1,6 +1,6 @@
 /**
  * @file 情报控制器
- * @description 提供情报资料分页查询接口。
+ * @description 提供情报资料分页查询接口（可按来源类型、采集批次、行业采集配置、市场与语言过滤）；只做参数接收与结果返回。
  */
 import { Controller, Get, Query } from '@nestjs/common'
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'

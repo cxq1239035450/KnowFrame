@@ -20,7 +20,10 @@ export interface PreparedIntelItem {
   provenance: Provenance
 }
 
-export function runIntelPipeline(collected: CollectedDocument[], fetchedAt: string): PreparedIntelItem[] {
+export function runIntelPipeline(
+  collected: CollectedDocument[],
+  fetchedAt: string,
+): PreparedIntelItem[] {
   const prepared = collected.flatMap(({ sourceType, doc }): PreparedIntelItem[] => {
     const content = cleanText(doc.rawContent)
     const title = cleanText(doc.title)

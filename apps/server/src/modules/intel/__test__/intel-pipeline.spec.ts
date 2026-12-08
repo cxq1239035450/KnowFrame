@@ -1,13 +1,20 @@
 /**
  * @file 情报管线测试
- * @description 验证清洗、内容哈希归一化、去重与溯源校验。
+ * @description 验证清洗、内容哈希归一化、去重与溯源校验（溯源的市场、语言与行业采集配置缺省为全球、不限与未关联）。
  */
 import { IntelSourceType } from '@knowframe/shared'
 import { cleanText } from '../pipeline/clean'
 import { contentHashOf, dedupeByHash } from '../pipeline/dedupe'
 import { runIntelPipeline } from '../pipeline/intel-pipeline'
 
-const doc = (overrides: Partial<{ url: string; rawContent: string; title: string; publishedAt: string | null }> = {}) => ({
+const doc = (
+  overrides: Partial<{
+    url: string
+    rawContent: string
+    title: string
+    publishedAt: string | null
+  }> = {},
+) => ({
   url: 'https://example.com/a',
   sourceName: '示例',
   title: '标题',
@@ -18,7 +25,9 @@ const doc = (overrides: Partial<{ url: string; rawContent: string; title: string
 
 describe('cleanText', () => {
   it('去除标签、脚本与实体并压缩空白', () => {
-    expect(cleanText('<div>\n <script>alert(1)</script><b>你好</b>&nbsp;&amp; 世界 </div>')).toBe('你好 & 世界')
+    expect(cleanText('<div>\n <script>alert(1)</script><b>你好</b>&nbsp;&amp; 世界 </div>')).toBe(
+      '你好 & 世界',
+    )
   })
 })
 
@@ -47,7 +56,10 @@ describe('runIntelPipeline', () => {
     const items = runIntelPipeline(
       [
         { sourceType: IntelSourceType.INDUSTRY, doc: doc({ publishedAt: '2026-01-02' }) },
-        { sourceType: IntelSourceType.COMPETITOR, doc: doc({ url: 'https://example.com/b', rawContent: '正文' }) },
+        {
+          sourceType: IntelSourceType.COMPETITOR,
+          doc: doc({ url: 'https://example.com/b', rawContent: '正文' }),
+        },
       ],
       fetchedAt,
     )
@@ -58,6 +70,9 @@ describe('runIntelPipeline', () => {
       sourceName: '示例',
       fetchedAt,
       publishedAt: '2026-01-02T00:00:00.000Z',
+      market: 'global',
+      language: null,
+      topicId: null,
     })
   })
 
@@ -66,7 +81,10 @@ describe('runIntelPipeline', () => {
       [
         { sourceType: IntelSourceType.INDUSTRY, doc: doc({ url: 'not-a-url' }) },
         { sourceType: IntelSourceType.INDUSTRY, doc: doc({ rawContent: '<p> </p>' }) },
-        { sourceType: IntelSourceType.REFERENCE, doc: doc({ rawContent: '有效', publishedAt: 'bad-date' }) },
+        {
+          sourceType: IntelSourceType.REFERENCE,
+          doc: doc({ rawContent: '有效', publishedAt: 'bad-date' }),
+        },
       ],
       fetchedAt,
     )
