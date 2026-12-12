@@ -1,9 +1,10 @@
 /**
  * @file 入库候选实体
- * @description 保存等待写入知识库的内容（采集资料、视频分析结论）及其 Agent 评估、bot 评分表与人工审批结果；source_key 唯一，同一内容只产生一个候选，审批通过后按同一幂等键写入知识库。
+ * @description 保存等待写入知识库的内容（采集资料、视频分析结论）及其归属企业、Agent 评估、bot 评分表与人工审批结果；source_key 在企业内唯一，本企业的同一内容只产生一个候选，审批通过后按同一幂等键写入知识库。
  */
 import {
   Column,
+  ForeignKey,
   CreateDateColumn,
   Entity,
   Index,
@@ -20,6 +21,7 @@ import type {
 } from '@knowframe/shared'
 
 @Entity('knowledge_candidates')
+@Index(['profileId', 'sourceKey'], { unique: true })
 @Index(['status', 'createdAt'])
 export class KnowledgeCandidateEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -31,7 +33,6 @@ export class KnowledgeCandidateEntity {
   @Column({ type: 'varchar', length: 128, comment: '来源对象 id：情报资料 id 或视频分析 id' })
   sourceRef: string
 
-  @Index({ unique: true })
   @Column({ type: 'varchar', length: 128, comment: '写入知识库时使用的幂等键' })
   sourceKey: string
 
@@ -53,6 +54,15 @@ export class KnowledgeCandidateEntity {
 
   @Column({ type: 'varchar', length: 100, nullable: true, comment: '写入后的分类' })
   category: string | null
+
+  @Index('IDX_knowledge_candidates_profile_id')
+  @ForeignKey('enterprise_profiles', { onDelete: 'RESTRICT' })
+  @Column({
+    type: 'uuid',
+    nullable: true,
+    comment: '所属企业工作空间 ID，审批时不可更改',
+  })
+  profileId: string | null
 
   @Column({ type: 'jsonb', default: {}, comment: '写入知识版本的元数据（溯源信息、内容哈希等）' })
   metadata: Record<string, unknown>

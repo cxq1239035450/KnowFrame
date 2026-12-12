@@ -6,6 +6,7 @@ import { InjectQueue } from '@nestjs/bullmq'
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import type { Queue } from 'bullmq'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import type { Env } from '@configs/env.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import type { WikiPublishJobData } from '../knowledge.types'
@@ -24,6 +25,8 @@ export class KnowledgeWikiService {
   /** 以任务 id 作为幂等 jobId，同一作品只发布一次 */
   async dispatchPublish(input: WikiPublishJobData): Promise<void> {
     if (!this.publishEnabled) return
-    await this.queue.add(JobName.WIKI_PUBLISH, input, { jobId: `${input.taskId}-wiki-publish` })
+    await this.queue.add(JobName.WIKI_PUBLISH, workspaceJob(input), {
+      jobId: `${input.taskId}-wiki-publish`,
+    })
   }
 }

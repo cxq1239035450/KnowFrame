@@ -42,6 +42,8 @@ export const ASSESSMENT: KnowledgeAssessment = {
   assessedAt: '2026-01-01T00:00:00.000Z',
 }
 
+export const OWNER_PROFILE_ID = '00000000-0000-4000-8000-0000000000e1'
+
 export function candidateRow(
   overrides: Partial<KnowledgeCandidateEntity> = {},
 ): Partial<KnowledgeCandidateEntity> {
@@ -54,6 +56,7 @@ export function candidateRow(
     content: '智能手表市场持续增长。',
     sourceUrl: 'https://example.com/a',
     category: 'industry',
+    profileId: OWNER_PROFILE_ID,
     metadata: { contentHash: 'hash-1' },
     scorecard: SCORECARD,
     status: KnowledgeCandidateStatus.ASSESSING,

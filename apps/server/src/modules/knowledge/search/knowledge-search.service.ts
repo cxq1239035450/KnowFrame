@@ -1,6 +1,6 @@
 /**
  * @file 知识检索服务
- * @description 对查询文本做向量化，在各条目的当前版本中按余弦距离检索（可按条目类型限定范围），返回带引用依据的结果；另按行业采集配置、投放版位、市场与语言从已审批的版位画像（persona）与爆款规律总结（trend）当前版本中各挑选最匹配的一条，供视频脚本注入（同行业优先，其次通用，不取其他行业的）。只读，不写知识库。
+ * @description 按企业限定语义检索、画像与爆款规律的可见范围，返回附版本依据的当前知识。行业未指定的通用画像只在所属企业内参与匹配。
  */
 import { Inject, Injectable } from '@nestjs/common'
 import { DataSource } from 'typeorm'
@@ -13,6 +13,7 @@ import {
   PublishMarket,
   SocialPlacement,
 } from '@knowframe/shared'
+import { workspaceProfileId } from '@common/workspace/workspace-owner'
 import { LLM_PORT, type LlmPort } from '@integrations/llm/llm.port'
 import {
   EMBEDDING_DIMENSIONS,
@@ -40,9 +41,25 @@ const SEARCH_SELECT = `
 const SEARCH_ORDER = `
   ORDER BY v.embedding <=> $1::vector
   LIMIT $2`
-const SEARCH_SQL = `${SEARCH_SELECT}${SEARCH_ORDER}`
-const SEARCH_BY_KINDS_SQL = `${SEARCH_SELECT}
-  WHERE e.kind = ANY($3)${SEARCH_ORDER}`
+
+/** 按条目类型与归属企业拼出语义检索 SQL；$1 为查询向量、$2 为条数，过滤参数从 $3 依次追加 */
+export function buildSearchQuery(filters: {
+  kinds: readonly KnowledgeEntryKind[] | null
+  profileId: string | null
+}): { sql: string; params: unknown[] } {
+  const clauses: string[] = []
+  const params: unknown[] = []
+  if (filters.kinds) {
+    params.push(filters.kinds)
+    clauses.push(`e.kind = ANY($${params.length + 2})`)
+  }
+  if (filters.profileId) {
+    params.push(filters.profileId)
+    clauses.push(`e.profile_id = $${params.length + 2}::uuid`)
+  }
+  const where = clauses.length ? `\n  WHERE ${clauses.join(' AND ')}` : ''
+  return { sql: `${SEARCH_SELECT}${where}${SEARCH_ORDER}`, params }
+}
 
 const PERSONA_SQL = `
   SELECT v.entry_id AS "entryId", v.version, e.title, v.content, v.source_url AS "sourceUrl",
@@ -51,7 +68,8 @@ const PERSONA_SQL = `
          v.metadata ->> 'topicName' AS "topicName", v.created_at AS "updatedAt"
   FROM knowledge_entries e
   JOIN knowledge_versions v ON v.entry_id = e.id AND v.version = e.current_version
-  WHERE e.kind = $1 AND v.metadata ->> 'placement' = ANY($2)`
+  WHERE e.kind = $1 AND v.metadata ->> 'placement' = ANY($2)
+    AND ($3::uuid IS NULL OR e.profile_id = $3::uuid)`
 
 // topicId 参数为 null 时 = 比较结果为 null，只剩通用（未关联行业）的总结
 const TREND_SQL = `
@@ -66,6 +84,7 @@ const TREND_SQL = `
     AND jsonb_typeof(v.metadata -> 'placements') = 'array'
     AND v.metadata -> 'placements' ?| $2::text[]
     AND (v.metadata ->> 'topicId' IS NULL OR v.metadata ->> 'topicId' = $3)
+    AND ($5::uuid IS NULL OR e.profile_id = $5::uuid)
   ORDER BY v.created_at DESC
   LIMIT $4`
 
@@ -79,6 +98,8 @@ export interface PlacementPersonaQuery {
   language: OutputLanguage | null
   /** 行业采集配置 id；该行业的优先，其次通用，不取其他行业的。为空时只取通用的 */
   topicId?: string | null
+  /** 归属企业画像 id；缺省使用当前工作空间，未归属的条目不参与检索 */
+  profileId?: string | null
 }
 
 /** 版位画像当前版本的一行原始数据，placement、market、language 来自版本元数据 */
@@ -287,15 +308,18 @@ export class KnowledgeSearchService {
   ) {}
 
   async search(request: KnowledgeSearchRequest): Promise<KnowledgeSearchHit[]> {
+    const profileId = workspaceProfileId(request.profileId)
     const [vector] = await this.llm.embed({
       texts: [request.query],
       dimensions: EMBEDDING_DIMENSIONS,
     })
-    const params: unknown[] = [toVectorLiteral(vector!), request.topK]
     const kinds = request.kinds?.length ? [...new Set(request.kinds)] : null
-    const rows: RawHit[] = kinds
-      ? await this.dataSource.query(SEARCH_BY_KINDS_SQL, [...params, kinds])
-      : await this.dataSource.query(SEARCH_SQL, params)
+    const { sql, params } = buildSearchQuery({ kinds, profileId })
+    const rows: RawHit[] = await this.dataSource.query(sql, [
+      toVectorLiteral(vector!),
+      request.topK,
+      ...params,
+    ])
     return rows.map(row => ({
       entryId: row.entryId,
       version: row.version,
@@ -312,6 +336,7 @@ export class KnowledgeSearchService {
     const rows: PersonaRow[] = await this.dataSource.query(PERSONA_SQL, [
       KnowledgeEntryKind.PERSONA,
       [...input.placements],
+      workspaceProfileId(input.profileId),
     ])
     const [best] = rankPersonaCandidates(rows, input)
     if (!best) return null
@@ -339,6 +364,7 @@ export class KnowledgeSearchService {
       [...input.placements],
       input.topicId ?? null,
       TREND_SEARCH_LIMIT,
+      workspaceProfileId(input.profileId),
     ])
     const [best] = rankTrendCandidates(rows, input)
     if (!best) return null

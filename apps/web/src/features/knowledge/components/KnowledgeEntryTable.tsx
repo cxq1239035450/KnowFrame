@@ -1,102 +1,167 @@
 /**
- * @file 知识条目表格
- * @description 分页展示知识条目，可按类型（外部资料 / 归档作品 / 视频分析 / 用户画像）筛选，点击查看版本历史。
+ * @file 知识条目列表
+ * @description 按企业和类型分页浏览已入库文档，点击标题或整行打开详情，窄屏将元数据收在标题下方。
  */
-import { type KnowledgeEntry, KnowledgeEntryKind } from '@knowframe/shared'
-import { Alert, Button, Flex, Select, Table, Tag } from 'antd'
+import { FileTextOutlined } from '@ant-design/icons'
+import type { KnowledgeEntry, KnowledgeEntryKind } from '@knowframe/shared'
+import { Alert, Button, Empty, Flex, Table, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState } from 'react'
+import { ownerLabel, useProfileNames } from '@/lib/enterprise-profiles'
 import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import { useKnowledgeEntries } from '../api/knowledge.api'
-import { KnowledgeVersionDrawer } from './KnowledgeVersionDrawer'
+import { entryCategoryLabel, KIND_META } from '../knowledge-entry'
+import './knowledge-list.css'
 
 const PAGE_SIZE = 20
 
-const KIND_META: Record<KnowledgeEntryKind, { label: string; color: string }> = {
-  [KnowledgeEntryKind.SOURCE]: { label: '外部资料', color: 'blue' },
-  [KnowledgeEntryKind.WORK]: { label: '归档作品', color: 'gold' },
-  [KnowledgeEntryKind.ANALYSIS]: { label: '视频分析', color: 'purple' },
-  [KnowledgeEntryKind.PERSONA]: { label: '用户画像', color: 'cyan' },
-  [KnowledgeEntryKind.TREND]: { label: '爆款规律', color: 'magenta' },
+function entryType(entry: KnowledgeEntry): string {
+  return [KIND_META[entry.kind].label, entryCategoryLabel(entry)].filter(Boolean).join(' · ')
 }
 
-export function KnowledgeEntryTable(): React.JSX.Element {
+export function KnowledgeEntryTable({
+  profileId,
+  kind,
+  onOpen,
+}: {
+  kind: KnowledgeEntryKind | undefined
+  profileId: string
+  onOpen: (entry: KnowledgeEntry) => void
+}): React.JSX.Element {
   const [page, setPage] = useState(1)
-  const [kind, setKind] = useState<KnowledgeEntryKind>()
-  const [selected, setSelected] = useState<KnowledgeEntry>()
-  const { data, isFetching, error } = useKnowledgeEntries({ page, pageSize: PAGE_SIZE, kind })
-
+  const names = useProfileNames()
+  const { data, isFetching, error, refetch } = useKnowledgeEntries({
+    page,
+    pageSize: PAGE_SIZE,
+    kind,
+    profileId,
+  })
   const columns: ColumnsType<KnowledgeEntry> = [
-    { title: '标题', dataIndex: 'title', ellipsis: true },
+    {
+      title: (
+        <Flex gap={8} align="center">
+          <span>知识条目</span>
+          {data && <span className="knowledge-doc-count">{data.total}</span>}
+        </Flex>
+      ),
+      key: 'title',
+      render: (_, entry) => (
+        <div className="knowledge-doc-primary">
+          <Tooltip title={entry.title} placement="topLeft" mouseEnterDelay={0.4}>
+            <button
+              type="button"
+              className="knowledge-doc-title"
+              onClick={event => {
+                event.stopPropagation()
+                onOpen(entry)
+              }}
+            >
+              <FileTextOutlined aria-hidden="true" />
+              <span>{entry.title}</span>
+            </button>
+          </Tooltip>
+          <div className="knowledge-doc-mobile">
+            <span>{entryType(entry)}</span>
+            <span>{ownerLabel(entry.profileId, names)}</span>
+            <span>v{entry.currentVersion}</span>
+            <time dateTime={entry.updatedAt}>{formatDateTime(entry.updatedAt)}</time>
+          </div>
+        </div>
+      ),
+    },
     {
       title: '类型',
-      dataIndex: 'kind',
-      width: 110,
-      render: (value: KnowledgeEntryKind) => (
-        <Tag color={KIND_META[value].color}>{KIND_META[value].label}</Tag>
-      ),
-    },
-    {
-      title: '分类',
-      dataIndex: 'category',
-      width: 140,
-      render: (value: string | null) => value ?? '-',
-    },
-    {
-      title: '当前版本',
-      dataIndex: 'currentVersion',
-      width: 100,
-      render: (value: number) => `v${value}`,
-    },
-    { title: '更新时间', dataIndex: 'updatedAt', width: 180, render: formatDateTime },
-    {
-      title: '操作',
-      key: 'action',
-      width: 100,
+      key: 'kind',
+      responsive: ['md'],
+      width: '18%',
       render: (_, entry) => (
-        <Button type="link" size="small" onClick={() => setSelected(entry)}>
-          版本历史
-        </Button>
+        <span className="knowledge-doc-value" title={entryType(entry)}>
+          {entryType(entry)}
+        </span>
       ),
+    },
+    {
+      title: '归属企业',
+      key: 'profileId',
+      responsive: ['md'],
+      width: '17%',
+      render: (_, entry) => {
+        const label = ownerLabel(entry.profileId, names)
+        return (
+          <span className="knowledge-doc-value" title={label}>
+            {label}
+          </span>
+        )
+      },
+    },
+    {
+      title: '版本',
+      dataIndex: 'currentVersion',
+      responsive: ['md'],
+      width: 74,
+      render: (version: number) => <span className="knowledge-doc-value">v{version}</span>,
+    },
+    {
+      title: '更新时间',
+      dataIndex: 'updatedAt',
+      responsive: ['md'],
+      width: 152,
+      align: 'right',
+      render: (updatedAt: string) => {
+        const time = formatDateTime(updatedAt)
+        return (
+          <time className="knowledge-doc-value" dateTime={updatedAt} title={time}>
+            {time.replace(/:\d{2}$/, '')}
+          </time>
+        )
+      },
     },
   ]
-
   return (
-    <Flex vertical gap={16}>
-      <Flex gap={8} align="center">
-        <span>类型</span>
-        <Select
-          allowClear
-          placeholder="全部"
-          style={{ width: 160 }}
-          value={kind}
-          options={Object.values(KnowledgeEntryKind).map(value => ({
-            value,
-            label: KIND_META[value].label,
-          }))}
-          onChange={value => {
-            setKind(value)
-            setPage(1)
+    <Flex vertical gap={8} className="knowledge-documents">
+      {error && (
+        <Alert
+          type="error"
+          showIcon
+          title={getErrorMessage(error)}
+          action={
+            <Button size="small" onClick={() => void refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
+      {(!error || data) && (
+        <Table
+          rowKey="id"
+          size="small"
+          tableLayout="fixed"
+          columns={columns}
+          dataSource={data?.items}
+          loading={isFetching}
+          onRow={entry => ({ onClick: () => onOpen(entry) })}
+          pagination={{
+            current: page,
+            pageSize: PAGE_SIZE,
+            total: data?.total ?? 0,
+            onChange: setPage,
+            showSizeChanger: false,
+            hideOnSinglePage: true,
+            responsive: true,
+          }}
+          locale={{
+            emptyText: isFetching ? null : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  kind ? '没有符合条件的条目，试试其他类型。' : '审批通过后，知识条目会出现在这里。'
+                }
+              />
+            ),
           }}
         />
-      </Flex>
-      {error && <Alert type="error" showIcon message={getErrorMessage(error)} />}
-      <Table
-        rowKey="id"
-        columns={columns}
-        dataSource={data?.items}
-        loading={isFetching}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total: data?.total ?? 0,
-          onChange: setPage,
-          showSizeChanger: false,
-        }}
-        locale={{ emptyText: '知识库还是空的' }}
-      />
-      <KnowledgeVersionDrawer entry={selected} onClose={() => setSelected(undefined)} />
+      )}
     </Flex>
   )
 }

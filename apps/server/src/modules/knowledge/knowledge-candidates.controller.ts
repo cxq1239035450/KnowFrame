@@ -21,7 +21,8 @@ export class KnowledgeCandidatesController {
   constructor(private readonly reviewService: KnowledgeCandidateReviewService) {}
 
   @ApiOperation({
-    summary: '入库候选列表（status、source、分页）；待审批按提交先后排列，其他按创建时间倒序',
+    summary:
+      '当前企业的入库候选列表（status、source、分页）；待审批按提交先后排列，其他按创建时间倒序',
   })
   @ApiOkResponse({ type: KnowledgeCandidatePageDto })
   @Get()
@@ -29,7 +30,7 @@ export class KnowledgeCandidatesController {
     return this.reviewService.list(query)
   }
 
-  @ApiOperation({ summary: '各状态的候选数量' })
+  @ApiOperation({ summary: '当前企业各状态的候选数量' })
   @ApiOkResponse({ type: KnowledgeCandidateStatsDto })
   @Get('stats')
   stats(): Promise<KnowledgeCandidateStats> {

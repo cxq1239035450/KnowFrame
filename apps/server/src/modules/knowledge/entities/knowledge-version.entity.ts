@@ -5,11 +5,13 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, Unique } from 'typeorm'
 import { EMBEDDING_DIMENSIONS } from '../knowledge.constants'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('knowledge_versions')
 @Unique(['entryId', 'version'])
 // HNSW 向量索引由迁移手写创建，synchronize: false 让 migration:generate 不去删除或重建它
 @Index('IDX_knowledge_versions_embedding_hnsw', { synchronize: false })
-export class KnowledgeVersionEntity {
+export class KnowledgeVersionEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 

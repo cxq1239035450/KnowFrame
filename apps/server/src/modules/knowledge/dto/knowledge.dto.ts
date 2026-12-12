@@ -1,6 +1,6 @@
 /**
  * @file 知识库 DTO
- * @description 基于共享 schema 生成知识库与入库审批接口的请求与响应 DTO，用于参数校验与 OpenAPI 文档。
+ * @description 基于共享 schema 生成知识条目、图谱与入库审批接口的请求与响应 DTO，用于参数校验与 OpenAPI 文档。
  */
 import { createZodDto } from 'nestjs-zod'
 import {
@@ -9,6 +9,8 @@ import {
   KnowledgeCandidateSchema,
   KnowledgeCandidateStatsSchema,
   KnowledgeEntrySchema,
+  KnowledgeGraphQuerySchema,
+  KnowledgeGraphSchema,
   KnowledgeListQuerySchema,
   KnowledgeSearchHitSchema,
   KnowledgeSearchRequestSchema,
@@ -17,6 +19,10 @@ import {
 } from '@knowframe/shared'
 
 export class KnowledgeListQueryDto extends createZodDto(KnowledgeListQuerySchema) {}
+
+export class KnowledgeGraphQueryDto extends createZodDto(KnowledgeGraphQuerySchema) {}
+
+export class KnowledgeGraphDto extends createZodDto(KnowledgeGraphSchema) {}
 
 export class KnowledgeSearchRequestDto extends createZodDto(KnowledgeSearchRequestSchema) {}
 

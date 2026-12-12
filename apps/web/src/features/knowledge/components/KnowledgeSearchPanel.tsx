@@ -1,60 +1,133 @@
 /**
- * @file 知识检索面板
- * @description 输入问题做语义检索，展示命中片段、相似度与引用依据（条目、版本、来源）。
+ * @file 语义检索与相关知识
+ * @description 按当前企业和类型检索，按相关性展示原文摘要、引用版本和来源。点击标题打开文档，清除结果后回到列表。
  */
-import type { KnowledgeSearchHit } from '@knowframe/shared'
-import { Alert, Card, Empty, Flex, Input, Tag, Typography } from 'antd'
+import { CloseOutlined, FileTextOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons'
+import type { KnowledgeSearchHit, KnowledgeEntryKind } from '@knowframe/shared'
+import { Alert, Button, Flex, Input, Tooltip } from 'antd'
+import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { useKnowledgeSearch } from '../api/knowledge.api'
+import type { KnowledgeEntryTarget } from './KnowledgeEntryDrawer'
+import './knowledge-list.css'
 
 const TOP_K = 5
 
-function SearchHitCard({ hit }: { hit: KnowledgeSearchHit }): React.JSX.Element {
+function SearchHitItem({
+  hit,
+  onOpen,
+}: {
+  hit: KnowledgeSearchHit
+  onOpen: (entry: KnowledgeEntryTarget) => void
+}): React.JSX.Element {
   const { citation } = hit
+  const source = citation.sourceUrl
   return (
-    <Card
-      size="small"
-      title={hit.title}
-      extra={<Tag color="blue">相似度 {(hit.score * 100).toFixed(1)}%</Tag>}
-    >
-      <Typography.Paragraph className="pre-wrap">{hit.excerpt}</Typography.Paragraph>
-      <Typography.Text type="secondary">
-        引用：条目 {citation.entryId.slice(0, 8)} · 第 {citation.version} 版
-        {citation.sourceUrl && (
-          <>
-            {' · '}
-            <Typography.Link href={citation.sourceUrl} target="_blank" rel="noreferrer">
-              来源
-            </Typography.Link>
-          </>
-        )}
-      </Typography.Text>
-    </Card>
+    <li className="knowledge-search-hit">
+      <Flex gap={12} align="center">
+        <Tooltip title={hit.title} placement="topLeft" mouseEnterDelay={0.4}>
+          <button
+            type="button"
+            className="knowledge-doc-title"
+            onClick={() => onOpen({ id: hit.entryId, title: hit.title })}
+          >
+            <FileTextOutlined aria-hidden="true" />
+            <span>{hit.title}</span>
+          </button>
+        </Tooltip>
+        <span className="knowledge-search-score">相似度 {(hit.score * 100).toFixed(1)}%</span>
+      </Flex>
+      <p>{hit.excerpt}</p>
+      <Flex align="center" gap={10} wrap className="knowledge-search-citation">
+        <span title={citation.entryId}>
+          引用 {citation.entryId.slice(0, 8)} · 第 {citation.version} 版
+        </span>
+        {source &&
+          (/^https?:\/\//i.test(source) ? (
+            <a href={source} target="_blank" rel="noopener noreferrer">
+              <LinkOutlined aria-hidden="true" /> 查看来源
+            </a>
+          ) : (
+            <span>{source}</span>
+          ))}
+      </Flex>
+    </li>
   )
 }
 
-export function KnowledgeSearchPanel(): React.JSX.Element {
+export function KnowledgeSearchPanel({
+  profileId,
+  kind,
+  onOpen,
+}: {
+  kind: KnowledgeEntryKind | undefined
+  profileId: string
+  onOpen: (entry: KnowledgeEntryTarget) => void
+}): React.JSX.Element {
   const search = useKnowledgeSearch()
+  const [input, setInput] = useState('')
+  const clear = (): void => {
+    search.reset()
+    setInput('')
+  }
+  const run = (value: string): void => {
+    const query = value.trim()
+    if (!query) {
+      clear()
+      return
+    }
+    search.mutate({
+      query,
+      topK: TOP_K,
+      ...(kind && { kinds: [kind] }),
+      profileId,
+    })
+  }
 
   return (
-    <Flex vertical gap={12}>
+    <div className="knowledge-search-panel">
       <Input.Search
-        placeholder="输入问题，例如：竞品最近的发布节奏"
-        enterButton="检索"
+        aria-label="语义检索知识库"
+        placeholder="输入关键词或一句话"
+        enterButton="语义检索"
+        prefix={<SearchOutlined aria-hidden="true" />}
         allowClear
+        maxLength={1000}
         loading={search.isPending}
-        onSearch={value => {
-          const query = value.trim()
-          if (query) search.mutate({ query, topK: TOP_K })
-        }}
+        value={input}
+        onChange={event => setInput(event.target.value)}
+        onSearch={run}
       />
-      {search.error && <Alert type="error" showIcon message={getErrorMessage(search.error)} />}
-      {search.data &&
-        (search.data.length ? (
-          search.data.map(hit => <SearchHitCard key={`${hit.entryId}-${hit.version}`} hit={hit} />)
-        ) : (
-          <Empty description="没有找到相关知识" />
-        ))}
-    </Flex>
+      {search.error && (
+        <Alert
+          className="knowledge-search-feedback"
+          type="error"
+          showIcon
+          title={getErrorMessage(search.error)}
+        />
+      )}
+      {search.data && (
+        <section aria-label="语义检索结果" aria-live="polite" className="knowledge-search-feedback">
+          <Flex gap={12} align="center" justify="space-between">
+            <span className="knowledge-search-summary" title={search.variables?.query}>
+              {search.data.length
+                ? `${search.data.length} 条相关知识`
+                : '没有找到相关知识，换个说法试试'}
+              {search.data.length > 0 && search.variables?.query && ` · ${search.variables.query}`}
+            </span>
+            <Button size="small" type="text" icon={<CloseOutlined />} onClick={clear}>
+              清除结果
+            </Button>
+          </Flex>
+          {search.data.length > 0 && (
+            <ol>
+              {search.data.map(hit => (
+                <SearchHitItem key={`${hit.entryId}-${hit.version}`} hit={hit} onOpen={onOpen} />
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+    </div>
   )
 }

@@ -1,10 +1,11 @@
 /**
  * @file 入库候选详情抽屉
- * @description 展示候选的来源、正文、Agent 入库评估、来源对象的 bot 评分表与人工审批区；评估中由 hook 自动轮询。
+ * @description 展示候选的来源、归属企业（提交时确定，只展示不可更改）、正文、Agent 入库评估、来源对象的 bot 评分表与人工审批区（可“通过并看下一条”）；加载时显示骨架屏，评估中由 hook 自动轮询。
  */
-import { Alert, Descriptions, Drawer, Flex, Result, Spin, Tag, Typography } from 'antd'
+import { Alert, Descriptions, Drawer, Flex, Result, Skeleton, Tag, Typography } from 'antd'
 import { toCompletedReview } from '@/components/scorecard'
 import { ScorecardCard } from '@/components/ScorecardCard'
+import { ownerLabel, useProfileNames } from '@/lib/enterprise-profiles'
 import { formatDateTime } from '@/lib/format'
 import { ApiError, getErrorMessage } from '@/lib/request'
 import { useKnowledgeCandidate, useRetryCandidateAssessment } from '../api/knowledge-approvals.api'
@@ -15,6 +16,9 @@ import { DecisionPanel } from './DecisionPanel'
 
 interface CandidateDrawerProps {
   candidateId: string | undefined
+  /** 当前列表中的下一条待审批候选 */
+  nextId?: string
+  onOpen?: (id: string) => void
   onClose: () => void
 }
 
@@ -27,12 +31,18 @@ const CONTENT_STYLE: React.CSSProperties = {
   background: 'rgba(0, 0, 0, 0.02)',
 }
 
-export function CandidateDrawer({ candidateId, onClose }: CandidateDrawerProps): React.JSX.Element {
+export function CandidateDrawer({
+  candidateId,
+  nextId,
+  onOpen,
+  onClose,
+}: CandidateDrawerProps): React.JSX.Element {
   const { data: candidate, isLoading, error } = useKnowledgeCandidate(candidateId)
   const retry = useRetryCandidateAssessment()
+  const names = useProfileNames()
 
   const body = (): React.ReactNode => {
-    if (isLoading) return <Spin />
+    if (isLoading) return <Skeleton active paragraph={{ rows: 10 }} />
     if (!candidate) {
       const notFound = error instanceof ApiError && (error.status === 404 || error.status === 400)
       return (
@@ -51,9 +61,12 @@ export function CandidateDrawer({ candidateId, onClose }: CandidateDrawerProps):
         )}
         <Descriptions size="small" column={2}>
           <Descriptions.Item label="来源">
-            <Tag color={source.color}>{source.label}</Tag>
+            <Tag>{source.label}</Tag>
           </Descriptions.Item>
           <Descriptions.Item label="分类">{candidate.category ?? '—'}</Descriptions.Item>
+          <Descriptions.Item label="归属企业" span={2}>
+            {candidate.profileId ? ownerLabel(candidate.profileId, names) : '未归属'}
+          </Descriptions.Item>
           <Descriptions.Item label="原始链接" span={2}>
             {candidate.sourceUrl ? (
               <Typography.Link href={candidate.sourceUrl} target="_blank" rel="noreferrer">
@@ -86,7 +99,7 @@ export function CandidateDrawer({ candidateId, onClose }: CandidateDrawerProps):
         ) : (
           <Typography.Text type="secondary">来源对象暂无 bot 评分表</Typography.Text>
         )}
-        <DecisionPanel key={candidate.id} candidate={candidate} />
+        <DecisionPanel key={candidate.id} candidate={candidate} nextId={nextId} onNext={onOpen} />
       </Flex>
     )
   }

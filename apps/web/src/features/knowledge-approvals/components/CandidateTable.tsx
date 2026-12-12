@@ -1,132 +1,130 @@
 /**
  * @file 入库候选列表
- * @description 按状态（默认待审批）与来源筛选、分页展示入库候选：标题、来源、Agent 建议与分数、bot 结论与总分、状态与创建时间；有候选在评估中时自动刷新。
+ * @description 分页展示入库候选：标题（打开详情）、来源、归属企业（没有归属的标为未归属，只能驳回）、双审结论（Agent 评估 + bot 校验合并）、状态与创建时间；筛选到单一状态时隐藏状态列。查看待审批或全部候选时可以勾选，只有待审批的候选可选。数据与分页由外层传入。
  */
-import { ReloadOutlined } from '@ant-design/icons'
 import type { KnowledgeCandidate, KnowledgeCandidateSource } from '@knowframe/shared'
-import { Alert, Button, Flex, Segmented, Select, Table, Tag } from 'antd'
+import { Table, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { useState } from 'react'
-import { toCompletedReview } from '@/components/scorecard'
-import { ScorecardTag } from '@/components/ScorecardTag'
+import { ownerLabel, useProfileNames } from '@/lib/enterprise-profiles'
 import { formatDateTime } from '@/lib/format'
-import { getErrorMessage } from '@/lib/request'
-import { useKnowledgeCandidates, useKnowledgeCandidateStats } from '../api/knowledge-approvals.api'
-import {
-  buildCandidateQuery,
-  buildStatusFilterOptions,
-  CANDIDATE_SOURCE_META,
-  CANDIDATE_SOURCE_OPTIONS,
-  type CandidateStatusFilter,
-  RECOMMENDATION_META,
-} from '../candidate-status'
+import { CANDIDATE_SOURCE_META, canDecide } from '../candidate-status'
 import { CandidateStatusTag } from './CandidateStatusTag'
-
-const PAGE_SIZE = 20
+import { CandidateTitleCell, DualReviewCell } from './CandidateCells'
 
 interface CandidateTableProps {
-  status: CandidateStatusFilter
-  source: KnowledgeCandidateSource | undefined
-  selectedId: string | undefined
-  onStatusChange: (status: CandidateStatusFilter) => void
-  onSourceChange: (source: KnowledgeCandidateSource | undefined) => void
+  items: readonly KnowledgeCandidate[] | undefined
+  total: number
+  loading: boolean
+  page: number
+  pageSize: number
+  showStatus: boolean
+  selectable: boolean
+  selectedIds: readonly string[]
+  busy: boolean
+  onPageChange: (page: number) => void
+  onSelectionChange: (ids: string[]) => void
   onOpen: (id: string) => void
 }
 
-const COLUMNS: ColumnsType<KnowledgeCandidate> = [
-  { title: '标题', dataIndex: 'title', ellipsis: true },
-  {
-    title: '来源',
-    dataIndex: 'source',
-    width: 100,
-    render: (source: KnowledgeCandidateSource) => (
-      <Tag color={CANDIDATE_SOURCE_META[source].color}>{CANDIDATE_SOURCE_META[source].label}</Tag>
-    ),
-  },
-  {
-    title: 'Agent 评估',
-    key: 'assessment',
-    width: 150,
-    render: (_, item) => {
-      if (!item.assessment) return '—'
-      const meta = RECOMMENDATION_META[item.assessment.recommendation]
-      return <Tag color={meta.color}>{`${meta.label} · ${item.assessment.score}`}</Tag>
+function buildColumns(
+  showStatus: boolean,
+  onOpen: (id: string) => void,
+  names: ReadonlyMap<string, string>,
+): ColumnsType<KnowledgeCandidate> {
+  return [
+    {
+      title: '标题',
+      dataIndex: 'title',
+      render: (_, item) => <CandidateTitleCell candidate={item} onOpen={onOpen} />,
     },
-  },
-  {
-    title: 'bot 校验',
-    key: 'scorecard',
-    width: 130,
-    render: (_, item) =>
-      item.scorecard ? <ScorecardTag review={toCompletedReview(item.scorecard)} /> : '—',
-  },
-  {
-    title: '状态',
-    dataIndex: 'status',
-    width: 130,
-    render: (status: KnowledgeCandidate['status']) => <CandidateStatusTag status={status} />,
-  },
-  { title: '创建时间', dataIndex: 'createdAt', width: 170, render: formatDateTime },
-]
+    {
+      title: '来源',
+      dataIndex: 'source',
+      width: 120,
+      render: (source: KnowledgeCandidateSource) => (
+        <Tag style={{ marginInlineEnd: 0 }}>{CANDIDATE_SOURCE_META[source].label}</Tag>
+      ),
+    },
+    {
+      title: '归属企业',
+      dataIndex: 'profileId',
+      width: 130,
+      render: (profileId: string | null) =>
+        profileId ? (
+          <Typography.Text ellipsis>{ownerLabel(profileId, names)}</Typography.Text>
+        ) : (
+          <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+            未归属
+          </Tag>
+        ),
+    },
+    {
+      title: '双审结论',
+      key: 'dual-review',
+      width: 150,
+      render: (_, item) => <DualReviewCell candidate={item} />,
+    },
+    ...(showStatus
+      ? [
+          {
+            title: '状态',
+            dataIndex: 'status',
+            width: 130,
+            render: (status: KnowledgeCandidate['status']) => (
+              <CandidateStatusTag status={status} />
+            ),
+          },
+        ]
+      : []),
+    { title: '创建时间', dataIndex: 'createdAt', width: 170, render: formatDateTime },
+  ]
+}
 
 export function CandidateTable({
-  status,
-  source,
-  selectedId,
-  onStatusChange,
-  onSourceChange,
+  items,
+  total,
+  loading,
+  page,
+  pageSize,
+  showStatus,
+  selectable,
+  selectedIds,
+  busy,
+  onPageChange,
+  onSelectionChange,
   onOpen,
 }: CandidateTableProps): React.JSX.Element {
-  const [page, setPage] = useState(1)
-  const { data: stats } = useKnowledgeCandidateStats()
-  const { data, isFetching, error, refetch } = useKnowledgeCandidates(
-    buildCandidateQuery({ page, pageSize: PAGE_SIZE, status, source }),
-  )
-
+  const names = useProfileNames()
   return (
-    <Flex vertical gap={12}>
-      <Flex gap={12} align="center" wrap>
-        <Segmented<CandidateStatusFilter>
-          value={status}
-          options={buildStatusFilterOptions(stats)}
-          onChange={value => {
-            setPage(1)
-            onStatusChange(value)
-          }}
-        />
-        <Select
-          allowClear
-          placeholder="全部来源"
-          style={{ width: 140 }}
-          options={CANDIDATE_SOURCE_OPTIONS}
-          value={source}
-          onChange={value => {
-            setPage(1)
-            onSourceChange(value)
-          }}
-        />
-        <Button icon={<ReloadOutlined />} onClick={() => void refetch()}>
-          刷新
-        </Button>
-      </Flex>
-      {error && <Alert type="error" showIcon title={`读取候选失败：${getErrorMessage(error)}`} />}
-      <Table
-        rowKey="id"
-        size="middle"
-        columns={COLUMNS}
-        dataSource={data?.items}
-        loading={isFetching && !data}
-        rowClassName={item => (item.id === selectedId ? 'ant-table-row-selected' : '')}
-        onRow={item => ({ onClick: () => onOpen(item.id), style: { cursor: 'pointer' } })}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total: data?.total ?? 0,
-          onChange: setPage,
-          showSizeChanger: false,
-        }}
-        locale={{ emptyText: '没有符合条件的入库候选' }}
-      />
-    </Flex>
+    <Table
+      rowKey="id"
+      scroll={{ x: showStatus ? 1010 : 880 }}
+      size="middle"
+      tableLayout="fixed"
+      columns={buildColumns(showStatus, onOpen, names)}
+      dataSource={items ? [...items] : undefined}
+      loading={loading}
+      rowSelection={
+        selectable
+          ? {
+              selectedRowKeys: [...selectedIds],
+              onChange: keys => onSelectionChange(keys.map(String)),
+              getCheckboxProps: item => ({
+                disabled: busy || !canDecide(item),
+                'aria-label': `选择 ${item.title}`,
+              }),
+            }
+          : undefined
+      }
+      pagination={{
+        current: page,
+        pageSize,
+        total,
+        onChange: onPageChange,
+        showSizeChanger: false,
+        hideOnSinglePage: true,
+      }}
+      locale={{ emptyText: '没有符合条件的入库候选' }}
+    />
   )
 }

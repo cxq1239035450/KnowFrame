@@ -1,6 +1,6 @@
 /**
  * @file 入库审批接口与 Query hooks
- * @description 封装入库候选列表、详情、各状态数量、人工审批与重新评估请求；有候选在评估中时轮询列表与详情，数量每 30 秒刷新一次，审批或评估结束后刷新列表与数量。
+ * @description 封装入库候选列表、详情、各状态数量、人工审批（单条与批量）与重新评估请求；批量审批没有专门接口，逐条顺序调用单条审批接口并回报进度，单条失败不中断其余候选。有候选在评估中时轮询列表与详情，数量每 30 秒刷新一次，审批或评估结束后刷新列表与数量。
  */
 import {
   type DecideKnowledgeCandidateRequest,
@@ -11,7 +11,8 @@ import {
 } from '@knowframe/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
-import { request } from '@/lib/request'
+import { getErrorMessage, request } from '@/lib/request'
+import type { BatchResult } from '../candidate-review'
 import { isCandidateAssessing } from '../candidate-status'
 
 const POLL_INTERVAL_MS = 3_000
@@ -93,6 +94,42 @@ export function useDecideKnowledgeCandidate() {
       void queryClient.invalidateQueries({ queryKey: candidateKeys.lists })
       void queryClient.invalidateQueries({ queryKey: candidateKeys.stats })
       // 审批通过会写入新的知识条目
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-entries'] })
+    },
+  })
+}
+
+export interface BatchDecisionInput {
+  ids: readonly string[]
+  body: DecideKnowledgeCandidateRequest
+  onProgress?: (done: number, total: number) => void
+}
+
+/** 顺序执行而不是并发：通过会写入知识条目并生成向量，避免一次压上几十个写请求 */
+export function useBatchDecideKnowledgeCandidates() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ ids, body, onProgress }: BatchDecisionInput): Promise<BatchResult> => {
+      const result: BatchResult = { succeeded: [], failed: [] }
+      for (const [index, id] of ids.entries()) {
+        try {
+          const candidate = await request(`/knowledge-candidates/${id}/decision`, {
+            method: 'POST',
+            body,
+            schema: KnowledgeCandidateSchema,
+          })
+          queryClient.setQueryData(candidateKeys.detail(candidate.id), candidate)
+          result.succeeded.push(id)
+        } catch (error) {
+          result.failed.push({ id, error: getErrorMessage(error) })
+        }
+        onProgress?.(index + 1, ids.length)
+      }
+      return result
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: candidateKeys.lists })
+      void queryClient.invalidateQueries({ queryKey: candidateKeys.stats })
       void queryClient.invalidateQueries({ queryKey: ['knowledge-entries'] })
     },
   })

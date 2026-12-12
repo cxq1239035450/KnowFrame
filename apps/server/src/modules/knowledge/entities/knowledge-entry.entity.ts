@@ -1,9 +1,10 @@
 /**
  * @file 知识条目实体
- * @description 知识条目的主表，记录类型、标题、分类、幂等键与当前生效版本；正文与向量存放在版本表。
+ * @description 知识条目的主表，记录类型、标题、分类、归属企业、幂等键与当前生效版本；正文与向量存放在版本表。
  */
 import {
   Column,
+  ForeignKey,
   CreateDateColumn,
   Entity,
   Index,
@@ -13,6 +14,7 @@ import {
 import type { KnowledgeEntryKind } from '@knowframe/shared'
 
 @Entity('knowledge_entries')
+@Index(['profileId', 'sourceKey'], { unique: true })
 export class KnowledgeEntryEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string
@@ -26,7 +28,15 @@ export class KnowledgeEntryEntity {
   @Column({ type: 'varchar', length: 100, nullable: true, comment: '分类' })
   category: string | null
 
-  @Index({ unique: true })
+  @Index('IDX_knowledge_entries_profile_id')
+  @ForeignKey('enterprise_profiles', { onDelete: 'RESTRICT' })
+  @Column({
+    type: 'uuid',
+    nullable: true,
+    comment: '所属企业工作空间 ID，历史未归属内容不可见',
+  })
+  profileId: string | null
+
   @Column({
     type: 'varchar',
     length: 128,

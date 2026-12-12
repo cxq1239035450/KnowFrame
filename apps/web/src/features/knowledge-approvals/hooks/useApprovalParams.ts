@@ -1,6 +1,6 @@
 /**
  * @file 入库审批地址参数
- * @description 把状态筛选、来源筛选与打开的候选保存在 URL 查询参数中（status、source、candidate），其他页面可以直接链接到某个候选。
+ * @description 在 URL 中保存工作空间内的状态、来源和候选详情参数，忽略旧链接中的企业范围。
  */
 import type { KnowledgeCandidateSource } from '@knowframe/shared'
 import { useCallback, useMemo } from 'react'
@@ -30,6 +30,7 @@ export function useApprovalParams(): ApprovalParams {
     (patch: ParamPatch) =>
       setParams(previous => {
         const next = new URLSearchParams(previous)
+        next.delete('profile')
         Object.entries(patch).forEach(([key, value]) => {
           if (value) next.set(key, value)
           else next.delete(key)

@@ -28,6 +28,8 @@ const SOURCE_LABELS: Record<KnowledgeCandidateSource, string> = {
   [KnowledgeCandidateSource.AUDIENCE_PERSONA]: 'Agent 推断的分版位行业用户画像（非平台统计数据）',
   [KnowledgeCandidateSource.INTEL_SOCIAL_SUMMARY]:
     '爆款内容采集批次的爆款规律总结（Agent 根据所列视频归纳）',
+  [KnowledgeCandidateSource.ENTERPRISE_PROFILE]:
+    '企业画像（Agent 阅读企业官网生成，经人工确认或编辑）',
 }
 
 const SOURCE_GUIDANCE: Partial<Record<KnowledgeCandidateSource, readonly string[]>> = {
@@ -40,6 +42,11 @@ const SOURCE_GUIDANCE: Partial<Record<KnowledgeCandidateSource, readonly string[
     '- 这是对一批爆款视频的规律总结（爆款选题、前 3 秒钩子、高频内容标签、文案 Hashtag、发布时段、版位观察）。',
     '- 逐项判断结论是否都能在正文所列视频中找到依据；出现所列视频之外的数据、账号或结论视为编造。',
     '- 判断总结能否直接用于短视频选题与脚本编写（例如可照着写的钩子句式、可复用的选题方向），只有套话的总结不要入库。',
+  ],
+  [KnowledgeCandidateSource.ENTERPRISE_PROFILE]: [
+    '- 这是企业自身的画像（产品、应用场景、目标客户、卖点、想要与不想要的内容），供策划短视频与筛选爆款内容使用。',
+    '- 判断产品、场景与卖点是否具体到能指导选题与脚本；只有“品质可靠、服务优质”之类套话的画像不要入库。',
+    '- 正文注明内容经过人工编辑时，以人工内容为准，不要因为与官网措辞不同而判为编造。',
   ],
 }
 

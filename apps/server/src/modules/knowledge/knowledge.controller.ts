@@ -1,11 +1,12 @@
 /**
  * @file 知识库控制器
- * @description 提供知识条目列表、版本历史与语义检索接口；只做参数接收与结果返回。
+ * @description 提供当前企业的知识条目列表、图谱、版本历史与语义检索接口，只做参数接收与结果返回。
  */
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common'
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
 import type {
   KnowledgeEntry,
+  KnowledgeGraph,
   KnowledgeSearchHit,
   KnowledgeVersion,
   PageResult,
@@ -13,6 +14,8 @@ import type {
 import { IdParamDto } from '@dtos/id-param.dto'
 import {
   KnowledgeEntryPageDto,
+  KnowledgeGraphDto,
+  KnowledgeGraphQueryDto,
   KnowledgeListQueryDto,
   KnowledgeSearchHitDto,
   KnowledgeSearchRequestDto,
@@ -29,11 +32,20 @@ export class KnowledgeController {
     private readonly searchService: KnowledgeSearchService,
   ) {}
 
-  @ApiOperation({ summary: '知识条目列表' })
+  @ApiOperation({ summary: '当前企业的知识条目列表，省略 profileId 时范围不变' })
   @ApiOkResponse({ type: KnowledgeEntryPageDto })
   @Get('knowledge-entries')
   list(@Query() query: KnowledgeListQueryDto): Promise<PageResult<KnowledgeEntry>> {
     return this.knowledgeService.list(query)
+  }
+
+  @ApiOperation({
+    summary: '当前企业的知识图谱，返回最近更新的最多 160 个条目及当前版本的图内引用',
+  })
+  @ApiOkResponse({ type: KnowledgeGraphDto })
+  @Get('knowledge-graph')
+  graph(@Query() query: KnowledgeGraphQueryDto): Promise<KnowledgeGraph> {
+    return this.knowledgeService.graph(query)
   }
 
   @ApiOperation({ summary: '知识条目版本历史' })
@@ -43,7 +55,7 @@ export class KnowledgeController {
     return this.knowledgeService.listVersions(params.id)
   }
 
-  @ApiOperation({ summary: '语义检索，返回结果与引用依据' })
+  @ApiOperation({ summary: '仅检索当前企业的知识，返回结果与引用依据' })
   @ApiOkResponse({ type: [KnowledgeSearchHitDto] })
   @HttpCode(HttpStatus.OK)
   @Post('knowledge/search')

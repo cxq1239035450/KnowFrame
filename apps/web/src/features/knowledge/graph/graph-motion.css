@@ -1,0 +1,87 @@
+/* 图谱上的呼吸光环和关系光点只改变透明度与变换，不参与 G6 画布的命中测试。 */
+.kg-signals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.kg-ring,
+.kg-signal {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.kg-ring {
+  width: calc(var(--kg-radius) * 2);
+  height: calc(var(--kg-radius) * 2);
+  margin: calc(0px - var(--kg-radius));
+  border: 1.4px solid currentColor;
+  box-sizing: border-box;
+  border-radius: 50%;
+  animation: kg-ripple 4s ease-out infinite;
+}
+.kg-tracing .kg-ring {
+  border-width: 2px;
+  animation-duration: 2.1s;
+}
+.kg-signal {
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 5px currentColor;
+  animation: kg-travel 3.8s cubic-bezier(0.24, 0.35, 0.58, 0.91) infinite;
+}
+.kg-signal::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  width: min(19px, calc(var(--kg-travel) * 0.15));
+  height: 3px;
+  background: linear-gradient(to left, currentColor, transparent);
+  opacity: 0.6;
+}
+.kg-tracing .kg-signal {
+  animation-duration: 2.25s;
+}
+@keyframes kg-travel {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--kg-angle)) translateX(0);
+  }
+  10%,
+  47% {
+    opacity: 0.92;
+  }
+  62%,
+  100% {
+    opacity: 0;
+    transform: rotate(var(--kg-angle)) translateX(var(--kg-travel));
+  }
+}
+@keyframes kg-ripple {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  9% {
+    opacity: 0.54;
+  }
+  65%,
+  100% {
+    opacity: 0;
+    transform: scale(1.92);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kg-signals {
+    display: none;
+  }
+  .kg-signal,
+  .kg-ring {
+    animation: none;
+  }
+}

@@ -1,6 +1,6 @@
 /**
  * @file 入库审批服务测试
- * @description 验证审批只针对 pending 候选：通过时按候选写入知识库一次并记录审批结果，驳回不入库，重复提交相同结论幂等，其他状态返回 409；以及列表排序、状态统计与重新评估的条件。
+ * @description 验证审批只针对 pending 候选：通过时先在事务外生成向量，再在同一事务内锁定候选、写入知识库一次并记录审批结果；写入失败或内容在审批过程中变化时候选保持 pending；没有归属企业的候选不能通过（只能驳回）；驳回不入库，重复提交相同结论幂等，其他状态返回 409；以及按归属企业筛选、列表排序、状态统计与重新评估的条件。
  */
 import {
   type DecideKnowledgeCandidateRequest,
@@ -8,7 +8,9 @@ import {
   KnowledgeCandidateDecision,
   KnowledgeCandidateSource,
   KnowledgeCandidateStatus,
+  KNOWLEDGE_PROFILE_REQUIRED_HINT,
 } from '@knowframe/shared'
+import { runInWorkspace } from '@common/workspace/workspace-context'
 import { BusinessException } from '@exceptions/business.exception'
 import { FakeQueue, InMemoryRepository } from '@utils/__test__/in-memory.fakes'
 import {
@@ -16,9 +18,15 @@ import {
   toCandidateIngestInput,
 } from '../candidates/knowledge-candidate-review.service'
 import type { KnowledgeCandidateEntity } from '../entities/knowledge-candidate.entity'
-import { ASSESSMENT, candidateRow, SCORECARD } from './knowledge-candidate.fixtures'
+import {
+  ASSESSMENT,
+  candidateRow,
+  OWNER_PROFILE_ID,
+  SCORECARD,
+} from './knowledge-candidate.fixtures'
 
 const ENTRY_ID = '00000000-0000-4000-8000-000000000001'
+const EMBEDDING = [0.1, 0.2]
 const { APPROVE, REJECT } = KnowledgeCandidateDecision
 
 const req = (
@@ -30,7 +38,10 @@ const req = (
 describe('KnowledgeCandidateReviewService', () => {
   let candidates: InMemoryRepository<KnowledgeCandidateEntity>
   let queue: FakeQueue
-  let ingest: { ingestCandidate: jest.Mock }
+  let ingest: { embedCandidate: jest.Mock; ingestCandidate: jest.Mock }
+  let events: string[]
+  let manager: { findOne: jest.Mock; update: jest.Mock }
+  let dataSource: { transaction: jest.Mock }
   let service: KnowledgeCandidateReviewService
 
   const pending = (overrides: Partial<KnowledgeCandidateEntity> = {}): KnowledgeCandidateEntity =>
@@ -52,15 +63,34 @@ describe('KnowledgeCandidateReviewService', () => {
   beforeEach(() => {
     candidates = new InMemoryRepository<KnowledgeCandidateEntity>()
     queue = new FakeQueue()
-    ingest = { ingestCandidate: jest.fn(async () => ({ entryId: ENTRY_ID, created: true })) }
-    const manager = {
-      findOne: (_entity: unknown, options: { where: Record<string, unknown> }) =>
-        candidates.findOne(options),
-      update: (_entity: unknown, where: Record<string, unknown>, patch: object) =>
-        candidates.update(where, patch),
+    events = []
+    ingest = {
+      embedCandidate: jest.fn(async () => {
+        events.push('embed')
+        return EMBEDDING
+      }),
+      ingestCandidate: jest.fn(async () => {
+        events.push('ingest')
+        return { entryId: ENTRY_ID, created: true }
+      }),
     }
-    const dataSource = {
-      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    manager = {
+      findOne: jest.fn((_entity: unknown, options: { where: Record<string, unknown> }) => {
+        events.push('lock')
+        return candidates.findOne(options)
+      }),
+      update: jest.fn((_entity: unknown, where: Record<string, unknown>, patch: object) => {
+        events.push('update')
+        return candidates.update(where, patch)
+      }),
+    }
+    dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => {
+        events.push('begin')
+        const result = await fn(manager)
+        events.push('commit')
+        return result
+      }),
     }
     service = new KnowledgeCandidateReviewService(
       dataSource as never,
@@ -77,9 +107,11 @@ describe('KnowledgeCandidateReviewService', () => {
 
       expect(ingest.ingestCandidate).toHaveBeenCalledTimes(1)
       expect(ingest.ingestCandidate).toHaveBeenCalledWith(
+        manager,
         expect.objectContaining({
           sourceKey: 'intel:hash-1',
           title: '更好的标题',
+          profileId: OWNER_PROFILE_ID,
           metadata: expect.objectContaining({
             contentHash: 'hash-1',
             candidateId: row.id,
@@ -87,6 +119,7 @@ describe('KnowledgeCandidateReviewService', () => {
             scorecard: expect.objectContaining({ verdict: SCORECARD.verdict, score: 64 }),
           }),
         }),
+        EMBEDDING,
       )
       expect(view).toMatchObject({
         status: KnowledgeCandidateStatus.APPROVED,
@@ -95,19 +128,33 @@ describe('KnowledgeCandidateReviewService', () => {
       })
     })
 
-    it('重复通过幂等返回，不会再次入库', async () => {
+    it('先在事务外生成向量，再在同一事务内锁定候选、写入条目并更新状态', async () => {
+      const row = pending()
+      await service.decide(row.id, req(APPROVE, 'alice'))
+
+      expect(events).toEqual(['embed', 'begin', 'lock', 'ingest', 'update', 'commit'])
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1)
+      expect(manager.findOne).toHaveBeenCalledWith(expect.anything(), {
+        where: { id: row.id },
+        lock: { mode: 'pessimistic_write' },
+      })
+    })
+
+    it('重复通过幂等返回，不会再次生成向量或入库', async () => {
       const row = pending()
       const request = req(APPROVE, 'alice')
       await service.decide(row.id, request)
       const again = await service.decide(row.id, request)
 
       expect(again.status).toBe(KnowledgeCandidateStatus.APPROVED)
+      expect(ingest.embedCandidate).toHaveBeenCalledTimes(1)
       expect(ingest.ingestCandidate).toHaveBeenCalledTimes(1)
     })
 
     it('驳回只记录审批结果，不写入知识库', async () => {
       const row = pending()
       const view = await service.decide(row.id, req(REJECT, 'bob'))
+      expect(ingest.embedCandidate).not.toHaveBeenCalled()
       expect(ingest.ingestCandidate).not.toHaveBeenCalled()
       expect(view).toMatchObject({
         status: KnowledgeCandidateStatus.REJECTED,
@@ -125,17 +172,68 @@ describe('KnowledgeCandidateReviewService', () => {
       expect(ingest.ingestCandidate).not.toHaveBeenCalled()
     })
 
+    it('没有归属企业的候选不能通过，提示先创建企业画像；仍可驳回', async () => {
+      const row = pending({ profileId: null })
+      const error: unknown = await service.decide(row.id, req(APPROVE)).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(BusinessException)
+      expect((error as BusinessException).errorCode).toBe(ErrorCode.INVALID_STATE)
+      expect((error as Error).message).toContain(KNOWLEDGE_PROFILE_REQUIRED_HINT)
+      expect(ingest.embedCandidate).not.toHaveBeenCalled()
+      expect(dataSource.transaction).not.toHaveBeenCalled()
+      expect(candidates.rows.get(row.id)?.status).toBe(KnowledgeCandidateStatus.PENDING)
+
+      await expect(service.decide(row.id, req(REJECT))).resolves.toMatchObject({
+        status: KnowledgeCandidateStatus.REJECTED,
+        profileId: null,
+      })
+    })
+
     it('候选不存在时返回 404', async () => {
       await expect(service.decide('missing', req(REJECT))).rejects.toMatchObject({
         errorCode: ErrorCode.NOT_FOUND,
       })
     })
 
-    it('入库失败时候选保持 pending', async () => {
+    it('生成向量失败时不开启事务，候选保持 pending', async () => {
       const row = pending()
-      ingest.ingestCandidate.mockRejectedValue(new Error('embed failed'))
+      ingest.embedCandidate.mockRejectedValue(new Error('embed failed'))
       await expect(service.decide(row.id, req(APPROVE))).rejects.toThrow('embed failed')
+      expect(dataSource.transaction).not.toHaveBeenCalled()
       expect(candidates.rows.get(row.id)!.status).toBe(KnowledgeCandidateStatus.PENDING)
+    })
+
+    it('事务内写入失败时不更新候选状态，候选保持 pending', async () => {
+      const row = pending()
+      ingest.ingestCandidate.mockRejectedValue(new Error('insert failed'))
+      await expect(service.decide(row.id, req(APPROVE))).rejects.toThrow('insert failed')
+      expect(manager.update).not.toHaveBeenCalled()
+      expect(events).not.toContain('commit')
+      expect(candidates.rows.get(row.id)).toMatchObject({
+        status: KnowledgeCandidateStatus.PENDING,
+        entryId: null,
+      })
+    })
+
+    it('生成向量后候选内容变化时返回 409，不写入知识库', async () => {
+      const row = pending()
+      ingest.embedCandidate.mockImplementation(async () => {
+        candidates.rows.get(row.id)!.content = '重新评估后的正文'
+        return EMBEDDING
+      })
+      await expectConflict(service.decide(row.id, req(APPROVE)))
+      expect(ingest.ingestCandidate).not.toHaveBeenCalled()
+      expect(candidates.rows.get(row.id)!.status).toBe(KnowledgeCandidateStatus.PENDING)
+    })
+
+    it('读取时尚未待审批、加锁后才进入 pending 时返回 409，不写入知识库', async () => {
+      const row = candidates.seed(candidateRow({ assessment: ASSESSMENT }))
+      manager.findOne.mockImplementationOnce(async () => ({
+        ...candidates.rows.get(row.id)!,
+        status: KnowledgeCandidateStatus.PENDING,
+      }))
+      await expectConflict(service.decide(row.id, req(APPROVE)))
+      expect(ingest.embedCandidate).not.toHaveBeenCalled()
+      expect(ingest.ingestCandidate).not.toHaveBeenCalled()
     })
   })
 
@@ -172,6 +270,25 @@ describe('KnowledgeCandidateReviewService', () => {
       pageSize: 20,
     })
     expect(analyses.items.map(item => item.sourceKey)).toEqual(['c'])
+  })
+
+  it('当前工作空间只能看到本企业候选，排除未归属及其他企业的候选', async () => {
+    const other = '00000000-0000-4000-8000-0000000000e9'
+    candidates.seed(candidateRow({ sourceKey: 'own' }))
+    candidates.seed(candidateRow({ sourceKey: 'shared', profileId: null }))
+    const foreign = candidates.seed(candidateRow({ sourceKey: 'other', profileId: other }))
+    const scoped = await service.list({ page: 1, pageSize: 10, profileId: OWNER_PROFILE_ID })
+    expect(scoped.items.map(item => item.sourceKey)).toEqual(['own'])
+    expect(scoped.items.find(item => item.sourceKey === 'own')?.profileId).toBe(OWNER_PROFILE_ID)
+    await runInWorkspace(OWNER_PROFILE_ID, async () => {
+      expect((await service.list({ page: 1, pageSize: 10 })).total).toBe(1)
+      await expect(service.get(foreign.id)).rejects.toMatchObject({
+        errorCode: ErrorCode.NOT_FOUND,
+      })
+      await expect(service.list({ page: 1, pageSize: 10, profileId: other })).rejects.toMatchObject(
+        { errorCode: ErrorCode.INVALID_STATE },
+      )
+    })
   })
 
   it('统计各状态的候选数量', async () => {

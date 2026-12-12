@@ -1,6 +1,6 @@
 /**
  * @file 入库候选展示配置与请求构造测试
- * @description 覆盖状态筛选选项与解析、列表查询、审批请求构造、审批与重新评估的可用性判断。
+ * @description 覆盖状态筛选选项（含临时状态为 0 时隐藏）与解析、列表查询（含归属企业）、审批请求构造、审批、通过（需要归属企业）与重新评估的可用性判断。
  */
 import {
   KNOWLEDGE_CANDIDATE_MAX_NOTE,
@@ -15,6 +15,7 @@ import {
   buildStatusFilterOptions,
   CANDIDATE_SOURCE_META,
   CANDIDATE_STATUS_META,
+  canApprove,
   canDecide,
   canRetryAssessment,
   isAssessmentStuck,
@@ -50,6 +51,16 @@ describe('状态筛选', () => {
     expect(buildStatusFilterOptions(undefined)[0]?.label).toBe('待审批')
   })
 
+  it('评估中、评估失败为 0 时隐藏，正在查看该状态时保留', () => {
+    const stats = { assessing: 0, pending: 3, approved: 0, rejected: 2, failed: 0 }
+    const values = buildStatusFilterOptions(stats).map(option => option.value)
+    expect(values).toEqual(['pending', 'approved', 'rejected', 'all'])
+    expect(buildStatusFilterOptions(stats, 'failed').map(option => option.value)).toContain(
+      'failed',
+    )
+    expect(buildStatusFilterOptions(undefined).map(option => option.value)).toContain('assessing')
+  })
+
   it('解析地址参数，非法值回落到默认值', () => {
     expect(parseStatusFilter('approved')).toBe('approved')
     expect(parseStatusFilter('all')).toBe('all')
@@ -67,6 +78,9 @@ describe('状态筛选', () => {
     expect(
       buildCandidateQuery({ page: 2, pageSize: 20, status: 'pending', source: 'intel' }),
     ).toEqual({ page: 2, pageSize: 20, status: 'pending', source: 'intel' })
+    expect(
+      buildCandidateQuery({ page: 1, pageSize: 20, status: 'pending', profileId: 'p-1' }),
+    ).toEqual({ page: 1, pageSize: 20, status: 'pending', profileId: 'p-1' })
   })
 })
 
@@ -92,6 +106,12 @@ describe('可用操作', () => {
   it('只有待审批的候选可以审批', () => {
     expect(canDecide({ status: 'pending' })).toBe(true)
     expect(canDecide({ status: 'assessing' })).toBe(false)
+  })
+
+  it('没有归属企业的待审批候选不能通过', () => {
+    expect(canApprove({ status: 'pending', profileId: 'p-1' })).toBe(true)
+    expect(canApprove({ status: 'pending', profileId: null })).toBe(false)
+    expect(canApprove({ status: 'approved', profileId: 'p-1' })).toBe(false)
   })
 
   it('评估失败或评估卡住时可以重新评估', () => {

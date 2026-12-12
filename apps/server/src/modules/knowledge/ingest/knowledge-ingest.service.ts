@@ -1,16 +1,18 @@
 /**
  * @file 知识入库服务
- * @description 负责把审批通过的入库候选与审核通过的作品写入知识库：生成向量、创建条目与版本；按幂等键去重，内容变化时新增版本而不覆盖历史，重复调用不会产生重复数据。元数据带 slotKey 的候选（如版位画像）按槽位写入同一条目：每个候选追加一个版本，只有不比当前版本旧的画像版本才移动当前版本。
+ * @description 负责把审批通过的入库候选与审核通过的作品写入知识库：生成向量、创建条目（带候选的归属企业）与版本。候选入库分两步：embedCandidate 在事务外调用外部模型生成向量，ingestCandidate 只在调用方传入的事务内写库、不开启新事务；在当前企业内按幂等键去重，内容变化时新增版本而不覆盖历史，重复调用不会产生重复数据。元数据带 slotKey 的候选（如版位画像）按槽位写入同一条目：每个候选追加一个版本，只有不比当前版本旧的画像版本才移动当前版本。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { DataSource, Repository } from 'typeorm'
+import { DataSource, type EntityManager, Repository } from 'typeorm'
 import { KnowledgeEntryKind, type VideoDeliverable } from '@knowframe/shared'
+import { workspaceProfileId } from '@common/workspace/workspace-owner'
+import { BusinessException } from '@exceptions/business.exception'
 import { IntegrationError } from '@integrations/integration.error'
 import { LLM_PORT, type LlmPort } from '@integrations/llm/llm.port'
-import { isUniqueViolation } from '@utils/db-error.util'
 import { KnowledgeEntryEntity } from '../entities/knowledge-entry.entity'
 import { KnowledgeVersionEntity } from '../entities/knowledge-version.entity'
+import { scopeToProfile } from '../knowledge-profile-scope'
 import { EMBEDDING_DIMENSIONS } from '../knowledge.constants'
 
 export interface ArchiveWorkInput {
@@ -34,6 +36,8 @@ export interface CandidateIngestInput {
   category: string | null
   content: string
   sourceUrl: string | null
+  /** 归属企业画像 id；新建条目时写入，槽位条目追加版本时保持原归属 */
+  profileId: string | null
   metadata: Record<string, unknown>
 }
 
@@ -48,10 +52,18 @@ interface NewEntry {
   title: string
   category: string | null
   sourceKey: string
+  profileId: string | null
   content: string
   sourceUrl: string | null
   metadata: Record<string, unknown>
   embedding: number[]
+}
+
+/** 入库候选参与向量化的文本；审批时在事务外按它生成向量，行锁内再据此确认内容未变 */
+export function candidateEmbeddingText(
+  input: Pick<CandidateIngestInput, 'title' | 'content'>,
+): string {
+  return `${input.title}\n${input.content}`
 }
 
 export const sourceKeyOfIntel = (contentHash: string): string => `intel:${contentHash}`
@@ -88,24 +100,40 @@ export class KnowledgeIngestService {
     @Inject(LLM_PORT) private readonly llm: LlmPort,
   ) {}
 
+  /** 为入库候选生成向量；会调用外部模型，必须在事务与行锁之外调用 */
+  async embedCandidate(input: CandidateIngestInput): Promise<number[]> {
+    const [embedding] = await this.embed([candidateEmbeddingText(input)])
+    return embedding!
+  }
+
   /**
-   * 写入审批通过的入库候选；同一幂等键只写入一次，已存在时返回已有条目。
+   * 在调用方的事务内写入审批通过的入库候选，使用事务外预先生成的向量；同一幂等键只写入一次，
+   * 已存在时返回已有条目。不开启新事务，也不调用外部服务，调用方提交或回滚决定写入是否生效。
    * 带 slotKey 的候选按槽位写入，见 ingestSlotCandidate。
    */
-  async ingestCandidate(input: CandidateIngestInput): Promise<CandidateIngestResult> {
+  async ingestCandidate(
+    manager: EntityManager,
+    input: CandidateIngestInput,
+    embedding: number[],
+  ): Promise<CandidateIngestResult> {
+    if (embedding.length !== EMBEDDING_DIMENSIONS) {
+      throw new Error(`入库向量维度 ${embedding.length} 与预期（${EMBEDDING_DIMENSIONS}）不一致`)
+    }
+    if (workspaceProfileId(input.profileId) && !input.profileId) {
+      throw BusinessException.invalidState('入库候选缺少当前企业归属，请核对来源')
+    }
     const slotKey = slotKeyOf(input.metadata)
-    if (slotKey) return this.ingestSlotCandidate(slotKey, input)
+    if (slotKey) return this.ingestSlotCandidate(manager, slotKey, input, embedding)
 
-    const existing = await this.findEntryId(input.sourceKey)
+    const existing = await this.findEntryId(manager, input.sourceKey)
     if (existing) return { entryId: existing, created: false }
 
-    const [embedding] = await this.embed([`${input.title}\n${input.content}`])
-    const entryId = await this.createEntry({ ...input, embedding: embedding! })
+    const entryId = await this.createEntry(manager, { ...input, embedding })
     if (entryId) {
       this.logger.log({ msg: '入库候选写入完成', sourceKey: input.sourceKey, entryId })
       return { entryId, created: true }
     }
-    const raced = await this.findEntryId(input.sourceKey)
+    const raced = await this.findEntryId(manager, input.sourceKey)
     if (!raced) throw new Error(`知识条目写入冲突后未找到：${input.sourceKey}`)
     return { entryId: raced, created: false }
   }
@@ -115,22 +143,19 @@ export class KnowledgeIngestService {
    * 同一候选（candidateSourceKey）在槽位条目中只写入一次。
    */
   private async ingestSlotCandidate(
+    manager: EntityManager,
     slotKey: string,
     input: CandidateIngestInput,
+    embedding: number[],
   ): Promise<CandidateIngestResult> {
-    let entryId = await this.findEntryId(slotKey)
-    if (entryId && (await this.hasCandidateVersion(entryId, input.sourceKey))) {
-      return { entryId, created: false }
-    }
-
-    const [embedding] = await this.embed([`${input.title}\n${input.content}`])
     const metadata = { ...input.metadata, candidateSourceKey: input.sourceKey }
+    let entryId = await this.findEntryId(manager, slotKey)
     if (!entryId) {
-      const created = await this.createEntry({
+      const created = await this.createEntry(manager, {
         ...input,
         sourceKey: slotKey,
         metadata,
-        embedding: embedding!,
+        embedding,
       })
       if (created) {
         this.logger.log({
@@ -141,71 +166,61 @@ export class KnowledgeIngestService {
         })
         return { entryId: created, created: true }
       }
-      // 并发审批同一槽位时由唯一约束兜底，改为追加版本
-      entryId = await this.findEntryId(slotKey)
+      // 并发审批同一槽位时由唯一约束兜底（插入忽略冲突），改为追加版本
+      entryId = await this.findEntryId(manager, slotKey)
       if (!entryId) throw new Error(`知识条目写入冲突后未找到：${slotKey}`)
     }
-    return this.appendSlotVersion(entryId, input, metadata, embedding!)
+    return this.appendSlotVersion(manager, entryId, input, metadata, embedding)
   }
 
   private async appendSlotVersion(
+    manager: EntityManager,
     entryId: string,
     input: CandidateIngestInput,
     metadata: Record<string, unknown>,
     embedding: number[],
   ): Promise<CandidateIngestResult> {
-    return this.dataSource.transaction(async manager => {
-      const entry = await manager.findOneOrFail(KnowledgeEntryEntity, {
-        where: { id: entryId },
-        lock: { mode: 'pessimistic_write' },
-      })
-      const versions = await manager.find(KnowledgeVersionEntity, {
-        where: { entryId },
-        select: { version: true, metadata: true },
-      })
-      if (versions.some(row => row.metadata?.candidateSourceKey === input.sourceKey)) {
-        return { entryId, created: false }
-      }
-      // 旧画像追加后不移动当前版本，新版本号必须取已有最大版本号之后，不能用 currentVersion + 1
-      const version = Math.max(entry.currentVersion, ...versions.map(row => row.version)) + 1
-      const current = versions.find(row => row.version === entry.currentVersion)
-      const moved = shouldMoveCurrentVersion(metadata, current?.metadata)
-      await manager.save(
-        manager.create(KnowledgeVersionEntity, {
-          entryId,
-          version,
-          content: input.content,
-          sourceUrl: input.sourceUrl,
-          metadata,
-          embedding,
-        }),
-      )
-      if (moved) {
-        await manager.update(
-          KnowledgeEntryEntity,
-          { id: entryId },
-          { currentVersion: version, title: input.title },
-        )
-      }
-      this.logger.log({
-        msg: '槽位条目已追加版本',
-        entryId,
-        sourceKey: input.sourceKey,
-        version,
-        moved,
-      })
-      return { entryId, created: true }
+    // 条目行锁使同一槽位的版本号分配串行执行，(entryId, version) 唯一约束兜底
+    const entry = await manager.findOneOrFail(KnowledgeEntryEntity, {
+      where: scopeToProfile<KnowledgeEntryEntity>({ id: entryId }),
+      lock: { mode: 'pessimistic_write' },
     })
-  }
-
-  private async hasCandidateVersion(entryId: string, candidateSourceKey: string): Promise<boolean> {
-    const rows: unknown[] = await this.dataSource.query(
-      `SELECT 1 FROM knowledge_versions
-       WHERE entry_id = $1 AND metadata ->> 'candidateSourceKey' = $2
-       LIMIT 1`,
-      [entryId, candidateSourceKey],
+    const versions = await manager.find(KnowledgeVersionEntity, {
+      where: { entryId },
+      select: { version: true, metadata: true },
+    })
+    if (versions.some(row => row.metadata?.candidateSourceKey === input.sourceKey)) {
+      return { entryId, created: false }
+    }
+    // 旧画像追加后不移动当前版本，新版本号必须取已有最大版本号之后，不能用 currentVersion + 1
+    const version = Math.max(entry.currentVersion, ...versions.map(row => row.version)) + 1
+    const current = versions.find(row => row.version === entry.currentVersion)
+    const moved = shouldMoveCurrentVersion(metadata, current?.metadata)
+    await manager.save(
+      manager.create(KnowledgeVersionEntity, {
+        entryId,
+        version,
+        content: input.content,
+        sourceUrl: input.sourceUrl,
+        metadata,
+        embedding,
+      }),
     )
-    return rows.length > 0
+    if (moved) {
+      await manager.update(
+        KnowledgeEntryEntity,
+        { id: entryId },
+        { currentVersion: version, title: input.title },
+      )
+    }
+    this.logger.log({
+      msg: '槽位条目已追加版本',
+      entryId,
+      sourceKey: input.sourceKey,
+      version,
+      moved,
+    })
+    return { entryId, created: true }
   }
 
   /**
@@ -214,26 +229,30 @@ export class KnowledgeIngestService {
    */
   async archiveWork(input: ArchiveWorkInput): Promise<void> {
     const sourceKey = sourceKeyOfTask(input.taskId)
-    if (await this.entryRepository.exists({ where: { sourceKey } })) return
+    const where = scopeToProfile<KnowledgeEntryEntity>({ sourceKey })
+    if (await this.entryRepository.exists({ where })) return
 
     const content = buildWorkContent(input)
     const [embedding] = await this.embed([content])
-    await this.createEntry({
-      kind: KnowledgeEntryKind.WORK,
-      title: input.title,
-      category: 'video',
-      sourceKey,
-      content,
-      sourceUrl: null,
-      metadata: {
-        taskId: input.taskId,
-        round: input.round,
-        qcScore: input.deliverable.qc.score,
-        videoKey: input.deliverable.videoKey,
-        citations: input.deliverable.citations,
-      },
-      embedding: embedding!,
-    })
+    await this.dataSource.transaction(manager =>
+      this.createEntry(manager, {
+        kind: KnowledgeEntryKind.WORK,
+        title: input.title,
+        category: 'video',
+        sourceKey,
+        profileId: workspaceProfileId(),
+        content,
+        sourceUrl: null,
+        metadata: {
+          taskId: input.taskId,
+          round: input.round,
+          qcScore: input.deliverable.qc.score,
+          videoKey: input.deliverable.videoKey,
+          citations: input.deliverable.citations,
+        },
+        embedding: embedding!,
+      }),
+    )
     this.logger.log({ msg: '作品归档完成', taskId: input.taskId })
   }
 
@@ -249,43 +268,50 @@ export class KnowledgeIngestService {
     return vectors
   }
 
-  private async findEntryId(sourceKey: string): Promise<string | null> {
-    const entry = await this.entryRepository.findOne({ where: { sourceKey }, select: { id: true } })
+  private async findEntryId(manager: EntityManager, sourceKey: string): Promise<string | null> {
+    const entry = await manager.findOne(KnowledgeEntryEntity, {
+      where: scopeToProfile<KnowledgeEntryEntity>({ sourceKey }),
+      select: { id: true },
+    })
     return entry?.id ?? null
   }
 
-  /** 返回新条目 id；返回 null 表示幂等键已存在（并发写入时由唯一约束兜底） */
-  private async createEntry(entry: NewEntry): Promise<string | null> {
-    try {
-      return await this.dataSource.transaction(async manager => {
-        const saved = await manager.save(
-          manager.create(KnowledgeEntryEntity, {
-            kind: entry.kind,
-            title: entry.title,
-            category: entry.category,
-            sourceKey: entry.sourceKey,
-            currentVersion: 1,
-          }),
-        )
-        await manager.save(
-          manager.create(KnowledgeVersionEntity, {
-            entryId: saved.id,
-            version: 1,
-            content: entry.content,
-            sourceUrl: entry.sourceUrl,
-            metadata: entry.metadata,
-            embedding: entry.embedding,
-          }),
-        )
-        return saved.id
+  /**
+   * 在给定事务内新建条目与版本 1，返回新条目 id；返回 null 表示幂等键已存在。
+   * 用忽略冲突的插入代替捕获唯一约束错误：PostgreSQL 中语句报错会使整个事务失效，调用方无法继续使用同一事务。
+   */
+  private async createEntry(manager: EntityManager, entry: NewEntry): Promise<string | null> {
+    const result = await manager
+      .createQueryBuilder()
+      .insert()
+      .into(KnowledgeEntryEntity)
+      .values({
+        kind: entry.kind,
+        title: entry.title,
+        category: entry.category,
+        sourceKey: entry.sourceKey,
+        profileId: entry.profileId,
+        currentVersion: 1,
       })
-    } catch (error) {
-      if (isUniqueViolation(error)) return null
-      throw error
-    }
+      .orIgnore()
+      .returning(['id'])
+      .execute()
+    const rows: Array<{ id?: unknown }> = Array.isArray(result.raw) ? result.raw : []
+    const id = rows[0]?.id
+    if (typeof id !== 'string') return null
+    await manager.save(
+      manager.create(KnowledgeVersionEntity, {
+        entryId: id,
+        version: 1,
+        content: entry.content,
+        sourceUrl: entry.sourceUrl,
+        metadata: entry.metadata,
+        embedding: entry.embedding,
+      }),
+    )
+    return id
   }
 }
-
 export function buildWorkContent(input: ArchiveWorkInput): string {
   return [
     `作品：${input.title}`,

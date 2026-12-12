@@ -1,6 +1,6 @@
 /**
  * @file 入库候选展示配置与请求构造
- * @description 入库候选的状态、来源、Agent 建议的标签配置，状态筛选选项（含各状态数量），列表查询与审批请求构造，以及能否审批、能否重新评估的判断；纯函数。
+ * @description 入库候选的状态、来源、Agent 建议的标签配置，状态筛选选项（含各状态数量；评估中、评估失败这类临时状态为 0 时隐藏），列表查询（含归属企业筛选）与审批请求构造，以及能否审批、能否通过（没有归属企业时不能通过）、能否重新评估的判断；纯函数。
  */
 import {
   type DecideKnowledgeCandidateRequest,
@@ -33,6 +33,7 @@ export const CANDIDATE_SOURCE_META: Record<KnowledgeCandidateSource, TagMeta> = 
   [KnowledgeCandidateSource.VIDEO_ANALYSIS]: { label: '视频分析', color: 'purple' },
   [KnowledgeCandidateSource.AUDIENCE_PERSONA]: { label: '用户画像', color: 'cyan' },
   [KnowledgeCandidateSource.INTEL_SOCIAL_SUMMARY]: { label: '爆款规律总结', color: 'magenta' },
+  [KnowledgeCandidateSource.ENTERPRISE_PROFILE]: { label: '企业画像', color: 'geekblue' },
 }
 
 export const RECOMMENDATION_META: Record<KnowledgeAssessmentRecommendation, TagMeta> = {
@@ -57,11 +58,21 @@ const STATUS_FILTER_ORDER: readonly KnowledgeCandidateStatus[] = [
   KnowledgeCandidateStatus.REJECTED,
 ]
 
-/** 状态筛选选项；有统计数据时在标签后附上数量 */
+const TRANSIENT_STATUSES: readonly KnowledgeCandidateStatus[] = [
+  KnowledgeCandidateStatus.ASSESSING,
+  KnowledgeCandidateStatus.FAILED,
+]
+
+/** 状态筛选选项；有统计数据时在标签后附上数量，临时状态数量为 0 且未被选中时不显示 */
 export function buildStatusFilterOptions(
   stats: KnowledgeCandidateStats | undefined,
+  current?: CandidateStatusFilter,
 ): { value: CandidateStatusFilter; label: string }[] {
-  const options = STATUS_FILTER_ORDER.map(status => ({
+  const visible = STATUS_FILTER_ORDER.filter(
+    status =>
+      !stats || status === current || !TRANSIENT_STATUSES.includes(status) || stats[status] > 0,
+  )
+  const options = visible.map(status => ({
     value: status as CandidateStatusFilter,
     label: stats
       ? `${CANDIDATE_STATUS_META[status].label} ${stats[status]}`
@@ -84,15 +95,17 @@ export interface CandidateFilters {
   pageSize: number
   status: CandidateStatusFilter
   source?: KnowledgeCandidateSource
+  profileId?: string
 }
 
 export function buildCandidateQuery(filters: CandidateFilters): KnowledgeCandidateListQuery {
-  const { page, pageSize, status, source } = filters
+  const { page, pageSize, status, source, profileId } = filters
   return {
     page,
     pageSize,
     ...(status === ALL_STATUSES ? {} : { status }),
     ...(source ? { source } : {}),
+    ...(profileId ? { profileId } : {}),
   }
 }
 
@@ -115,6 +128,11 @@ export function buildDecisionRequest(
 
 export function canDecide(candidate: Pick<KnowledgeCandidate, 'status'>): boolean {
   return candidate.status === KnowledgeCandidateStatus.PENDING
+}
+
+/** 归属企业在提交时确定、审批时不可更改；没有归属的待审批候选只能驳回 */
+export function canApprove(candidate: Pick<KnowledgeCandidate, 'status' | 'profileId'>): boolean {
+  return canDecide(candidate) && candidate.profileId !== null
 }
 
 /** 评估超过这个时间仍未完成，视为卡住（例如服务重启），允许重新评估 */

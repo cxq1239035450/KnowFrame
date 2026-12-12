@@ -1,9 +1,11 @@
 /**
  * @file 知识库接口与 Query hooks
- * @description 封装知识条目列表、版本历史与语义检索的请求。
+ * @description 条目、图谱与版本请求共享知识库失效前缀，语义检索由用户触发。
  */
 import {
   KnowledgeEntrySchema,
+  KnowledgeGraphSchema,
+  type KnowledgeGraphQuery,
   type KnowledgeListQuery,
   KnowledgeSearchHitSchema,
   type KnowledgeSearchRequest,
@@ -24,6 +26,14 @@ export function useKnowledgeEntries(query: Partial<KnowledgeListQuery>) {
     queryFn: ({ signal }) =>
       request('/knowledge-entries', { query, schema: EntryPageSchema, signal }),
     placeholderData: keepPreviousData,
+  })
+}
+
+export function useKnowledgeGraph(query: KnowledgeGraphQuery) {
+  return useQuery({
+    queryKey: ['knowledge-entries', 'graph', query],
+    queryFn: ({ signal }) =>
+      request('/knowledge-graph', { query, signal, schema: KnowledgeGraphSchema }),
   })
 }
 

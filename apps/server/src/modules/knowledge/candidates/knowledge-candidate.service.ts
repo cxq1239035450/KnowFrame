@@ -1,6 +1,6 @@
 /**
  * @file 入库候选提交服务
- * @description 供情报、视频模块提交待入库内容（对外导出）：按幂等键去重，已在知识库中的内容不再提交；新候选先落库为 assessing，提交后再向 knowledge 队列下发 Agent 评估任务。不负责评估与审批。
+ * @description 供情报、视频、企业画像模块提交待入库内容（对外导出，含归属企业）：在当前企业内按幂等键去重，已在本企业入库的内容不再提交；新候选先落库为 assessing，提交后再向 knowledge 队列下发 Agent 评估任务。不负责评估与审批。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Injectable, Logger } from '@nestjs/common'
@@ -14,9 +14,12 @@ import {
   type KnowledgeEntryKind,
   type Scorecard,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
+import { workspaceProfileId } from '@common/workspace/workspace-owner'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { KnowledgeCandidateEntity } from '../entities/knowledge-candidate.entity'
 import { KnowledgeEntryEntity } from '../entities/knowledge-entry.entity'
+import { scopeToProfile } from '../knowledge-profile-scope'
 import type { KnowledgeAssessJobData } from '../knowledge.types'
 
 // 提交方需要用与入库时相同的幂等键，从公开的提交服务导出，提交方不必引用入库服务的内部文件
@@ -33,6 +36,8 @@ export interface SubmitKnowledgeCandidateInput {
   content: string
   sourceUrl: string | null
   category: string | null
+  /** 归属企业画像 id；新候选在提交时固定当前工作空间，禁止写入其他企业。 */
+  profileId: string | null
   /** 写入知识版本的元数据 */
   metadata: Record<string, unknown>
   scorecard: Scorecard | null
@@ -63,12 +68,17 @@ export class KnowledgeCandidateService {
 
   /** 提交待入库内容；重复提交同一幂等键不会产生新候选，也不会覆盖已有候选 */
   async submit(inputs: SubmitKnowledgeCandidateInput[]): Promise<SubmitKnowledgeCandidatesResult> {
-    const unique = [...new Map(inputs.map(input => [input.sourceKey, input])).values()]
+    // 先校验所有来源，再去重，避免同键的另一企业数据被忽略或覆盖。
+    const owned = inputs.map(input => ({
+      ...input,
+      profileId: workspaceProfileId(input.profileId),
+    }))
+    const unique = [...new Map(owned.map(input => [input.sourceKey, input])).values()]
     if (unique.length === 0) return { created: 0, candidateIds: new Map() }
     const keys = unique.map(input => input.sourceKey)
 
     const ingested = await this.entryRepository.find({
-      where: { sourceKey: In(keys) },
+      where: scopeToProfile<KnowledgeEntryEntity>({ sourceKey: In(keys) }),
       select: { sourceKey: true },
     })
     const ingestedKeys = new Set(ingested.map(entry => entry.sourceKey))
@@ -102,13 +112,13 @@ export class KnowledgeCandidateService {
     for (const id of insertedIds) {
       await this.queue.add(
         JobName.KNOWLEDGE_ASSESS,
-        { candidateId: id, attempt: 1 },
+        workspaceJob({ candidateId: id, attempt: 1 }),
         { jobId: assessJobId(id, 1) },
       )
     }
 
     const rows = await this.candidateRepository.find({
-      where: { sourceKey: In(keys) },
+      where: scopeToProfile<KnowledgeCandidateEntity>({ sourceKey: In(keys) }),
       select: { id: true, sourceKey: true },
     })
     this.logger.log({ msg: '入库候选已提交', received: inputs.length, created: insertedIds.length })

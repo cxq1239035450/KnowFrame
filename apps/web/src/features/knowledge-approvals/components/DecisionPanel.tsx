@@ -1,25 +1,39 @@
 /**
  * @file 人工审批
- * @description 待审批的候选可填写备注后通过（写入知识库）或驳回（需二次确认）；已审批的候选展示审批结论、审批人、备注与时间。
+ * @description 待审批的候选可填写备注后通过（写入知识库；没有归属企业的候选不能通过，提示先创建企业画像）、通过后直接打开下一条待审批候选，或驳回（需二次确认）；已审批的候选展示审批结论、审批人、备注与时间。
  */
 import {
   KNOWLEDGE_CANDIDATE_MAX_NOTE,
+  KNOWLEDGE_PROFILE_REQUIRED_HINT,
   type KnowledgeCandidate,
   KnowledgeCandidateDecision,
 } from '@knowframe/shared'
-import { App, Button, Card, Flex, Input, Popconfirm, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Flex, Input, Popconfirm, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import { useDecideKnowledgeCandidate } from '../api/knowledge-approvals.api'
-import { buildDecisionRequest, canDecide } from '../candidate-status'
+import { buildDecisionRequest, canApprove, canDecide } from '../candidate-status'
 
-export function DecisionPanel({ candidate }: { candidate: KnowledgeCandidate }): React.JSX.Element {
+interface DecisionPanelProps {
+  candidate: KnowledgeCandidate
+  /** 下一条待审批候选；没有时不显示“通过并看下一条” */
+  nextId?: string
+  onNext?: (id: string) => void
+}
+
+export function DecisionPanel({
+  candidate,
+  nextId,
+  onNext,
+}: DecisionPanelProps): React.JSX.Element {
   const [note, setNote] = useState('')
+  const [goNext, setGoNext] = useState(false)
   const { message } = App.useApp()
   const decide = useDecideKnowledgeCandidate()
 
-  const submit = async (decision: KnowledgeCandidateDecision): Promise<void> => {
+  const submit = async (decision: KnowledgeCandidateDecision, next?: string): Promise<void> => {
+    setGoNext(Boolean(next))
     const body = buildDecisionRequest(decision, note)
     if (!body.ok) {
       message.error(body.error)
@@ -29,6 +43,7 @@ export function DecisionPanel({ candidate }: { candidate: KnowledgeCandidate }):
       await decide.mutateAsync({ id: candidate.id, body: body.value })
       message.success(decision === 'approve' ? '已通过，内容已写入知识库' : '已驳回')
       setNote('')
+      if (next) onNext?.(next)
     } catch (error) {
       message.error(`审批失败：${getErrorMessage(error)}`)
     }
@@ -66,9 +81,18 @@ export function DecisionPanel({ candidate }: { candidate: KnowledgeCandidate }):
     )
   }
 
+  const approvable = canApprove(candidate)
   return (
     <Card size="small" title="人工审批">
       <Flex vertical gap={8}>
+        {!approvable && (
+          <Alert
+            type="warning"
+            showIcon
+            title="该候选没有归属企业，不能通过入库，只能驳回"
+            description={`${KNOWLEDGE_PROFILE_REQUIRED_HINT}；创建后重新采集或重新分析，新的候选会自动归属企业。`}
+          />
+        )}
         <Input.TextArea
           rows={3}
           value={note}
@@ -81,12 +105,21 @@ export function DecisionPanel({ candidate }: { candidate: KnowledgeCandidate }):
         <Flex gap={8}>
           <Button
             type="primary"
-            loading={decide.isPending && decide.variables?.body.decision === 'approve'}
-            disabled={decide.isPending}
+            loading={decide.isPending && decide.variables?.body.decision === 'approve' && !goNext}
+            disabled={decide.isPending || !approvable}
             onClick={() => void submit(KnowledgeCandidateDecision.APPROVE)}
           >
             通过并入库
           </Button>
+          {nextId && onNext && approvable && (
+            <Button
+              loading={decide.isPending && decide.variables?.body.decision === 'approve' && goNext}
+              disabled={decide.isPending}
+              onClick={() => void submit(KnowledgeCandidateDecision.APPROVE, nextId)}
+            >
+              通过并看下一条
+            </Button>
+          )}
           <Popconfirm
             title="确认驳回？"
             description="驳回后该内容不会写入知识库。"

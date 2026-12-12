@@ -1,6 +1,6 @@
 /**
  * @file 入库审批服务
- * @description 入库候选的查询、统计、人工审批与重新评估。审批只能针对 pending 候选：通过时在行锁内按候选的幂等键写入知识库并记录审批结果，驳回只记录结果；重复提交相同结论幂等返回，其他状态返回 409。重新评估只允许评估失败或评估中断（队列中已无当前轮次任务）的候选，先条件推进 assessAttempt 再下发评估任务。
+ * @description 当前企业的入库候选查询、统计、人工审批与重新评估。审批只能针对 pending 候选，没有归属企业的候选不能通过（归属在提交时确定，审批不可更改）：通过时先在事务与行锁之外生成向量，再在同一事务内锁定候选、复核状态与待写内容、按候选的幂等键写入条目与版本并记录审批结果（任一步失败整体回滚，候选保持 pending），驳回只记录结果；重复提交相同结论幂等返回，其他状态返回 409。重新评估只允许评估失败或评估中断（队列中已无当前轮次任务）的候选，先条件推进 assessAttempt 再下发评估任务。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Injectable, Logger } from '@nestjs/common'
@@ -14,8 +14,10 @@ import {
   type KnowledgeCandidateListQuery,
   type KnowledgeCandidateStats,
   KnowledgeCandidateStatus,
+  KNOWLEDGE_PROFILE_REQUIRED_HINT,
   type PageResult,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
@@ -23,9 +25,11 @@ import { isLiveJobState, toErrorMessage } from '@utils/queue-job.util'
 import { KnowledgeCandidateEntity } from '../entities/knowledge-candidate.entity'
 import {
   type CandidateIngestInput,
+  candidateEmbeddingText,
   KnowledgeIngestService,
 } from '../ingest/knowledge-ingest.service'
 import { toKnowledgeCandidateView } from '../knowledge.mapper'
+import { scopeToProfile } from '../knowledge-profile-scope'
 import type { KnowledgeAssessJobData } from '../knowledge.types'
 import { assessJobId } from './knowledge-candidate.service'
 
@@ -44,6 +48,7 @@ export function toCandidateIngestInput(candidate: KnowledgeCandidateEntity): Can
     category: candidate.category,
     content: candidate.content,
     sourceUrl: candidate.sourceUrl,
+    profileId: candidate.profileId,
     metadata: {
       ...candidate.metadata,
       candidateId: candidate.id,
@@ -79,10 +84,13 @@ export class KnowledgeCandidateReviewService {
   async list(query: KnowledgeCandidateListQuery): Promise<PageResult<KnowledgeCandidate>> {
     const direction = query.status === KnowledgeCandidateStatus.PENDING ? 'ASC' : 'DESC'
     const [items, total] = await this.candidateRepository.findAndCount({
-      where: {
-        ...(query.status && { status: query.status }),
-        ...(query.source && { source: query.source }),
-      },
+      where: scopeToProfile<KnowledgeCandidateEntity>(
+        {
+          ...(query.status && { status: query.status }),
+          ...(query.source && { source: query.source }),
+        },
+        query.profileId,
+      ),
       order: { createdAt: direction, id: direction },
       ...toSkipTake(query),
     })
@@ -92,7 +100,11 @@ export class KnowledgeCandidateReviewService {
   async stats(): Promise<KnowledgeCandidateStats> {
     const statuses = Object.values(KnowledgeCandidateStatus)
     const counts = await Promise.all(
-      statuses.map(status => this.candidateRepository.count({ where: { status } })),
+      statuses.map(status =>
+        this.candidateRepository.count({
+          where: scopeToProfile<KnowledgeCandidateEntity>({ status }),
+        }),
+      ),
     )
     const stats: KnowledgeCandidateStats = {
       assessing: 0,
@@ -111,21 +123,44 @@ export class KnowledgeCandidateReviewService {
     return toKnowledgeCandidateView(await this.findOrFail(id))
   }
 
+  /**
+   * 审批候选。通过时先在事务与行锁之外生成向量（外部调用可能耗时较长），再在一个事务内锁定候选、
+   * 复核状态与内容、写入条目与版本并更新候选状态：任一步失败整体回滚，候选保持 pending。
+   */
   async decide(id: string, request: DecideKnowledgeCandidateRequest): Promise<KnowledgeCandidate> {
-    await this.findOrFail(id)
-    const final = await this.dataSource.transaction(async manager => {
+    const snapshot = await this.findOrFail(id)
+    const approving = request.decision === KnowledgeCandidateDecision.APPROVE
+    const pendingApproval = approving && snapshot.status === KnowledgeCandidateStatus.PENDING
+    // 归属在提交时确定，审批不允许把缺少归属的旧候选补填为当前企业
+    if (pendingApproval && !snapshot.profileId) {
+      throw BusinessException.invalidState(
+        `该候选没有归属企业，不能入库。${KNOWLEDGE_PROFILE_REQUIRED_HINT}`,
+      )
+    }
+    const prepared = pendingApproval ? toCandidateIngestInput(snapshot) : null
+    const embeddedText = prepared ? candidateEmbeddingText(prepared) : null
+    const embedding = prepared ? await this.ingest.embedCandidate(prepared) : null
+
+    const { final, decidedNow } = await this.dataSource.transaction(async manager => {
       // 行锁使并发审批串行执行：后到的请求看到的是已审批的状态
       const locked = await manager.findOne(KnowledgeCandidateEntity, {
-        where: { id },
+        where: scopeToProfile<KnowledgeCandidateEntity>({ id }),
         lock: { mode: 'pessimistic_write' },
       })
       if (!locked) throw BusinessException.notFound('入库候选', id)
-      if (locked.status !== KnowledgeCandidateStatus.PENDING) return locked
+      if (locked.status !== KnowledgeCandidateStatus.PENDING) {
+        return { final: locked, decidedNow: false }
+      }
 
-      const entryId =
-        request.decision === KnowledgeCandidateDecision.APPROVE
-          ? (await this.ingest.ingestCandidate(toCandidateIngestInput(locked))).entryId
-          : null
+      let entryId: string | null = null
+      if (approving) {
+        const input = toCandidateIngestInput(locked)
+        // 生成向量后候选可能被重新评估（标题变化）或在读取后才进入 pending，向量与待写内容不一致时不能入库
+        if (!embedding || candidateEmbeddingText(input) !== embeddedText) {
+          throw BusinessException.invalidState('入库候选内容在审批过程中发生变化，请刷新后重试')
+        }
+        entryId = (await this.ingest.ingestCandidate(manager, input, embedding)).entryId
+      }
       const changes = {
         status: DECISION_STATUS[request.decision],
         decision: request.decision,
@@ -139,14 +174,7 @@ export class KnowledgeCandidateReviewService {
         { id, status: KnowledgeCandidateStatus.PENDING },
         changes,
       )
-      this.logger.log({
-        msg: '入库候选已审批',
-        candidateId: id,
-        decision: request.decision,
-        decidedBy: request.decidedBy,
-        entryId,
-      })
-      return { ...locked, ...changes }
+      return { final: { ...locked, ...changes }, decidedNow: true }
     })
 
     if (final.status !== DECISION_STATUS[request.decision]) {
@@ -154,9 +182,17 @@ export class KnowledgeCandidateReviewService {
         `入库候选当前状态为 ${final.status}，只能审批待审批（pending）的候选`,
       )
     }
+    if (decidedNow) {
+      this.logger.log({
+        msg: '入库候选已审批',
+        candidateId: id,
+        decision: request.decision,
+        decidedBy: request.decidedBy,
+        entryId: final.entryId,
+      })
+    }
     return this.get(id)
   }
-
   async retryAssessment(id: string): Promise<KnowledgeCandidate> {
     const candidate = await this.findOrFail(id)
     await this.assertRetryable(candidate)
@@ -171,11 +207,9 @@ export class KnowledgeCandidateReviewService {
     }
 
     try {
-      await this.queue.add(
-        JobName.KNOWLEDGE_ASSESS,
-        { candidateId: id, attempt },
-        { jobId: assessJobId(id, attempt) },
-      )
+      await this.queue.add(JobName.KNOWLEDGE_ASSESS, workspaceJob({ candidateId: id, attempt }), {
+        jobId: assessJobId(id, attempt),
+      })
     } catch (error) {
       await this.candidateRepository.update(
         { id, status: KnowledgeCandidateStatus.ASSESSING, assessAttempt: attempt },
@@ -203,7 +237,9 @@ export class KnowledgeCandidateReviewService {
   }
 
   private async findOrFail(id: string): Promise<KnowledgeCandidateEntity> {
-    const candidate = await this.candidateRepository.findOne({ where: { id } })
+    const candidate = await this.candidateRepository.findOne({
+      where: scopeToProfile<KnowledgeCandidateEntity>({ id }),
+    })
     if (!candidate) throw BusinessException.notFound('入库候选', id)
     return candidate
   }
