@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室测试替身
- * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持按字段相等、typeorm 范围运算符、IsNull 与 In 过滤、排序、分页与条件更新，不连接数据库与 Redis。
+ * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持按字段相等、typeorm 范围运算符、IsNull 与 In 过滤、排序、分页、计数、条件更新与条件删除，不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -116,6 +116,20 @@ export class InMemoryRepository<T extends Row> {
     )
     const skip = options.skip ?? 0
     return [rows.slice(skip, skip + (options.take ?? rows.length)), rows.length]
+  }
+
+  async count(options: { where?: Where } = {}): Promise<number> {
+    return [...this.rows.values()].filter(row => matches(row, options.where)).length
+  }
+
+  async delete(where: Where): Promise<{ affected: number }> {
+    let affected = 0
+    for (const row of [...this.rows.values()]) {
+      if (!matches(row, where)) continue
+      this.rows.delete(row.id)
+      affected += 1
+    }
+    return { affected }
   }
 
   async update(where: Where, patch: Partial<T>): Promise<{ affected: number }> {

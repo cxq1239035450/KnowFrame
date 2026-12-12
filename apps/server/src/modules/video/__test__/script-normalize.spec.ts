@@ -1,6 +1,6 @@
 /**
  * @file 脚本规范化测试
- * @description 验证文本截断、分段时间轴整理（首尾相接、覆盖整条时长、上限与兜底），脚本草稿（含发布文案、Hashtag、创作依据）、脚本修改与发布文案修改的校验，以及修改是否改动了当前脚本的判断。
+ * @description 验证文本截断、分段时间轴整理（首尾相接、覆盖整条时长、上限与兜底、保留镜头视角），脚本草稿（含发布文案、Hashtag、创作依据）、脚本修改与发布文案修改的校验，以及修改是否改动了当前脚本的判断。
  */
 import {
   VIDEO_MAX_CAPTION,
@@ -222,5 +222,34 @@ describe('hasScriptChanges', () => {
         current,
       ),
     ).toBe(true)
+  })
+})
+
+describe('normalizeShots 的视角字段', () => {
+  it('草稿中的视角字段被忽略，规整结果不含 view', () => {
+    const shots = normalizeShots(
+      [
+        { startSec: 0, endSec: 2, visual: 'A', caption: 'a', view: 'side' },
+        { startSec: 2, endSec: 4, visual: 'B', caption: 'b' },
+      ],
+      6,
+    )
+    expect(shots).toEqual([
+      { startSec: 0, endSec: 2, visual: 'A', caption: 'a' },
+      { startSec: 2, endSec: 6, visual: 'B', caption: 'b' },
+    ])
+  })
+
+  it('脚本草稿中的镜头视角不随规整结果保留', () => {
+    const draft = normalizeScriptDraft(
+      {
+        title: '新品',
+        script: '脚本',
+        shots: [{ startSec: 0, endSec: 2, visual: 'v', caption: 'c', view: 'back' }],
+        videoPrompt: 'prompt',
+      },
+      6,
+    )
+    expect(draft.shots).toEqual([{ startSec: 0, endSec: 6, visual: 'v', caption: 'c' }])
   })
 })

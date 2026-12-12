@@ -1,22 +1,33 @@
 /**
  * @file 视频工作室队列任务
- * @description 定义 video-studio 队列中脚本与渲染任务的数据结构、确定性 jobId、"执行中"所对应的 BullMQ 任务状态，以及记录到生成任务上的错误信息格式。
+ * @description 定义脚本、定向优化、镜头生成与剪辑合成的入队参数。每个步骤通过轮次和预期状态隔离。
  */
+import type { WorkspaceJobData } from '@common/workspace/workspace-job'
 import type { JobState } from 'bullmq'
-import { VideoGenerationStage, VideoGenerationStatus } from '@knowframe/shared'
+import {
+  VideoGenerationStage,
+  VideoGenerationStatus,
+  type VideoRevisionRequest,
+} from '@knowframe/shared'
 
-export const STUDIO_STEP = { SCRIPT: 'script', RENDER: 'render' } as const
+export const STUDIO_STEP = { SCRIPT: 'script', RENDER: 'render', COMPOSE: 'compose' } as const
+export const RENDER_OPERATION = { CLIPS: 'clips', COMPOSE: 'compose' } as const
+export type RenderOperation = (typeof RENDER_OPERATION)[keyof typeof RENDER_OPERATION]
 export type StudioStep = (typeof STUDIO_STEP)[keyof typeof STUDIO_STEP]
 
-export interface StudioScriptJobData {
+export interface StudioScriptJobData extends WorkspaceJobData {
   generationId: string
   /** 提交时的 attempt；与生成任务当前 attempt 不一致的任务已过期，直接跳过 */
   attempt: number
   revisionNote?: string
+  /** 与整稿重写互斥。定向修改只提交一次文本任务，不触发自动修订或重画设定图。 */
+  revision?: VideoRevisionRequest
 }
 
 /** 脚本修改在提交渲染时已保存到生成任务上，任务只携带定位信息 */
-export interface StudioRenderJobData {
+export interface StudioRenderJobData extends WorkspaceJobData {
+  /** 旧队列任务无此字段，沿用一键生成并合成。 */
+  operation?: RenderOperation
   generationId: string
   attempt: number
 }
@@ -33,12 +44,14 @@ export interface StudioJobResult {
 export const STEP_RUNNING_STATUS: Record<StudioStep, VideoGenerationStatus> = {
   [STUDIO_STEP.SCRIPT]: VideoGenerationStatus.SCRIPTING,
   [STUDIO_STEP.RENDER]: VideoGenerationStatus.RENDERING,
+  [STUDIO_STEP.COMPOSE]: VideoGenerationStatus.COMPOSING,
 }
 
 /** 每一步失败时记录的失败阶段 */
 export const STEP_FAILED_STAGE: Record<StudioStep, VideoGenerationStage> = {
   [STUDIO_STEP.SCRIPT]: VideoGenerationStage.SCRIPT,
   [STUDIO_STEP.RENDER]: VideoGenerationStage.VIDEO,
+  [STUDIO_STEP.COMPOSE]: VideoGenerationStage.COMPOSE,
 }
 
 /** 队列任务处于这些状态时，生成任务视为仍在执行中 */
@@ -59,6 +72,7 @@ export function studioJobId(generationId: string, step: StudioStep, attempt: num
 /** 状态为执行中时对应的步骤；其他状态返回 undefined */
 export function runningStepOf(status: VideoGenerationStatus): StudioStep | undefined {
   if (status === VideoGenerationStatus.SCRIPTING) return STUDIO_STEP.SCRIPT
+  if (status === VideoGenerationStatus.COMPOSING) return STUDIO_STEP.COMPOSE
   if (status === VideoGenerationStatus.RENDERING) return STUDIO_STEP.RENDER
   return undefined
 }

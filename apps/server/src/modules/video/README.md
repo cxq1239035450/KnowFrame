@@ -1,104 +1,159 @@
 # video — ③ 生成视频
 
-模块包含两部分：**视频工作室**（`studio/`）：用户直接提交文案和参考图片，异步检索知识库、生成脚本并交给 bot 校验，编辑后渲染成片，并对成片进行多维度评分，成片可发布到社媒平台并同步数据（`publish/`）；以及**视频分析**（`analysis/`）：上传参考 / 竞品视频，抽帧交给 Agent 结构化分析，经 bot 校验后提交知识库入库审批。（原先由任务编排驱动的“脚本 → 分镜 → 镜头 → 配音 → 合成 → 质检”制作流水线已移除。）
+模块包含两部分：**视频工作室**（`studio/`）：用户直接提交文案和参考图片，异步检索知识库、生成脚本并交给 bot 校验，生成镜头交给视频剪辑，按选定版本与独立字幕轨合成成片，生成前可按审核意见补充素材、优化剧本或优化运镜，成片可发布到社媒平台并同步数据（`publish/`）；以及**视频分析**（`analysis/`）：上传参考 / 竞品视频或填写视频链接（含爆款内容自动拆解），按镜头抽帧交给 Agent 按剧本、运镜、产品与补充维度结构化分析，经 bot 校验后提交知识库入库审批。（原先由任务编排驱动的“脚本 → 分镜 → 镜头 → 配音 → 合成 → 质检”制作流水线已移除。）
+
+## 企业工作空间
+
+脚本生成、视频分析、剪辑合成、成片评分和发布均使用当前企业的工作空间。创建任务时写入所属企业，队列任务携带 `workspaceId`。重试、失败回调和自动拆解沿用原企业。行业配置 `topicId` 与爆款内容 `socialVideoId` 必须在当前企业可见，否则返回 404。
+
+上传成片按企业和文件内容哈希去重。不同企业上传同一文件时各自保存记录和文件，播放、评分与发布也各自独立。
 
 ## 结构
 
-| 位置 | 职责 |
-| --- | --- |
-| `media/` | 成片渲染器（`VIDEO_RENDERER` 选择 mock / ffmpeg / remotion），FFmpeg 参数以数组传入 |
-| `entities/` | 工作室实体：`video_generations`（生成任务，含关联行业 `topic_id`、发布文案与推荐 Hashtag、创作依据、参考资料引用 `citations` / `persona_citation` / `trend_citation` 与脚本校验字段）、`video_renders`（成片，`sha256` 唯一）、`video_ratings`（评分，`(render_id, rater_id)` 唯一）、`video_analyses`（视频分析，`sha256` 不唯一：同一视频可以带不同关注点多次分析）、`video_publications`（发布记录，`(render_id, placement)` 唯一，含最新数据）、`video_publication_snapshots`（每次同步的数据快照） |
-| `dto/video-studio.dto.ts`、`dto/video-publication.dto.ts` | 工作室与视频发布接口 DTO，schema 来自 `@knowframe/shared` |
-| `studio/script-prompt.ts`、`studio/script-normalize.ts` | 纯函数：脚本提示词（行业版位画像、爆款规律、知识库资料、投放平台说明，发布文案 / Hashtag / 创作依据要求）、Agent 输出与用户编辑的规范化（镜头时间轴、时长对齐、Hashtag 与创作依据规整） |
-| `studio/rating-summary.ts`、`studio/media.util.ts` | 纯函数：评分汇总；图片 / 视频格式识别与 Range 解析 |
-| `studio/video-generation.service.ts` | 生成任务的创建（可关联行业）、查询、重新生成脚本、提交渲染、修改发布文案与 Hashtag |
-| `studio/video-studio-job.service.ts` | 执行脚本与渲染步骤（读取行业版位画像、爆款规律与知识库资料后由 Agent 写脚本，渲染器出片，成片按 `sha256` 去重登记） |
-| `studio/video-studio.processor.ts` | `video-studio` 队列处理器（并发 1），只在 `video-worker.module.ts` 中注册 |
-| `studio/video-rating.service.ts` | 成片列表与上传、成片媒体读取、评分提交（upsert）、评分列表与汇总 |
-| `studio/*.controller.ts` | 工作室 HTTP 接口，只做参数接收与返回 |
-| `studio/script-knowledge.ts` | 纯函数：由文案、修改意见与投放目标拼出知识库检索词，把检索结果格式化为带 `[K1]` 编号的参考资料，把行业版位画像 `[P1]` 与爆款规律 `[T1]` 格式化为带匹配说明的段落，并列出可引用的编号 |
-| `studio/script-review-material.ts`、`studio/video-script-review.service.ts` | 脚本 bot 校验：组织校验材料，提交与执行 `video-review` 队列中的脚本校验 |
-| `studio/media-response.ts` | 带 Range 的媒体响应（成片与分析视频共用） |
-| `analysis/` | 视频分析：上传与标题（`analysis-upload`）、ffprobe / 抽帧参数与时间点（`video-frames`）、抽帧器（`video-frame-extractor`）、提示词与规范化（`analysis-prompt`、`analysis-normalize`）、校验材料与入库内容（`analysis-material`）、服务、执行服务、校验服务、处理器与控制器 |
-| `review/` | `video-review` 队列：任务数据与 jobId（`video-review.jobs`）、处理器（并发 2，分派脚本校验与分析校验） |
-| `overview/` | 首页概览（对外导出 `VideoOverviewService`，模块只导出这一个服务）：视频生成、成片、已发布与累计播放、视频分析数量，失败与待渲染事项，最近生成 / 分析动态与按成片合并的发布动态，近 7 天生成与发布趋势 |
-| `publish/` | 视频发布：任务数据与 jobId（`video-publication.jobs`）、数据计算纯函数（`publication-metrics`）、映射、发布服务、数据同步服务、执行服务、`video-publish` 队列处理器与控制器 |
+| 位置                                                                                     | 职责                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose/`                                                                               | 成片合成器（`CLIP_COMPOSER`）：把 HappyWan 镜头素材按脚本时间轴裁切、缩放补边、拼接并按任务的 `captionsEnabled` 叠加字幕（关闭时不绘制字幕、不需要字体）；镜头带原生声音时保留原声，否则输出静音音轨；`VIDEO_GEN_PROVIDER=mock` 时使用确定性占位合成器，其余使用 FFmpeg（参数以数组传入）                                                                                                                                                                                                                                                                             |
+| `media/`                                                                                 | 旧成片渲染器（mock / ffmpeg / remotion，含静态图回退）；代码保留但不再接入渲染主链路，`process.util` 等工具仍被抽帧与合成器复用                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `entities/`                                                                              | 工作室实体：`video_generations`（生成任务，含关联行业 `topic_id`、发布文案与推荐 Hashtag、创作依据、参考资料引用 `citations` / `persona_citation` / `trend_citation` 与脚本校验字段）、`video_renders`（成片，上传的成片 `(workspace_id, sha256)` 唯一，生成任务渲染的成片 `(generation_id, sha256)` 唯一）、`video_ratings`（评分，`(render_id, rater_id)` 唯一）、`video_analyses`（视频分析，`sha256` 不唯一：同一视频可以带不同关注点多次分析）、`video_publications`（发布记录，`(render_id, placement)` 唯一，含最新数据）、`video_publication_snapshots`（每次同步的数据快照） |
+| `dto/video-studio.dto.ts`、`dto/video-publication.dto.ts`                                | 工作室与视频发布接口 DTO，schema 来自 `@knowframe/shared`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `studio/script-prompt.ts`、`studio/script-trade-prompt.ts`、`studio/script-normalize.ts` | 纯函数：脚本提示词（内容风格与画面风格、行业版位画像、爆款规律、知识库资料、投放平台说明，发布文案 / Hashtag / 创作依据要求；企业画像要点、外贸预设段落与外贸事实红线见 `script-trade-prompt.ts`）、Agent 输出与用户编辑的规范化（镜头时间轴、时长对齐、Hashtag 与创作依据规整）                                                                                                                                                                                                                                                                                      |
+| `studio/rating-summary.ts`、`studio/media.util.ts`                                       | 纯函数：评分汇总；图片 / 视频格式识别与 Range 解析                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `studio/video-generation.service.ts`                                                     | 生成任务的创建（可关联行业）、查询、重新生成脚本、提交渲染、修改发布文案与 Hashtag                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `studio/video-studio-job.service.ts`                                                     | 执行脚本与渲染步骤（读取行业版位画像、爆款规律与知识库资料后由 Agent 写脚本，渲染器出片，同一生成任务内成片按 `sha256` 去重登记，不同任务互不复用）                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `views/`                                                                                 | 产品三视图设定图：任务数据、jobId 与存储 key（`product-view.jobs`）、映射、服务（查询 / 生成 / 上传替换 / 回选历史版本 / 确认，渲染读取已确认的设定图）、执行服务、`video-product-views` 队列处理器（并发 1）与控制器；实体 `video_product_views`（每张设定图一个版本，`(generation_id, view, round)` 唯一，`view` 固定为 `sheet`：一张图同时画出正面、侧面、背面）                                                                                                                                                                                                   |
+| `references/`                                                                            | 视频参考图：人工上传的首帧图（每个任务一张，再次上传替换）与参考图（最多 6 张）的查询、上传、删除与读取；删除只删数据库记录，存储中的图片保留供已提交镜头的请求快照恢复；实体 `video_reference_images`                                                                                                                                                                                                                                                                                                                                                                |
+| `clips/`                                                                                 | 镜头素材：生成计划纯函数（`clip-plan`：逐镜头 / 整段两种生成方式与参考图 / 首帧两种引导方式的配图与提示词编号）、查询与复用服务、执行服务（`video-clips` 队列，提交前持久化、付费提交不重试）；实体 `video_clips`                                                                                                                                                                                                                                                                                                                                                     |
+| `studio/video-studio.processor.ts`                                                       | `video-studio` 队列处理器（并发 1），只在 `video-worker.module.ts` 中注册                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `studio/video-rating.service.ts`                                                         | 成片列表与上传（流式写入存储）、成片媒体定位、评分提交（upsert）、评分列表与汇总                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `studio/*.controller.ts`                                                                 | 工作室 HTTP 接口，只做参数接收与返回                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `studio/script-knowledge.ts`                                                             | 纯函数：由文案、修改意见与投放目标拼出知识库检索词，把检索结果格式化为带 `[K1]` 编号的参考资料，把行业版位画像 `[P1]` 与爆款规律 `[T1]` 格式化为带匹配说明的段落，并列出可引用的编号                                                                                                                                                                                                                                                                                                                                                                                  |
+| `studio/script-review-material.ts`、`studio/video-script-review.service.ts`              | 脚本 bot 校验：组织校验材料，提交与执行 `video-review` 队列中的脚本校验                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `studio/media-response.ts`、`studio/media-delivery.service.ts`                           | 媒体响应：存储可签名时 302 跳转，否则按 Range 流式写出（只读取请求范围，客户端中断时销毁读取流）；成片、分析视频、镜头素材与参考图片共用                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `studio/video-upload.ts`                                                                 | 视频上传的 multer 磁盘配置（系统临时目录）与检查：文件头识别格式、流式计算 sha256                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `analysis/`                                                                              | 视频分析：上传与标题（`analysis-upload`）、ffprobe / 抽帧参数与时间点（`video-frames`）、抽帧器（`video-frame-extractor`）、提示词与规范化（`analysis-prompt`、`analysis-normalize`）、校验材料与入库内容（`analysis-material`）、服务、执行服务、校验服务、处理器与控制器                                                                                                                                                                                                                                                                                            |
+| `video.events.ts`                                                                        | 对外发布的领域事件：`video.script.settled`（`{ generationId, error }`），脚本落定或脚本生成失败时在 worker 进程内发布，首页对话据此引导用户审核，已审版本才能创建渲染待确认单；`video.analysis.analyzed`（`{ analysisId, socialVideoId }`），视频分析写入结果时在 worker 进程内发布，供其他模块订阅跟进                                                                                                                                                                                                                                                                                         |
+| `review/`                                                                                | `video-review` 队列：任务数据与 jobId（`video-review.jobs`）、处理器（并发 2，分派脚本校验与分析校验）                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `overview/`                                                                              | 首页概览（对外导出 `VideoOverviewService`，模块只导出这一个服务）：视频生成、成片、已发布与累计播放、视频分析数量，失败与待渲染事项，最近生成 / 分析动态与按成片合并的发布动态，近 7 天生成与发布趋势；后台任务动态（`video-task-activities.ts`：脚本 / 渲染、视频分析、发布，供首页通知铃铛）                                                                                                                                                                                                                                                                        |
+| `publish/`                                                                               | 视频发布：任务数据与 jobId（`video-publication.jobs`）、数据计算纯函数（`publication-metrics`）、映射、发布服务、数据同步服务、执行服务、`video-publish` 队列处理器与控制器                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## 视频工作室
 
 ### 接口（`/api/v1`，Swagger 标签“视频工作室”）
 
-| 方法与路径 | 说明 |
-| --- | --- |
-| `GET /video-studio/meta` | 当前脚本引擎、渲染引擎与发布引擎 |
-| `POST /video-generations` | multipart：`inputText`、可选 `image`（PNG/JPEG/WebP）及时长、画幅、投放位置、市场、输出语言、可选的行业采集配置 `topicId`；文案与图片至少一项。返回 202，异步写脚本 |
-| `GET /video-generations`、`GET /video-generations/:id` | 生成任务列表（分页）与详情，含 `running` / `interrupted` |
-| `POST /video-generations/:id/script` | 重新生成脚本，可附 `revisionNote`；执行中返回 409 |
-| `POST /video-generations/:id/render` | 提交渲染，可同时修改标题、脚本、镜头与提示词；没有脚本或执行中返回 409 |
-| `PATCH /video-generations/:id/publish-copy` | 修改发布文案 `publishCopy` 与推荐 Hashtag `hashtags`（至少一项），返回生成任务；没有脚本或正在写脚本时返回 409 |
-| `POST /video-generations/:id/script-reviews` | 重新提交脚本 bot 校验，返回 202；没有脚本或校验执行中返回 409 |
-| `GET /video-generations/:id/image` | 读取参考图片 |
-| `GET /video-renders` | 成片列表（分页），附评分次数与最近评分时间 |
-| `POST /video-renders` | multipart 上传成片（MP4/MOV/WebM）；内容相同返回已有成片且 `created=false` |
-| `GET /video-renders/:id/media` | 播放成片，支持单段 Range：200 完整、206 部分、416 无法满足 |
-| `GET /video-ratings`、`POST /video-ratings` | 评分列表；提交评分，同一评分人对同一成片覆盖已有评分（`created=false`） |
-| `GET /video-ratings/summary` | 评分汇总：各维度均分与分布、最强与最弱维度、高频标签、近期评语 |
+| 方法与路径                                                     | 说明                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /video-studio/meta`                                       | 当前脚本引擎、渲染引擎与发布引擎                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /video-generations`                                      | multipart：`inputText`、可选 `image`（PNG/JPEG/WebP）及时长、画幅、投放位置、市场、输出语言、可选的内容风格 `contentStyle` 与画面风格 `visualStyle`（预设见 shared 的 `VIDEO_CONTENT_STYLE_PRESETS` / `VIDEO_VISUAL_STYLE_PRESETS`，也可手动填写，不填由 Agent 按平台习惯决定）、可选的行业采集配置 `topicId`、可选的 `clipAudio`（默认 false）与 `captionsEnabled`（成片是否烧录字幕，multipart 传 `true`/`false`，默认 true）、可选的企业画像 `enterpriseProfileId`（传入时必须为当前企业已完成的画像，否则 409，校验在存参考图片之前）与外贸预设 `presetId` 及外贸选项 `contentDirection`、`primaryFormat`、`pace`、`tone`、`cameraMotion`、`targetBuyer`、`coreMessage`、`ctaId`（没有 `presetId` 时传外贸选项返回 400，未填的选项按预设默认值补全后存入 `trade_options`）；文案与图片至少一项，时长最长 45 秒。返回 202，异步写脚本 |
+| `GET /video-generations`、`GET /video-generations/:id`         | 生成任务列表（分页）与详情，含 `running` / `interrupted`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `POST /video-generations/:id/script`                           | 重新生成脚本，可附 `revisionNote`；执行中返回 409                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `POST /video-generations/:id/revisions`                        | 按 `target`（`script` 或 `camera`）定向优化。提交 `attempt`、`reviewedAt`、`revisionNote`、`shotNumbers`（从 1 开始、不可重复），返回 202。草稿或审核版本过期、分镜不存在以及任务运行中均返回 409。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /video-generations/:id/production-reviews`               | 保存当前 `attempt` 对应的脚本、分镜和镜头设置，提交生成前审核并返回 202。任务详情返回 `scriptReview` 与 `productionReviewCurrent`。三视图未确认、版本冲突或任务执行中返回 409。此接口不接受 `regenerateClipIds`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /video-generations/:id/clip-runs`                        | 提交已审核的分镜与生成配置，沿用 render 请求的素材字段，忽略字幕开关。成功后只保存镜头和剪辑初稿，状态为 `clips_ready`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /video-generations/:id/compositions`                     | 提交当前 `attempt`、按镜头排列的 `clipIds`、`captionsEnabled`、`keepAudio` 和 `captions`。素材必须来自当前任务对应镜头，整段模式只选一条。字幕单位为秒，可有间隙，禁止重叠、越界。保存 `video_generations.edit` 并异步合成，失败可修改后重试，不触发生成                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `POST /video-generations/:id/render`                           | 兼容旧客户端与首页确认单，提交一键渲染，标题、脚本、镜头与提示词必须匹配已审版本；没有脚本或执行中返回 409，产品三视图设定图未确认返回 409 `PRODUCT_VIEWS_NOT_CONFIRMED`；渲染必定经 HappyWan 生成镜头素材再合成，没有静态图回退；可选 `clipAudio`（镜头是否生成原生声音，未传沿用任务设置）、`captionsEnabled`（成片是否烧录字幕，未传沿用任务设置）、`regenerateClipIds`、`clipResolution`、`clipModel`、`clipSplitMode`（`per_shot` 逐镜头 / `single` 整段）与 `clipGuideMode`（`reference` 参考图 / `first_frame` 首帧，首帧模式需先上传首帧图）                                                                                                                                                                                                                                                                         |
+| `GET /video-generations/:id/product-views`                     | 产品三视图设定图：当前选用的设定图（一张，同时含正 / 侧 / 背三视角）、历史版本（最多 60 条）、是否已确认与是否生成中                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `POST /video-generations/:id/product-views`                    | 生成或重新生成设定图（可附 `note` 修改意见，有当前选用时在其基础上调整），返回 202，客户端轮询到 `running=false`；生成中返回 409                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `PUT /video-generations/:id/product-views`                     | multipart 上传图片（`image`，PNG/JPEG/WebP）作为设定图并立即选用；生成中返回 409                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `PUT /video-generations/:id/product-views/selection`           | 把设定图切换为一张生成成功的历史版本 `{ viewId }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `POST /video-generations/:id/product-views/confirmation`       | 确认当前选用的设定图；未选用或生成中返回 409                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /video-generations/:id/product-views/items/:viewId/image` | 读取一张设定图（签名跳转或流式返回）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GET /video-generations/:id/reference-images`                  | 首帧图与参考图列表（参考图按上传时间正序）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /video-generations/:id/reference-images`                 | multipart 上传图片（`image`，PNG/JPEG/WebP）与 `role`（`first_frame` / `reference`），返回 201；首帧图替换已有的一张，参考图最多 6 张                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `DELETE /video-generations/:id/reference-images/:imageId`      | 删除一张首帧图或参考图（只删记录，存储中的图片保留）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GET /video-generations/:id/reference-images/:imageId/image`   | 读取一张首帧图或参考图（签名跳转或流式返回）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `PATCH /video-generations/:id/publish-copy`                    | 修改发布文案 `publishCopy` 与推荐 Hashtag `hashtags`（至少一项），返回生成任务；没有脚本或正在写脚本时返回 409                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /video-generations/:id/script-reviews`                   | 重新提交脚本 bot 校验，返回 202；没有脚本或校验执行中返回 409                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `GET /video-generations/:id/image`                             | 读取参考图片；OSS 时 302 跳转到短期签名链接，否则流式返回                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `GET /video-renders`                                           | 成片列表（分页），附评分次数与最近评分时间                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /video-renders`                                          | multipart 上传成片（MP4/MOV/WebM，写入系统临时目录，请求结束后删除）；本企业已上传过相同内容时返回已有成片且 `created=false`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GET /video-renders/:id/media`                                 | 播放成片：OSS 时 302 跳转到短期签名链接；否则流式返回，支持单段 Range：200 完整、206 部分、416 无法满足                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `GET /video-ratings`、`POST /video-ratings`                    | 评分列表；提交评分，同一评分人对同一成片覆盖已有评分（`created=false`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `GET /video-ratings/summary`                                   | 评分汇总：各维度均分与分布、最强与最弱维度、高频标签、近期评语                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ### 状态流转
 
 ```text
-pending → scripting → scripted → rendering → rendered
-              ↘ failed（failedStage=script）  ↘ failed（failedStage=video）
+pending → scripting → scripted → rendering → clips_ready → composing → rendered
+              ↘ failed（script）   ↘ failed（video）       ↘ failed（compose）
 ```
 
-- 不在执行中的任务都可以重新生成脚本；已有脚本时可以提交渲染。
-- 每次提交一步都用条件更新 `WHERE id = ? AND attempt = <当前值>` 把状态推进到 `scripting` / `rendering` 并令 `attempt + 1`，提交成功后再投递队列；并发提交只有一个成功，其余返回 409。
-- `running`：状态为 `scripting` / `rendering` 且当前 attempt 的队列任务仍在排队或执行。`interrupted`：状态为执行中但队列任务已不存在或已结束（例如 worker 中途退出），此时允许重新提交。
+- 生成镜头与合成复用 video-clips 队列。合成步骤只接受 composing 状态和对应轮次。失败时保留已提交的剪辑快照与上次成片，可以重新提交合成。按相同分镜时间轴及生成方式重做镜头时保留字幕和原声设置。重新生成脚本或改变分镜时间轴、生成方式后，下次制作镜头将从脚本初始化字幕。
+- 不在执行中的任务都可以重新生成脚本；已有脚本、产品三视图已确认且当前版本审核完成时才可以生成镜头。剪辑只读取已保存的镜头，缺失时提示更换。原一键渲染跳过待剪辑。
+- 每次提交一步都用条件更新 `WHERE id = ? AND attempt = <当前值>` 把状态推进到 `scripting` / `rendering` / `composing` 并令 `attempt + 1`，提交成功后再投递队列；并发提交只有一个成功，其余返回 409。
+- `running`：状态为 `scripting` / `rendering` / `composing` 且当前 attempt 的队列任务仍在排队或执行。`interrupted`：状态为执行中但队列任务已不存在或已结束（例如 worker 中途退出），此时允许重新提交。
 - worker 回写结果时带 `attempt` 与前置状态做条件更新，已被新提交取代的旧任务直接跳过，不覆盖新结果。
+
+### 外贸预设与企业画像
+
+- 创建生成任务时传 `presetId` 进入外贸模式：`resolveVideoTradeOptions`（shared）按预设补全内容方向、呈现形式、节奏、语气、运镜与询盘动作，结果存入 `video_generations.trade_options`；自由创作该列为空。时长最长 45 秒，预设的建议时长由前端预填。
+- 外贸预设与自由创作都在创建时将当前企业 ID 写入 `enterprise_profile_id`。省略 `enterpriseProfileId` 也会使用当前企业。脚本生成通过 `resolveContentOrNull` 读取本企业画像，画像暂不可用时跳过画像内容。知识库资料、视频分析、行业版位画像与爆款规律始终只从本企业检索。
+- 脚本提示词（`studio/script-trade-prompt.ts`）在外贸模式下追加：`<企业画像>` 要点（只作参考，产品与卖点必须来自画像、素材或知识库）；`<外贸预设>`（预设用途、内容方向、按顺序执行的固定内容结构、最低素材要求、呈现形式 / 节奏 / 语气 / 运镜说明、目标采购商、唯一核心信息、唯一询盘动作：英文输出用英文话术、简体中文用中文话术、其他语言翻译英文话术，写进最后一个分段字幕与发布文案结尾）；需要真实实拍证据的预设要求在 `shots[].visual` 标注 `【需实拍素材】`，AI 画面不得冒充企业的工厂、设备、检测读数、出货或客户；外贸事实红线（产能、交期、认证、寿命、检测结果、客户、出口市场只能来自素材、画像或知识库，缺失写 `[待补充：…]`，不从画面推断绝对化结论，比较必须同条件）。外贸模式下 Hashtag 要求 3–5 个 B 端采购相关标签。
+- bot 脚本校验材料附上预设结构、询盘动作、核心信息与实拍要求，校验结构顺序、唯一询盘动作、事实红线与 `[待补充` 占位。
 
 ### 队列
 
-- 队列 `video-studio`，任务名 `studio-script`、`studio-render`。
-- `jobId = <generationId>-script-<attempt>` / `<generationId>-render-<attempt>`，任务数据为 `{ generationId, attempt, revisionNote? }`；渲染时的脚本修改在提交时已写入生成任务，不放进任务数据。
+- 队列 `video-studio`，任务名 `studio-script`、`studio-render`；三视图单独使用 `video-product-views` 队列（任务名 `product-views-generate`，并发 1），避免几分钟的生图排在脚本与渲染前面。
+- `jobId = <generationId>-script-<attempt>` / `<generationId>-render-<attempt>`，任务携带 `{ workspaceId, generationId, attempt }`，脚本任务可附 `revisionNote` 或 `revision`，渲染任务可附 `operation`；渲染时的脚本修改在提交时已写入生成任务，不放进任务数据。
 - 脚本与渲染耗时长、成本高，`attempts = 1` 不自动重试，失败后由用户决定是否重新提交；投递失败时生成任务直接标记为 `failed`。
+
+### 产品三视图设定图
+
+- 脚本第一次生成成功后自动生成第一版设定图（一张横向画布上从左到右画出正面、侧面、背面三个视角，Agent 能力 `product-views`，默认本机 agy CLI，可用 `MASTRA_PRODUCT_VIEW_ENGINE` 切换）；已经生成或上传过（`product_view_round` 不为 0）后不再自动生成，改写脚本不会重新生图。
+- 生成任务上的 `product_view_ids.sheet` 记录当前选用的设定图，`product_view_round` 是版本号：每次生成、上传、回选都带版本号做条件更新并加 1，防止并发覆盖；生成任务 `jobId = <generationId>-views-<round>`，`attempts = 1`（本机生图耗时长，失败后由用户决定是否重新生成）。worker 发现版本号已变化时跳过过期任务；重新生成时把当前选用的设定图与用户产品照片一起交给 Agent，修改意见在其基础上调整。
+- 确认时把当前选用复制到 `product_views_confirmed_ids`；只有两者一致才算已确认，换一张就自动退回未确认。未确认时提交渲染返回 409 `PRODUCT_VIEWS_NOT_CONFIRMED`。
+- 渲染与镜头生成使用已确认的设定图：不开镜头生成时作为镜头画面（多张图按镜头序号轮换，首帧图与参考图优先）；开镜头生成时作为参考图生视频的设定图（图1 或图2，见下文 ComfyUI 镜头素材）。
+- 排队或执行中的设定图若所属任务已不在队列中（例如 worker 重启），对外显示为已中断的失败，可重新生成。
 
 ### 存储 key
 
-| 内容 | key |
-| --- | --- |
-| 参考图片 | `video-studio/generations/<generationId>/input.<ext>` |
-| 渲染成片 | `video-studio/renders/<generationId>/attempt-<n>.mp4` |
-| 上传成片 | `video-studio/uploads/<sha256>.<ext>` |
+| 内容             | key                                                            |
+| ---------------- | -------------------------------------------------------------- |
+| 参考图片         | `video-studio/generations/<generationId>/input.<ext>`          |
+| 产品三视图设定图 | `video-studio/generations/<generationId>/views/<itemId>.<ext>` |
+| 首帧图与参考图   | `video-studio/references/<generationId>/<imageId>.<ext>`       |
+| 渲染成片         | `video-studio/renders/<generationId>/attempt-<n>.mp4`          |
+| 新上传的成片     | `video-studio/uploads/<workspaceId>/<sha256>.<ext>`                          |
 
 ### 配置
 
-| 变量 | 作用 |
-| --- | --- |
-| `AGENT_PROVIDER` | 脚本引擎（`mock` / `mastra`） |
-| `VIDEO_SCRIPT_TIMEOUT_MS` | 单次脚本生成超时，默认 300000 |
-| `VIDEO_RENDERER` | 渲染引擎（`mock` / `ffmpeg` / `remotion`），相关变量：`FFMPEG_PATH`、`FFPROBE_PATH`、`VIDEO_FONT_FILE`、`REMOTION_*` |
-| `STORAGE_PROVIDER`、`STORAGE_LOCAL_DIR` | 媒体存储；`mock` 只存在进程内存中，API 与 worker 分进程运行时必须使用 `local` 等共享存储 |
-| `API_RUN_WORKERS` | API 进程是否同时消费 `video-studio` 队列 |
-| `VIDEO_SCRIPT_KNOWLEDGE_TOP_K` | 写脚本前检索的资料与作品条数，默认 5（视频分析另取一半）；0 表示不检索资料（画像与爆款规律仍会读取） |
-| `RAKAZO_REVIEW_TIMEOUT_MS` | 单次 bot 校验超时，默认 900000（脚本校验与分析校验共用） |
+| 变量                                                    | 作用                                                                                                                                                                                          |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGENT_PROVIDER`                                        | 脚本引擎（`mock` / `mastra`）                                                                                                                                                                 |
+| `VIDEO_SCRIPT_TIMEOUT_MS`                               | 单次脚本生成超时，默认 300000                                                                                                                                                                 |
+| `PRODUCT_VIEW_TIMEOUT_MS`、`MASTRA_PRODUCT_VIEW_ENGINE` | 单次三视图生成超时（默认 1200000）与生图引擎覆盖（留空沿用 `MASTRA_ENGINE`）                                                                                                                  |
+| `VIDEO_GEN_PROVIDER`                                    | 镜头生成（`mock` / `comfyui`），同时决定成片合成器：`mock` 用占位合成器，其他用 FFmpeg 合成器；合成器使用 `FFMPEG_PATH`、`FFPROBE_PATH`（检测镜头是否带音轨）与 `VIDEO_FONT_FILE`（字幕字体） |
+| `VIDEO_RENDERER`                                        | 旧渲染器选择，渲染主链路已不再读取                                                                                                                                                            |
+| `STORAGE_PROVIDER`、`STORAGE_LOCAL_DIR`                 | 媒体存储；`mock` 只存在进程内存中，`NODE_ENV=production` 或 `API_RUN_WORKERS=false`（API 与 worker 分进程）时启动校验失败，必须使用 `local`（共享目录）或 `oss`                               |
+| `API_RUN_WORKERS`                                       | API 进程是否同时消费 `video-studio` 队列                                                                                                                                                      |
+| `VIDEO_SCRIPT_KNOWLEDGE_TOP_K`                          | 写脚本前检索的资料与作品条数，默认 5（视频分析另取一半）；0 表示不检索资料（画像与爆款规律仍会读取）                                                                                          |
+| `RAKAZO_REVIEW_TIMEOUT_MS`                              | 单次 bot 校验超时，默认 900000（脚本校验与分析校验共用）                                                                                                                                      |
 
 ### 知识库引用与行业情报
 
 - 生成任务可关联一个行业采集配置（`topicId`）。写脚本前并行读取三类参考，任何一项读取失败都只记日志、少一份参考，不影响写脚本：
-  - **行业版位画像 `[P1]`**：`KnowledgeSearchService.findPlacementPersona`，按投放位置对应的爆款版位（优先级顺序）、市场与语言，从已审批入库的画像（`kind = persona`）当前版本中挑一条；同行业优先，其次通用（未关联行业），不取其他行业的；匹配程度依次为版位 + 市场 + 语言、版位 + 市场、仅版位。
+  - **行业版位画像 `[P1]`**：`KnowledgeSearchService.findPlacementPersona`，按投放位置对应的爆款版位（优先级顺序）、市场与语言，从已审批入库的画像（`kind = persona`）当前版本中挑一条；只取本企业的资料，同行业优先，其次未关联行业，排除其他行业；匹配程度依次为版位 + 市场 + 语言、版位 + 市场、仅版位。
   - **爆款规律 `[T1]`**：`KnowledgeSearchService.findTrendSummary`，按同样的行业与版位规则取已审批的爆款规律总结（`kind = trend`）中最新的一条。
   - **知识库资料 `[K1]…`**：用文案、修改意见与投放目标拼出检索词，分类型检索资料与作品（`source`、`work`，取 `VIDEO_SCRIPT_KNOWLEDGE_TOP_K` 条）和视频分析（`analysis`，取一半，向上取整），按条目去重。没有文案时不检索。
 - 只引用已审批入库的内容；画像与爆款规律以带匹配说明（行业、版位、市场、语言是否一致）的段落写入提示词，资料以 `[K1] 标题（来源）：摘录` 的形式写入。
 - Agent 除脚本、分段与提示词外还要输出：**发布文案** `publishCopy`（不超过 150 个汉字或 300 个字符）、**推荐 Hashtag** `hashtags`（3–8 个，`#正文` 格式，规范化去重）、**创作依据** `creativeBasis`（采用的开场钩子、创作思路，以及参考的资料编号 `refs`，只保留本次提示词中实际提供的编号）。发布文案与创作依据缺失或不合法时置空，不让脚本失败。
 - 本次实际参考的资料保存在 `video_generations.citations`（顺序对应 `[K1]…`）、`persona_citation`、`trend_citation`（条目 id、版本、标题、来源），随生成任务返回，满足“检索结果附带引用依据”。
 - 脚本 bot 校验材料同样包含 `[P1]`、`[T1]`、`[K1]…`、发布文案、Hashtag 与创作依据。
+- 旧接口的字幕烧录开关（`video_generations.captions_enabled`，默认 true，旧任务按开启处理）：关闭时脚本仍写 `shots[].caption`（作为参考字幕，供审核与切回开启时使用），脚本提示词追加“成片不烧录字幕，画面必须自明”的要求，声音也关闭时强调信息只能靠画面传达，外贸任务的询盘动作改由发布文案结尾与最后一个分段的产品或联系方式主画面承担；bot 校验材料提示不按字幕可读性与位置扣分、重点检查画面是否自明；合成时不绘制字幕。首页对话的渲染待确认单同时说明是否烧录字幕。
 - 发布文案与 Hashtag 可通过 `PATCH /video-generations/:id/publish-copy` 单独修改，不影响脚本、成片与脚本校验；重新生成脚本会用 Agent 的新结果覆盖。
-### 脚本 bot 校验
 
-- 脚本生成成功后、以及提交渲染时脚本有修改，都会自动提交一次校验；也可以通过 `POST /video-generations/:id/script-reviews` 手动提交。自动提交失败只记日志，不影响脚本或渲染。
-- 提交时用条件更新 `WHERE id = ? AND script_review_attempt = <当前值>` 把校验置为 `pending` 并令次数 + 1（冲突时重读重试，最多 3 次），再投递 `video-review` 队列。
-- 状态：`pending → running → completed`，重试耗尽后 `failed`。尚未提交过校验的生成任务对外返回 `scriptReview = null`；已提交但状态为空的历史数据按 `pending` 返回。`running` 字段表示当前次数的队列任务仍在排队或执行。
-- **自动修订**：校验完成后，若 `VIDEO_SCRIPT_AUTO_REVISE_ENABLED=true`、生成任务仍处于 `scripted`、自动修订次数未达 `VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS`（默认 2），且评分表结论非 `pass` 或总分低于 `VIDEO_SCRIPT_AUTO_REVISE_MIN_SCORE`（默认 80），自动把评分表的总结与问题列表整理为 `revisionNote`，条件推进 `attempt + 1`、`autoRevisionCount + 1` 并投递新一轮 `studio-script` 重写任务；用户手动重新生成脚本时重置 `autoRevisionCount = 0`。
+### 脚本初审与生成前审核
+
+- 脚本生成后自动初审，也可通过 `POST /video-generations/:id/script-reviews` 重新初审。初审根据文案和原图描述列出拍摄需求。
+- 生成前在三视图确认后保存并审核。视觉 Agent 逐图查看产品原图、已确认的设定图、首帧与参考图。Bot 结合文字证据、分镜、剧本和正负提示词，分别列出素材、剧本和运镜的问题与补充建议。模拟环境只校验文件，不声称识别图片。
+- 生成前审核不触发自动修订。用户可选择意见、补充事实并确认重写，也可以看完建议后自行决定是否继续。审核期间、失败或版本不符时，镜头和一键渲染入口均拒绝提交。API 与 worker 都核对脚本、分镜、引导模式、声音、字幕、设定图版本和有序图片摘要。仅剪辑已有素材不受影响。
+- 补充素材沿用首帧和参考图接口。已选建议只作补拍清单，上传图片不会启动改写。
+- 定向优化复用脚本队列，剧本只允许改标题、正文、发布文案和选定镜头的字幕。运镜只允许改选定镜头的画面描述及正负提示词。保留分镜时间、独立剪辑轨、引用和上次成片。没有实际修改或结果越界时保留原稿。
+- 定向修改成功后保留原建议，在原审核记录内标记 `revisedTarget` 并清除审核版本摘要。可以沿用同一批意见继续优化其他项，最终需重新审核。定向优化不自动生成设定图、调用 ComfyUI 或触发整稿重写。
+- 工作室不再展示成片评分和汇总。旧评分接口和数据保留供兼容，旧链接转入成片列表。
+- 提交时同时校验 `attempt` 和 `script_review_attempt`，把审核置为 `pending` 并增加审核次数，再投递 `video-review` 队列。初审冲突时最多尝试 3 次。生成前审核同时保存草稿并增加任务版本，冲突时直接返回 409。
+- 状态：`pending → running → completed`，重试耗尽后 `failed`。尚未提交过校验的任务返回 pending 和空评分表；已提交但状态为空的历史数据按 `pending` 返回。`running` 字段表示当前次数的队列任务仍在排队或执行。
+- **自动修订**（默认关闭，`VIDEO_SCRIPT_AUTO_REVISE_ENABLED` 默认 `false`，初审后由用户决定是否改稿）：校验完成后，若 `VIDEO_SCRIPT_AUTO_REVISE_ENABLED=true`、生成任务仍处于 `scripted`、自动修订次数未达 `VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS`（默认 2），且评分表结论非 `pass` 或总分低于 `VIDEO_SCRIPT_AUTO_REVISE_MIN_SCORE`（默认 80），自动把评分表的总结与问题列表整理为 `revisionNote`，条件推进 `attempt + 1`、`autoRevisionCount + 1` 并投递新一轮 `studio-script` 重写任务；用户手动重新生成脚本时重置 `autoRevisionCount = 0`。
+- **脚本落定事件**：校验完成且不再自动修订、校验重试耗尽失败、或提交校验失败时，发布 `video.script.settled`（`error = null`，可准备素材并审核）；脚本步骤失败或自动修订下发失败时发布带失败原因的同名事件。自动修订进行中不发布。事件只在 worker 进程内发布，订阅方失败不影响视频流程。
 
 ## 视频发布
 
@@ -106,15 +161,15 @@ pending → scripting → scripted → rendering → rendered
 
 ### 接口（`/api/v1`，Swagger 标签“视频发布”）
 
-| 方法与路径 | 说明 |
-| --- | --- |
-| `POST /video-publications` | `renderId`、`placements`（一个或多个投放位置）、可选 `caption` / `hashtags`（不传时取生成任务的发布文案与推荐 Hashtag）。返回 202：`items`、本次提交的 `submitted` 与保持不变的 `existing`（已发布或发布中） |
-| `GET /video-publications` | 发布记录列表（分页），可按 `platform`、`placement`、`status`、`renderId` 筛选，`sort = recent / views / engagement` |
-| `GET /video-publications/stats` | 数据汇总（筛选条件同列表）：各状态数量、播放与互动合计、互动率、按播放加权的完播率；数据只统计已发布且同步过的记录 |
-| `POST /video-publications/metrics-syncs` | 同步数据：`ids` 指定记录（最多 100 条），不传时同步全部已发布记录；`staleOnly = true` 只同步超过 10 分钟未更新的。返回 `synced` / `failed` |
-| `GET /video-publications/:id` | 详情，含 `running` / `interrupted` 与最近一次同步的数据 |
-| `GET /video-publications/:id/trend` | 单条数据趋势：每次同步一个点，按时间正序，最多返回最近 200 个 |
-| `POST /video-publications/:id/retries` | 重新发布失败或中断的记录，返回 202；已发布或发布中返回 409 |
+| 方法与路径                               | 说明                                                                                                                                                                                                         |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /video-publications`               | `renderId`、`placements`（一个或多个投放位置）、可选 `caption` / `hashtags`（不传时取生成任务的发布文案与推荐 Hashtag）。返回 202：`items`、本次提交的 `submitted` 与保持不变的 `existing`（已发布或发布中） |
+| `GET /video-publications`                | 发布记录列表（分页），可按 `platform`、`placement`、`status`、`renderId` 筛选，`sort = recent / views / engagement`                                                                                          |
+| `GET /video-publications/stats`          | 数据汇总（筛选条件同列表）：各状态数量、播放与互动合计、互动率、按播放加权的完播率；数据只统计已发布且同步过的记录                                                                                           |
+| `POST /video-publications/metrics-syncs` | 同步数据：`ids` 指定记录（最多 100 条），不传时同步全部已发布记录；`staleOnly = true` 只同步超过 10 分钟未更新的。返回 `synced` / `failed`                                                                   |
+| `GET /video-publications/:id`            | 详情，含 `running` / `interrupted` 与最近一次同步的数据                                                                                                                                                      |
+| `GET /video-publications/:id/trend`      | 单条数据趋势：每次同步一个点，按时间正序，最多返回最近 200 个                                                                                                                                                |
+| `POST /video-publications/:id/retries`   | 重新发布失败或中断的记录，返回 202；已发布或发布中返回 409                                                                                                                                                   |
 
 ### 状态与幂等
 
@@ -130,37 +185,43 @@ publishing → published
 
 ### 队列
 
-| 队列 | 任务名 | jobId | 说明 |
-| --- | --- | --- | --- |
+| 队列            | 任务名                | jobId                               | 说明                                                             |
+| --------------- | --------------------- | ----------------------------------- | ---------------------------------------------------------------- |
 | `video-publish` | `publication-publish` | `<publicationId>-publish-<attempt>` | 并发 3；`attempts = 3`，指数退避；jobId 同时作为发布能力的幂等键 |
 
 ### 配置
 
-| 变量 | 作用 |
-| --- | --- |
-| `PUBLISHER_PROVIDER` | 发布能力（目前只有 `mock`），`GET /video-studio/meta` 返回当前发布引擎 |
-| `PUBLISHER_MOCK_DELAY_MS` | mock 模拟上传耗时，默认 4000 |
+| 变量                          | 作用                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------- |
+| `PUBLISHER_PROVIDER`          | 发布能力（目前只有 `mock`），`GET /video-studio/meta` 返回当前发布引擎              |
+| `PUBLISHER_MOCK_DELAY_MS`     | mock 模拟上传耗时，默认 4000                                                        |
 | `PUBLISHER_MOCK_FAILURE_RATE` | mock 按记录确定的不可重试失败比例（0–1），默认 0（设为大于 0 可演示失败与重新发布） |
+
 ## 视频分析
 
-用户上传参考 / 竞品视频，worker 抽取关键帧交给 Agent 输出结构化分析，再交给 bot 校验并提交知识库入库审批。分析结果（`VideoAnalysisResultSchema`）按三个维度组织：
+用户上传参考 / 竞品视频，或填写视频链接（服务端经 `video-download` 接口下载），worker 按镜头抽取关键帧交给 Agent 输出结构化分析，再交给 bot 校验并提交知识库入库审批。爆款内容采集到的新内容由 `home` 模块自动按链接发起分析（“拆解”），并附上内容的平台数据。
 
-- **产品**：是否出现明确的产品（没有时名称、品类为空，卖点为空）、名称与品类、卖点、呈现方式、使用场景与目标人群。
+上传、按链接分析与爆款内容自动拆解都在创建时固定当前企业。显式传入 `profileId` 时必须是本企业已完成的画像，否则返回 409。省略时仍只读取本企业画像，暂不可用时可跳过画像内容。画像要点进入分析提示词：总结、可借鉴点与风险站在该企业角度评估；产品维度仍分析视频里实际出现的产品，不替换为画像产品。分析结果（`VideoAnalysisResultSchema`）以**剧本、运镜、产品**三个维度为主（每次都分析），分镜是逐镜头明细，另可选择补充维度：
+
 - **剧本**：主题、开头钩子与手法、叙事结构（时间码段落及作用）、口播与文案要点、行动引导。
+- **运镜**（`cameraWork`）：整体镜头语言、拍摄方式（手持、稳定器、固定机位、第一人称等）、运镜手法（名称、出现位置与作用）。早期记录没有这一维度，读取时为 `null`。
+- **产品**：是否出现明确的产品（没有时名称、品类为空，卖点为空）、名称与品类、卖点、呈现方式、使用场景与目标人群。
 - **分镜**：根据关键帧推断的逐镜头列表（时间码、景别、运镜、画面、字幕/口播、转场），以及画面风格、声音（推断）与节奏。
+- **补充维度**（`aspects`，按分析时的选择输出）：视听包装 `audiovisual`、节奏剪辑 `pacing`、人物出镜 `performer`、爆款因素 `virality`（结合平台数据与评论样本）。每个维度给出突出程度 `prominence`（`high` 突出 / `medium` 一般 / `low` 不明显）、概述与要点；未选择的维度不输出，早期记录为空数组。
 
-另有总结、10–20 个简体中文内容标签（每个不超过 20 字，覆盖选题、形式、钩子、结构、画面风格、情绪、人群与卖点；只在详情页展示，不进列表、不参与筛选，也不写入入库正文）、可借鉴点与风险。`analysis-normalize` 规整 Agent 输出：时间码钳制到视频时长内并排序、丢弃无效段落与镜头、标签去 `#` 去重并截取上限，标签不足 10 个或缺少段落 / 镜头时分析失败。bot 校验材料中段落与镜头带 `[T0:03–0:08]` 时间码（有小数秒时精确到 0.1 秒，如 `T0:01.3–0:02.5`）并附标签；入库正文按三个维度输出可读 Markdown（分镜为表格）。
+另有总结、10–20 个简体中文内容标签（每个不超过 20 字，覆盖选题、形式、钩子、结构、画面风格、情绪、人群与卖点；只在详情页展示，不进列表、不参与筛选，也不写入入库正文）、可借鉴点与风险。`analysis-normalize` 规整 Agent 输出：时间码钳制到视频时长内并排序、丢弃无效段落与镜头、标签去 `#` 去重并截取上限、补充维度只保留所选且每个维度一条，标签不足 10 个或缺少段落 / 镜头时分析失败。bot 校验材料中段落与镜头带 `[T0:03–0:08]` 时间码（有小数秒时精确到 0.1 秒，如 `T0:01.3–0:02.5`）、关键帧时间点、运镜与补充维度，爆款内容附平台数据；入库正文按维度输出可读 Markdown（分镜为表格，补充维度标注突出程度）。
 
 ### 接口（`/api/v1`，Swagger 标签“视频分析”）
 
-| 方法与路径 | 说明 |
-| --- | --- |
-| `GET /video-analyses` | 分析任务列表（分页，可按 `status` 过滤） |
-| `POST /video-analyses` | multipart：`file`（MP4/MOV/WebM，按文件签名识别）、可选 `title`、`sourceUrl`、`note`（关注点）。返回 202，异步分析 |
-| `GET /video-analyses/:id` | 详情，含 `running` / `interrupted`、分析结果、校验评分表与候选 id |
-| `GET /video-analyses/:id/media` | 播放上传的视频，支持单段 Range |
-| `POST /video-analyses/:id/runs` | 重新分析，返回 202；分析执行中返回 409 |
-| `POST /video-analyses/:id/reviews` | 重新校验，返回 202；尚未完成分析或校验执行中返回 409 |
+| 方法与路径                         | 说明                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /video-analyses`              | 分析任务列表（分页），可按 `status`、`origin`（`upload` / `link` / `social`）过滤；`socialVideoIds`（逗号分隔，最多 100 个）查询这些爆款内容的分析任务                                                                                                                                                          |
+| `POST /video-analyses`             | multipart：`file`（MP4/MOV/WebM，按文件签名识别）、可选 `title`、`sourceUrl`、`note`（关注点）、`profileId`（结合的企业画像）、`aspects`（补充维度，逗号分隔；不传为全部，空字符串为不分析补充维度）。返回 202，异步分析；`profileId` 指定的画像未生成完成 409                                                  |
+| `POST /video-analyses/links`       | JSON：`url`（http/https 视频页）、可选 `title`、`note`、`profileId`（结合的企业画像）、`aspects`（默认全部）、`socialVideoId` 与 `reference`（爆款内容的平台数据）。返回 202，视频在分析任务中下载；带 `socialVideoId` 时本企业内同一条内容只有一个分析任务，重复提交返回已有任务；`profileId` 指定的画像未生成完成 409 |
+| `GET /video-analyses/:id`          | 详情，含来源、补充维度、平台数据、关键帧数、`running` / `interrupted`、分析结果、校验评分表与候选 id；按链接分析下载完成前 `mediaUrl`、`contentType`、`bytes` 为 `null`；`mediaSimulated` 为 `true` 表示视频是 mock 下载的样例视频，与链接内容无关                                                              |
+| `GET /video-analyses/:id/media`    | 播放上传或已下载的视频：OSS 时 302 跳转到短期签名链接，否则流式返回并支持单段 Range；还没有视频文件时返回 404                                                                                                                                                                                                   |
+| `POST /video-analyses/:id/runs`    | 重新分析，返回 202；分析执行中返回 409。下载失败的链接分析重新分析时重新下载，已下载的复用；已有的是 mock 样例视频（`mediaSimulated`）而当前配置了真实下载时重新下载                                                                                                                                            |
+| `POST /video-analyses/:id/reviews` | 重新校验，返回 202；尚未完成分析或校验执行中返回 409                                                                                                                                                                                                                                                            |
 
 ### 状态流转
 
@@ -173,37 +234,61 @@ publishing → published
 
 - 提交分析用条件更新 `WHERE id = ? AND attempt = <当前值>` 推进到 `analyzing` 并令 `attempt + 1`，提交成功后再投递队列；投递失败直接标记 `failed`。
 - worker 回写时带 `attempt` 与 `analyzing` 前置状态做条件更新；回写 `analyzed` 成功后自动提交校验，提交失败只记日志。
-- 校验执行：bot 评分 → 把分析结果连同评分表提交知识库候选（`KnowledgeCandidateService.submit`，来源 `video-analysis`，`sourceKey = video-analysis:<analysisId>`，类型 `analysis`，分类 `video-analysis`）→ 条件回写评分表与 `candidateId`。先提交候选再标记完成：候选提交失败时任务重试，bot 与候选都按幂等键复用。是否入库由知识库模块的 Agent 评估与人工审批决定。
+- 校验执行：bot 评分 → 把分析结果连同评分表提交知识库候选（`KnowledgeCandidateService.submit`，来源 `video-analysis`，第 1 次分析 `sourceKey = video-analysis:<analysisId>`，重新分析后为 `video-analysis:<analysisId>:<attempt>`，重新分析的结果作为新候选提交；类型 `analysis`，分类 `video-analysis`；候选的 `profileId` 沿用视频分析的企业，原企业不存在时跳过提交并保留校验结果）→ 条件回写评分表与 `candidateId`（条件同时要求分析次数未变且仍为 `analyzed`）。先提交候选再标记完成：候选提交失败时任务重试，bot 与候选都按幂等键复用。校验开始时或 bot 返回后发现分析已被重新提交，本次校验作废（`review_status = failed`，原因“分析已重新提交，本次校验作废”），不提交旧结果。旧一轮仍待审的候选不会自动作废，需要在审批页驳回。是否入库由知识库模块的 Agent 评估与人工审批决定。
 
 ### 队列
 
-| 队列 | 任务名 | jobId | 说明 |
-| --- | --- | --- | --- |
-| `video-analysis` | `analysis-run` | `<analysisId>-run-<attempt>` | 并发 1；`attempts = 1`，失败后由用户重新提交 |
-| `video-review` | `studio-script-review` | `<generationId>-script-review-<reviewAttempt>` | 并发 2；`attempts = 2` |
-| `video-review` | `analysis-review` | `<analysisId>-review-<reviewAttempt>` | 同上 |
+| 队列             | 任务名                 | jobId                                          | 说明                                         |
+| ---------------- | ---------------------- | ---------------------------------------------- | -------------------------------------------- |
+| `video-analysis` | `analysis-run`         | `<analysisId>-run-<attempt>`                   | 并发 1；`attempts = 1`，失败后由用户重新提交 |
+| `video-review`   | `studio-script-review` | `<generationId>-script-review-<reviewAttempt>` | 并发 2；`attempts = 2`                       |
+| `video-review`   | `analysis-review`      | `<analysisId>-review-<reviewAttempt>`          | 同上                                         |
 
 bot 校验在外部服务中执行，单独使用 `video-review` 队列，避免排在 `video-studio`（并发 1，渲染可能长达数分钟）后面。
 
 ### 抽帧
 
-- `analysis/video-frame-extractor.ts` 在每次分析独立的临时目录中写入视频，经 `media/process.util` 以数组参数调用 ffprobe 读取时长与尺寸，再在 `(i + 0.5) / n × 时长` 处逐帧抽取 JPEG（长边不超过 768 像素），结束后清理目录。时长未知时只取第一帧；片尾抽不到画面的帧跳过，一帧都没有时分析失败。
-- 存储 key：`video-analysis/<analysisId>/source.<ext>`。
+- `analysis/video-frame-extractor.ts` 在每次分析独立的临时目录中写入视频，经 `media/process.util` 以数组参数调用 ffprobe 读取时长与尺寸，再用 ffmpeg `select='gt(scene,阈值)'` 检测镜头切换（检测失败按一镜到底处理），按镜头规划关键帧：每个镜头取开头与结尾两帧以便判断运镜，短镜头取中间一帧；超过上限时每个镜头一帧并均匀挑选镜头，不足下限时按时长均匀补帧。逐帧抽取 JPEG（长边不超过 768 像素），结束后清理目录。时长未知时只取第一帧；片尾抽不到画面的帧跳过，一帧都没有时分析失败。实际使用的关键帧时间点保存在 `frame_times`，校验材料与入库正文据此列出时间点。
+- 按链接分析：任务还没有视频文件时，先通过 `VIDEO_DOWNLOAD_PORT` 下载，按文件签名确认是 MP4/MOV/WebM 后写入存储，再用带前置状态的条件更新写入 `storage_key`、`content_type`、`bytes`、`sha256` 与 `media_simulated`（下载适配器返回的是样例视频时为 true；任务已过期时跳过）。已有的是样例视频而当前下载适配器不是 mock 时，重新分析会重新下载并覆盖。下载失败时分析标记为 `failed`，原因写入 `error`。
+- 存储 key：`video-analysis/<analysisId>/source.<ext>`（上传与下载相同）。
 
 ### 配置
 
-| 变量 | 作用 |
-| --- | --- |
-| `VIDEO_ANALYSIS_TIMEOUT_MS` | 单次 Agent 分析超时，默认 900000 |
-| `VIDEO_ANALYSIS_FRAME_COUNT` | 抽取的关键帧数（1–16），默认 8 |
-| `FFMPEG_PATH`、`FFPROBE_PATH` | 抽帧使用的 ffmpeg / ffprobe |
-| `MASTRA_VIDEO_ANALYSIS_ENGINE`、`RAKAZO_VIDEO_ANALYSIS_BOT` | 分析使用的 Agent 引擎、分析校验使用的 bot |
+| 变量                                                        | 作用                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `VIDEO_ANALYSIS_TIMEOUT_MS`                                 | 单次 Agent 分析超时，默认 900000                                                                                                                                                                                                                             |
+| `VIDEO_ANALYSIS_FRAME_COUNT`                                | 至少抽取的关键帧数（1–16），默认 8；镜头太少时按时长均匀补足                                                                                                                                                                                                 |
+| `VIDEO_ANALYSIS_MAX_FRAMES`                                 | 最多抽取的关键帧数（1–32），默认 24                                                                                                                                                                                                                          |
+| `VIDEO_ANALYSIS_SCENE_THRESHOLD`                            | 镜头切换检测阈值（ffmpeg scene 分数 0.05–0.9，越小越敏感），默认 0.3                                                                                                                                                                                         |
+| `VIDEO_DOWNLOAD_PROVIDER`                                   | 按链接下载视频：`mock`（内置样例视频，默认）或 `ytdlp`；相关变量 `VIDEO_DOWNLOAD_TIMEOUT_MS`（默认 600000）、`YTDLP_PATH`、`YTDLP_COOKIES_FILE`，见 `integrations/README.md`。mock 下载与真实 Agent 一起使用时启动告警，详情页与爆款内容拆解也会标出样例视频 |
+| `FFMPEG_PATH`、`FFPROBE_PATH`                               | 抽帧使用的 ffmpeg / ffprobe                                                                                                                                                                                                                                  |
+| `MASTRA_VIDEO_ANALYSIS_ENGINE`、`RAKAZO_VIDEO_ANALYSIS_BOT` | 分析使用的 Agent 引擎、分析校验使用的 bot                                                                                                                                                                                                                    |
 
 ## 依赖
 
-- 业务模块：`knowledge`（仅使用其导出的 `KnowledgeSearchService` 检索写脚本参考资料并读取行业版位画像与爆款规律、`KnowledgeCandidateService` 提交分析结果入库审批）。
-- 接入能力：`storage`、`agent`（写脚本、Remotion 画面代码、分析视频）、`reviewer`（bot 校验）、`publisher`（发布与读取平台数据）。`tts`、`video-gen` 接口保留，当前没有调用方。
+- 业务模块：`knowledge`（仅使用其导出的 `KnowledgeSearchService` 检索写脚本参考资料并读取行业版位画像与爆款规律、`KnowledgeCandidateService` 提交分析结果入库审批）、`enterprise`（仅 `EnterpriseProfileQueryService`：校验分析任务与生成任务指定的企业画像，在分析、写脚本时取画像要点，并解析分析结果入库候选的归属企业）。
+- 接入能力：`storage`、`video-download`（按链接下载待分析的视频）、`agent`（写脚本、Remotion 画面代码、分析视频）、`reviewer`（bot 校验）、`publisher`（发布与读取平台数据）。`video-gen` 用于 ComfyUI 镜头生成；`tts` 仍没有调用方。
 
 ## 规划
 
-接入真实 TTS 与视频生成模型后，可在视频工作室中加入自动配音与镜头生成，由 `media/` 渲染器合成成片。
+后续接入真实 TTS，支持自动配音；镜头生成已由下述 ComfyUI 接入提供，交给 `compose/` 合成器合成成片。
+
+## ComfyUI 镜头素材
+
+video-clips 队列只在 VideoWorkerModule 注册，执行镜头生成及后续合成，不阻塞 video-studio 的脚本任务。队列 attempts=1；查询与下载遇到可重试接入错误最多连续重试 3 次，耗尽后保留外部引用供下一次渲染恢复，付费提交不自动重试。
+
+- 新增 video_clips 实体及迁移：请求快照（固定版本与服务地址）、inputHash、唯一 requestKey、状态、prompt id、可取得的厂商 task id、storageKey。外部引用不作为 API 数据返回。
+- POST /video-generations/:id/render 可选 clipAudio、regenerateClipIds、clipResolution（480P/720P/1080P）与 clipModel（happywan/happywan-prime）。clipAudio、clipResolution、clipModel 未传沿用该任务设置（存于 video_generations.clip_audio / clip_resolution / clip_model，为空表示沿用服务端默认），clip_audio 默认 false。原 generateClips 开关已删除：每次渲染都生成镜头素材，提交前必须已确认三视图设定图（首帧模式还需首帧图）。未知/执行中素材不能勾选重做。渲染前检查所有镜头时长与参数，先条件更新生成任务再投递队列。
+- GET /video-generations/:id/clips 返回最近 200 条素材；GET /video-generations/:id/clips/:clipId/media 提供片段预览（OSS 时 302 跳转到短期签名链接，否则带 Range 流式返回）。
+- 素材状态：pending → submitting → running → generated → succeeded；明确失败为 failed，提交不确定或远端记录丢失为 unknown。恢复 submitting/unknown 时先查询关联标识，禁止直接提交。
+- 同生成任务、同镜头序号、相同规范化生成输入复用素材；字幕文字不参与哈希。字幕开关只影响合成，不进入镜头提示词与哈希，切换时已有素材全部复用、不重新计费；脚本提示词要求负面提示词始终包含 `on-screen text, subtitles, captions, watermark`。明确重做创建新记录。素材路径 video-studio/clips/<generationId>/<clipId>.mp4，不绑定渲染 attempt。
+- 原生声音：clipAudio 为 true 时快照写入 `audio: true`，三种 HappyWan 工作流均开启音轨，提示词追加声音要求（环境声、动作声，无旁白与背景音乐），脚本提示词同步要求画面设计可发声的动作；关闭时快照不写 audio 字段，旧素材哈希不变、继续复用。开关变化会生成新素材并再次计费。
+- 首版 happywan-t2v-v1 不使用参考图，不生成音轨；当前文生视频为 happywan-t2v-v2，带首帧图为图生视频 happywan-i2v-v1，带参考图为参考图生视频 happywan-r2v-v1（HappyWan Preview Reference To Video，参考图按顺序经 LoadImage 节点 10、11… 接到动态输入 image_01、image_02…）。HappyWan 只接受宽高比 0.4～2.5 的图片，提交前 `clips/clip-image-fitter` 把超出范围的设定图、参考图、首帧图居中补白边（ffmpeg）存到 `video-studio/clip-inputs/<生成任务 id>/<原图哈希>`，快照引用补边后的图；补边图按原图哈希缓存，重试不会改变请求哈希。画质与模型按任务选择，未选择时画质取 COMFYUI_VIDEO_RESOLUTION（默认 720P）、模型取 happywan；两者与配图（首帧 / 参考图的存储 key 与 sha256）写入素材请求快照，任一变化会生成新素材并再次计费，默认模型不写入快照以复用旧素材，旧快照按 720P 与 happywan 恢复；短于 2 秒的镜头生成 2 秒再裁切，其他小数时长向上取整，每段不超过 45 秒（逐镜头时单个镜头、整段时整条时间轴）。
+- 合成（`compose/`）：按投放比例输出 720x1280 / 1280x720 / 720x720、30fps；每个片段等比缩小后补黑边，不足时用末帧补齐、超出时裁到镜头时长，整段片段（WHOLE_VIDEO_SHOT_INDEX）铺满全片、字幕仍按镜头时间段切换。开启声音时逐片段保留原声（ffprobe 检测不到音轨的片段补静音并记警告），关闭时整片为静音 AAC 音轨。开启字幕烧录时用 drawtext 叠加在画面下方，关闭时不绘制字幕、不查找字体；不加水印。镜头生成失败则渲染失败，不再用首帧图、参考图或三视图设定图拼静态画面。
+- 结果未知时在 ComfyUI 核对原任务；history 为实例内历史，清理/重启可能使自动恢复失效。厂商 task id 仅在工作流输出可取得时保存。已输出 task_id 且仅保存节点失败时，适配器通过 ComfyUI 的 HappyWan Query Task 查询原结果并由 KnowFrame 下载，恢复工作流不包含付费生成节点。
+
+验证：单测覆盖响应丢失、恢复、下载失败耗尽、显式重做与跨渲染复用；RUN_CLIP_RENDER_SMOKE=1 可运行 clip-render.smoke.spec.ts（旧渲染器）与 clip-compose.smoke.spec.ts（新合成器：有声 / 静音两种输出），以本地素材检查，不提交云任务。
+
+### OSS 存储归属
+
+所有参考图片、抽帧、分析视频、生成镜头与成片均通过 STORAGE_PORT 读写；选择 oss 后业务模块和媒体 HTTP 接口无需改变。新 happywan-t2v-v2 工作流仅返回结果链接，由 KnowFrame 下载保存；v1 请求快照仍可恢复，升级不改变旧镜头复用规则。现有本地媒体迁移见 [存储说明](../../integrations/storage/README.md)。

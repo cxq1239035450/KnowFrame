@@ -1,19 +1,19 @@
 /**
  * @file 视频生成任务控制器
- * @description 生成任务的创建（multipart：文案、可选参考图片与行业）、列表、详情、重新生成脚本、提交渲染、重新校验脚本、修改发布文案与 Hashtag、读取参考图片；脚本与渲染异步执行，接口立即返回任务，客户端轮询状态。只做参数接收与结果返回。
+ * @description 接收脚本、剧本或运镜定向优化、生成前审核、镜头与剪辑请求，异步任务通过详情轮询。
  */
 import {
   Body,
   Controller,
   Get,
-  Header,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
   Patch,
   Post,
   Query,
-  StreamableFile,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common'
@@ -27,31 +27,49 @@ import {
   ApiProduces,
   ApiTags,
 } from '@nestjs/swagger'
+import type { Response } from 'express'
 import {
   OutputLanguage,
   type PageResult,
   PublishMarket,
   PublishPlacement,
   VIDEO_MAX_IMAGE_BYTES,
+  VIDEO_MAX_CORE_MESSAGE,
+  VIDEO_MAX_STYLE,
+  VIDEO_MAX_TARGET_BUYER,
   VideoAspectRatio,
+  VideoCameraMotion,
+  VideoContentDirection,
   type VideoGeneration,
+  VideoInquiryCtaId,
+  VideoPace,
+  VideoPrimaryFormat,
+  VideoTone,
+  VideoTradePresetId,
 } from '@knowframe/shared'
 import { IdParamDto } from '@dtos/id-param.dto'
 import {
+  ComposeVideoRequestDto,
   CreateVideoGenerationRequestDto,
   RegenerateVideoScriptRequestDto,
+  ProductionReviewRequestDto,
   RenderVideoRequestDto,
   UpdateVideoPublishCopyRequestDto,
   VideoGenerationDto,
   VideoGenerationPageDto,
+  VideoRevisionRequestDto,
   VideoStudioPageQueryDto,
 } from '../dto/video-studio.dto'
+import { MediaDeliveryService } from './media-delivery.service'
 import { type UploadedImage, VideoGenerationService } from './video-generation.service'
 
 @ApiTags('视频工作室')
 @Controller('video-generations')
 export class VideoGenerationsController {
-  constructor(private readonly generationService: VideoGenerationService) {}
+  constructor(
+    private readonly generationService: VideoGenerationService,
+    private readonly mediaDelivery: MediaDeliveryService,
+  ) {}
 
   @ApiOperation({ summary: '生成任务列表，按创建时间倒序' })
   @ApiOkResponse({ type: VideoGenerationPageDto })
@@ -79,10 +97,79 @@ export class VideoGenerationsController {
         placement: { type: 'string', enum: Object.values(PublishPlacement) },
         market: { type: 'string', enum: Object.values(PublishMarket) },
         outputLanguage: { type: 'string', enum: Object.values(OutputLanguage) },
+        contentStyle: {
+          type: 'string',
+          maxLength: VIDEO_MAX_STYLE,
+          description: '内容风格：VIDEO_CONTENT_STYLE_PRESETS 中的预设名称或手动填写；不填不指定',
+        },
+        visualStyle: {
+          type: 'string',
+          maxLength: VIDEO_MAX_STYLE,
+          description: '画面风格：VIDEO_VISUAL_STYLE_PRESETS 中的预设名称或手动填写；不填不指定',
+        },
         topicId: {
           type: 'string',
           format: 'uuid',
-          description: '行业采集配置 id；提供时优先参考该行业已审批的画像与爆款规律',
+          description: '本企业的行业采集配置 ID。提供时优先参考该行业已审批的画像与爆款规律',
+        },
+        clipAudio: {
+          type: 'boolean',
+          default: false,
+          description: '镜头是否生成原生环境声与动作声（无旁白与配乐）；生成视频时还可切换',
+        },
+        captionsEnabled: {
+          type: 'boolean',
+          default: true,
+          description:
+            '成片是否烧录分镜字幕（multipart 传 true/false 字符串）；关闭时脚本仍写字幕文字供审核参考，生成视频时还可切换',
+        },
+        enterpriseProfileId: {
+          type: 'string',
+          format: 'uuid',
+          description:
+            '省略时使用当前企业。显式传入时必须为本企业已完成的画像 ID。自由创作与外贸预设均只检索本企业资料',
+        },
+        presetId: {
+          type: 'string',
+          enum: Object.values(VideoTradePresetId),
+          description:
+            '外贸预设；传入后按预设结构、询盘动作与企业画像写脚本，下列外贸选项未填时取预设默认值',
+        },
+        contentDirection: {
+          type: 'string',
+          enum: Object.values(VideoContentDirection),
+          description: '内容方向（仅外贸预设）',
+        },
+        primaryFormat: {
+          type: 'string',
+          enum: Object.values(VideoPrimaryFormat),
+          description: '呈现形式（仅外贸预设）',
+        },
+        pace: { type: 'string', enum: Object.values(VideoPace), description: '节奏（仅外贸预设）' },
+        tone: {
+          type: 'string',
+          enum: Object.values(VideoTone),
+          description: '表达语气（仅外贸预设）',
+        },
+        cameraMotion: {
+          type: 'string',
+          enum: Object.values(VideoCameraMotion),
+          description: '运镜强度（仅外贸预设）',
+        },
+        targetBuyer: {
+          type: 'string',
+          maxLength: VIDEO_MAX_TARGET_BUYER,
+          description: '目标采购商（仅外贸预设）；不填时从企业画像的目标客户中推断',
+        },
+        coreMessage: {
+          type: 'string',
+          maxLength: VIDEO_MAX_CORE_MESSAGE,
+          description: '本条视频的一个核心信息（仅外贸预设）；不填时由 Agent 从素材与画像中提炼',
+        },
+        ctaId: {
+          type: 'string',
+          enum: Object.values(VideoInquiryCtaId),
+          description: '结尾询盘动作（仅外贸预设）；不填取预设默认',
         },
       },
     },
@@ -116,8 +203,52 @@ export class VideoGenerationsController {
     return this.generationService.regenerateScript(params.id, body)
   }
 
+  @ApiOperation({ summary: '按审核建议单独优化剧本或运镜，保留时间轴和历史成片，不生成视频' })
+  @ApiAcceptedResponse({ type: VideoGenerationDto })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Post(':id/revisions')
+  revise(
+    @Param() params: IdParamDto,
+    @Body() body: VideoRevisionRequestDto,
+  ): Promise<VideoGeneration> {
+    return this.generationService.revise(params.id, body)
+  }
+
+  @ApiOperation({ summary: '审核完成后生成镜头素材，内容与审核版本不一致时返回 409' })
+  @ApiAcceptedResponse({ type: VideoGenerationDto })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Post(':id/clip-runs')
+  generateClips(
+    @Param() params: IdParamDto,
+    @Body() body: RenderVideoRequestDto,
+  ): Promise<VideoGeneration> {
+    return this.generationService.render(params.id, body, true)
+  }
+
+  @ApiOperation({ summary: '保存当前分镜与生成设置，提交素材、剧本和运镜审核，不生成镜头' })
+  @ApiAcceptedResponse({ type: VideoGenerationDto })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Post(':id/production-reviews')
+  reviewProduction(
+    @Param() params: IdParamDto,
+    @Body() body: ProductionReviewRequestDto,
+  ): Promise<VideoGeneration> {
+    return this.generationService.reviewProduction(params.id, body)
+  }
+
+  @ApiOperation({ summary: '使用已有镜头合成成片，不提交镜头生成' })
+  @ApiAcceptedResponse({ type: VideoGenerationDto })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Post(':id/compositions')
+  compose(
+    @Param() params: IdParamDto,
+    @Body() body: ComposeVideoRequestDto,
+  ): Promise<VideoGeneration> {
+    return this.generationService.compose(params.id, body)
+  }
+
   @ApiOperation({
-    summary: '提交渲染，可同时修改脚本；轮询任务直到 status=rendered 或 failed，执行中时返回 409',
+    summary: '按已完成生成前审核的内容提交渲染，未审核或内容变更时返回 409',
   })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
@@ -130,7 +261,7 @@ export class VideoGenerationsController {
   }
 
   @ApiOperation({
-    summary: '重新提交 bot 校验当前脚本；没有脚本、正在写新脚本或校验执行中时返回 409',
+    summary: '重新提交脚本初审，没有脚本、任务执行中或审核中时返回 409',
   })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
@@ -151,13 +282,21 @@ export class VideoGenerationsController {
     return this.generationService.updatePublishCopy(params.id, body)
   }
 
-  @ApiOperation({ summary: '读取生成任务的参考图片' })
+  @ApiOperation({
+    summary: '读取生成任务的参考图片：对象存储可签名时 302 跳转到短期只读链接，否则流式返回',
+  })
   @ApiProduces('image/png', 'image/jpeg', 'image/webp')
   @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })
-  @Header('Cache-Control', 'no-store')
   @Get(':id/image')
-  async image(@Param() params: IdParamDto): Promise<StreamableFile> {
-    const image = await this.generationService.getImage(params.id)
-    return new StreamableFile(image.body, { type: image.contentType, length: image.body.length })
+  async image(
+    @Param() params: IdParamDto,
+    @Headers('range') rangeHeader: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.mediaDelivery.send(
+      res,
+      await this.generationService.getImage(params.id),
+      rangeHeader,
+    )
   }
 }

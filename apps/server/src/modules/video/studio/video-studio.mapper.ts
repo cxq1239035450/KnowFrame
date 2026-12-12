@@ -1,13 +1,22 @@
 /**
  * @file 视频工作室映射
- * @description 把生成任务、成片、评分实体显式映射为共享包中的对外结构，并拼出参考图片与成片的访问地址；运行状态（含脚本校验是否执行中）与评分统计由调用方查询后传入。
+ * @description 映射任务、成片与评分，区分定向优化记录和 Bot 原始建议，不向客户端暴露内部审核摘要值。
  */
-import type { VideoGeneration, VideoRating, VideoRender } from '@knowframe/shared'
+import { workspaceMediaUrl } from '@common/workspace/workspace-media'
+import {
+  ScorecardSchema,
+  VideoClipGuideMode,
+  VideoClipSplitMode,
+  type VideoGeneration,
+  type VideoRating,
+  type VideoRender,
+} from '@knowframe/shared'
 import { API_PREFIX } from '@configs/app.constants'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { VideoRatingEntity } from '../entities/video-rating.entity'
 import type { VideoRenderEntity } from '../entities/video-render.entity'
 import { toBotReview } from '../review/video-review.jobs'
+import { isProductViewsConfirmed } from '../views/product-view.jobs'
 
 export interface GenerationRuntime {
   running: boolean
@@ -24,11 +33,11 @@ export interface RenderRatingStats {
 export const EMPTY_RATING_STATS: RenderRatingStats = { ratingCount: 0, lastRatedAt: null }
 
 export function generationImageUrl(id: string): string {
-  return `/${API_PREFIX}/video-generations/${id}/image`
+  return workspaceMediaUrl(`/${API_PREFIX}/video-generations/${id}/image`)
 }
 
 export function renderMediaUrl(id: string): string {
-  return `/${API_PREFIX}/video-renders/${id}/media`
+  return workspaceMediaUrl(`/${API_PREFIX}/video-renders/${id}/media`)
 }
 
 export function toVideoGenerationView(
@@ -37,6 +46,12 @@ export function toVideoGenerationView(
 ): VideoGeneration {
   return {
     id: entity.id,
+    clipAudio: entity.clipAudio ?? false,
+    captionsEnabled: entity.captionsEnabled ?? true,
+    clipResolution: entity.clipResolution ?? null,
+    clipModel: entity.clipModel ?? null,
+    clipSplitMode: entity.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
+    clipGuideMode: entity.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
     status: entity.status,
     failedStage: entity.failedStage,
     error: entity.error,
@@ -47,11 +62,16 @@ export function toVideoGenerationView(
     placement: entity.placement,
     market: entity.market,
     outputLanguage: entity.outputLanguage,
+    contentStyle: entity.contentStyle ?? null,
+    visualStyle: entity.visualStyle ?? null,
     topicId: entity.topicId,
+    enterpriseProfileId: entity.enterpriseProfileId ?? null,
+    trade: entity.tradeOptions ?? null,
     title: entity.title,
     imageDescription: entity.imageDescription,
     script: entity.script,
     shots: entity.shots,
+    edit: entity.edit ?? null,
     videoPrompt: entity.videoPrompt,
     negativePrompt: entity.negativePrompt,
     scriptEngine: entity.scriptEngine,
@@ -62,10 +82,15 @@ export function toVideoGenerationView(
     citations: entity.citations,
     personaCitation: entity.personaCitation,
     trendCitation: entity.trendCitation,
+    revisedTarget: entity.scriptReviewScorecard?.revisedTarget,
     scriptReview: toBotReview(
       {
         status: entity.scriptReviewStatus,
-        scorecard: entity.scriptReviewScorecard,
+        scorecard:
+          entity.scriptReviewScorecard?.productionHash ||
+          entity.scriptReviewScorecard?.revisedTarget
+            ? ScorecardSchema.parse(entity.scriptReviewScorecard)
+            : entity.scriptReviewScorecard,
         error: entity.scriptReviewError,
         updatedAt: entity.scriptReviewUpdatedAt,
       },
@@ -75,6 +100,10 @@ export function toVideoGenerationView(
     videoUrl: entity.renderId ? renderMediaUrl(entity.renderId) : null,
     attempt: entity.attempt,
     autoRevisionCount: entity.autoRevisionCount,
+    productViewsConfirmed: isProductViewsConfirmed(
+      entity.productViewIds,
+      entity.productViewsConfirmedIds,
+    ),
     running: runtime.running,
     interrupted: runtime.interrupted,
     createdAt: entity.createdAt.toISOString(),

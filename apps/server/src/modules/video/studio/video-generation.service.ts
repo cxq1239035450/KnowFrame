@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务服务
- * @description 视频工作室运行信息（脚本、渲染与发布引擎），以及生成任务的创建（可关联行业）、查询、重新生成脚本、提交渲染（编辑过脚本时同时提交 bot 校验）、重新校验脚本与修改发布文案/Hashtag（不影响脚本与成片，正在写新脚本时不允许修改）。提交一步时先用带 attempt 的条件更新推进状态（防止并发重复提交），提交成功后再按确定性 jobId 投递 video-studio 队列；正在执行的任务不允许再次提交，队列中已没有对应任务的“中断”状态可以重新提交。
+ * @description 管理本企业的脚本、定向优化、发布文案与生成任务。新任务在保存参考图片前核对企业和行业配置。只有与审核版本一致的内容可以提交镜头生成，已有素材可独立剪辑。
  */
 import { randomUUID } from 'crypto'
 import { InjectQueue } from '@nestjs/bullmq'
@@ -9,30 +9,50 @@ import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
 import { Repository } from 'typeorm'
 import {
+  type ComposeVideoRequest,
+  type VideoEdit,
   type CreateVideoGenerationRequest,
   ErrorCode,
   type PageResult,
   type PaginationQuery,
+  type ProductionReviewRequest,
   type RegenerateVideoScriptRequest,
   type RenderVideoRequest,
   type UpdateVideoPublishCopyRequest,
   VIDEO_MAX_IMAGE_BYTES,
+  VideoClipGuideMode,
+  type VideoClipModel,
+  type VideoClipResolution,
+  VideoClipSplitMode,
   type VideoGeneration,
   VideoGenerationStatus,
+  type VideoRevisionRequest,
   type VideoStudioMeta,
+  resolveVideoTradeOptions,
+  type VideoTradeOptions,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
+import { assertWorkspaceReference, workspaceProfileId } from '@common/workspace/workspace-owner'
 import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
 import { PUBLISHER_PORT, type PublisherPort } from '@integrations/publisher/publisher.port'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
-import { VIDEO_RENDERER, type VideoRenderer } from '../media/video-renderer'
-import { sniffImage, type StoredObject } from './media.util'
+import { VideoClipService } from '../clips/video-clip.service'
+import { CLIP_COMPOSER, type ClipComposer } from '../compose/clip-composer'
+import { ReferenceImageService } from '../references/reference-image.service'
+import { isProductViewsConfirmed } from '../views/product-view.jobs'
+import { sniffImage, type StoredMedia } from './media.util'
 import {
-  hasScriptChanges,
+  isProductionReviewed,
+  requireProductionReview,
+  requireRevisionReview,
+} from './production-review'
+import {
   normalizePublishCopyEdits,
   normalizeScriptEdits,
   ScriptDraftError,
@@ -40,6 +60,8 @@ import {
 } from './script-normalize'
 import {
   LIVE_JOB_STATES,
+  RENDER_OPERATION,
+  type RenderOperation,
   runningStepOf,
   STEP_FAILED_STAGE,
   STEP_RUNNING_STATUS,
@@ -61,10 +83,27 @@ export interface UploadedImage {
 const STEP_JOB_NAME: Record<StudioStep, JobName> = {
   [STUDIO_STEP.SCRIPT]: JobName.STUDIO_SCRIPT,
   [STUDIO_STEP.RENDER]: JobName.STUDIO_RENDER,
+  [STUDIO_STEP.COMPOSE]: JobName.STUDIO_RENDER,
 }
 
 const validationFailed = (message: string): BusinessException =>
   new BusinessException(ErrorCode.VALIDATION_FAILED, message, HttpStatus.BAD_REQUEST)
+
+/** 选了外贸预设时按预设默认值补全外贸选项；自由创作返回 null */
+function toTradeOptions(input: CreateVideoGenerationRequest): VideoTradeOptions | null {
+  if (!input.presetId) return null
+  return resolveVideoTradeOptions({
+    presetId: input.presetId,
+    contentDirection: input.contentDirection,
+    primaryFormat: input.primaryFormat,
+    pace: input.pace,
+    tone: input.tone,
+    cameraMotion: input.cameraMotion,
+    targetBuyer: input.targetBuyer ?? null,
+    coreMessage: input.coreMessage ?? null,
+    ctaId: input.ctaId,
+  })
+}
 
 @Injectable()
 export class VideoGenerationService {
@@ -77,15 +116,20 @@ export class VideoGenerationService {
     private readonly studioQueue: Queue<StudioJobData>,
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     @Inject(AGENT_PORT) private readonly agent: AgentPort,
-    @Inject(VIDEO_RENDERER) private readonly renderer: VideoRenderer,
+    @Inject(CLIP_COMPOSER) private readonly composer: ClipComposer,
     private readonly scriptReview: VideoScriptReviewService,
     @Inject(PUBLISHER_PORT) private readonly publisher: PublisherPort,
+    @InjectQueue(QueueName.VIDEO_CLIPS) private readonly clipQueue: Queue<StudioJobData>,
+    private readonly clips: VideoClipService,
+    private readonly referenceImages: ReferenceImageService,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {}
 
   meta(): VideoStudioMeta {
     return {
+      clipEngine: this.clips.engine,
       scriptEngine: { id: this.agent.engine.id, label: this.agent.engine.label },
-      renderEngine: { id: this.renderer.engine.id, label: this.renderer.engine.label },
+      renderEngine: { id: this.composer.engine.id, label: this.composer.engine.label },
       publisherEngine: { id: this.publisher.engine.id, label: this.publisher.engine.label },
     }
   }
@@ -96,6 +140,12 @@ export class VideoGenerationService {
   ): Promise<VideoGeneration> {
     const inputText = input.inputText || null
     if (!inputText && !image) throw validationFailed('文案和参考图片至少提供一项')
+    // 先校验画像再存图片，避免画像无效时留下无主的参考图片
+    const enterpriseProfileId = workspaceProfileId(input.enterpriseProfileId)
+    if (input.enterpriseProfileId)
+      await this.enterpriseProfiles.resolveContentForPrompt(enterpriseProfileId)
+    await assertWorkspaceReference(this.generationRepository.manager, 'topic', input.topicId)
+    const tradeOptions = toTradeOptions(input)
 
     const id = randomUUID()
     let imageKey: string | null = null
@@ -128,7 +178,11 @@ export class VideoGenerationService {
       placement: input.placement,
       market: input.market,
       outputLanguage: input.outputLanguage,
+      contentStyle: input.contentStyle ?? null,
+      visualStyle: input.visualStyle ?? null,
       topicId: input.topicId ?? null,
+      enterpriseProfileId,
+      tradeOptions,
       title: null,
       imageDescription: null,
       script: null,
@@ -143,6 +197,17 @@ export class VideoGenerationService {
       renderId: null,
       attempt: 0,
       autoRevisionCount: 0,
+      productViewIds: {},
+      productViewsConfirmedIds: null,
+      productViewsConfirmedAt: null,
+      productViewRound: 0,
+      clipAudio: input.clipAudio,
+      captionsEnabled: input.captionsEnabled,
+      regenerateClipIds: [],
+      clipResolution: null,
+      clipModel: null,
+      clipSplitMode: VideoClipSplitMode.PER_SHOT,
+      clipGuideMode: VideoClipGuideMode.REFERENCE,
       citations: [],
       personaCitation: null,
       trendCitation: null,
@@ -158,6 +223,8 @@ export class VideoGenerationService {
       generationId: id,
       hasImage: Boolean(imageKey),
       topicId: generation.topicId,
+      enterpriseProfileId,
+      presetId: tradeOptions?.presetId ?? null,
     })
     await this.submit(generation, STUDIO_STEP.SCRIPT, {})
     return this.get(id)
@@ -173,16 +240,33 @@ export class VideoGenerationService {
       generation,
       STUDIO_STEP.SCRIPT,
       { autoRevisionCount: 0 },
-      input.revisionNote || undefined,
+      input.revisionNote ? { revisionNote: input.revisionNote } : {},
     )
     return this.get(id)
   }
 
-  async render(id: string, edits: RenderVideoRequest): Promise<VideoGeneration> {
+  async revise(id: string, input: VideoRevisionRequest): Promise<VideoGeneration> {
+    const generation = await this.findOrFail(id)
+    await this.assertIdle(generation)
+    if (generation.attempt !== input.attempt)
+      throw BusinessException.invalidState('脚本已更新，请刷新后再优化')
+    requireRevisionReview(generation, input)
+    await this.submit(generation, STUDIO_STEP.SCRIPT, {}, { revision: input })
+    return this.get(id)
+  }
+
+  private async prepareDraft(id: string, edits: RenderVideoRequest, clipsOnly: boolean) {
     const generation = await this.findOrFail(id)
     await this.assertIdle(generation)
     if (!generation.script || !generation.videoPrompt) {
       throw BusinessException.invalidState('请先生成脚本和提示词')
+    }
+    if (!isProductViewsConfirmed(generation.productViewIds, generation.productViewsConfirmedIds)) {
+      throw new BusinessException(
+        ErrorCode.PRODUCT_VIEWS_NOT_CONFIRMED,
+        '请先在生成视频页确认产品三视图设定图',
+        HttpStatus.CONFLICT,
+      )
     }
     let patch: ScriptEditPatch
     try {
@@ -191,10 +275,97 @@ export class VideoGenerationService {
       if (error instanceof ScriptDraftError) throw validationFailed(error.message)
       throw error
     }
-    const scriptChanged = hasScriptChanges(patch, generation)
-    await this.submit(generation, STUDIO_STEP.RENDER, patch)
-    // 编辑过的脚本需要重新校验；校验与渲染在不同队列中并行执行
-    if (scriptChanged) await this.scriptReview.submitQuietly(id)
+    const sameTimeline =
+      !patch.shots ||
+      (patch.shots.length === generation.shots.length &&
+        patch.shots.every((shot, index) => shot.endSec === generation.shots[index]?.endSec))
+    const regenerateClipIds = edits.regenerateClipIds ?? []
+    const clipOptions = {
+      clipAudio: edits.clipAudio ?? generation.clipAudio ?? false,
+      captionsEnabled:
+        (clipsOnly ? undefined : edits.captionsEnabled) ?? generation.captionsEnabled ?? true,
+      clipResolution: edits.clipResolution ?? generation.clipResolution ?? null,
+      clipModel: edits.clipModel ?? generation.clipModel ?? null,
+      clipSplitMode: edits.clipSplitMode ?? generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
+      clipGuideMode:
+        edits.clipGuideMode ?? generation.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
+    }
+    if (
+      clipOptions.clipGuideMode === VideoClipGuideMode.FIRST_FRAME &&
+      !(await this.referenceImages.hasFirstFrame(id))
+    ) {
+      throw BusinessException.invalidState('首帧模式需要先上传首帧图')
+    }
+    return { generation, patch, clipOptions, regenerateClipIds, sameTimeline }
+  }
+
+  async reviewProduction(id: string, input: ProductionReviewRequest): Promise<VideoGeneration> {
+    const { generation, patch, clipOptions, sameTimeline } = await this.prepareDraft(
+      id,
+      input,
+      false,
+    )
+    if (generation.attempt !== input.attempt)
+      throw BusinessException.invalidState('草稿已更新，请刷新后重新审核')
+    if (await this.scriptReview.isRunning(generation))
+      throw BusinessException.invalidState('Bot 正在审核，请稍后再试')
+    const timelineChanged =
+      !sameTimeline ||
+      clipOptions.clipSplitMode !== (generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT)
+    const resetStatus =
+      runningStepOf(generation.status) ||
+      generation.status === VideoGenerationStatus.FAILED ||
+      timelineChanged
+    await this.scriptReview.submit(id, {
+      current: generation,
+      patch: {
+        ...patch,
+        ...clipOptions,
+        ...(timelineChanged && { edit: null }),
+        ...(resetStatus
+          ? { status: VideoGenerationStatus.SCRIPTED, failedStage: null, error: null }
+          : {}),
+      },
+    })
+    return this.get(id)
+  }
+
+  async render(id: string, edits: RenderVideoRequest, clipsOnly = false): Promise<VideoGeneration> {
+    const { generation, patch, clipOptions, regenerateClipIds, sameTimeline } =
+      await this.prepareDraft(id, edits, clipsOnly)
+    const draft = { ...generation, ...patch, ...clipOptions }
+    await this.clips.validateRender(draft, regenerateClipIds)
+    requireProductionReview(draft, await this.referenceImages.loadForRender(generation))
+    await this.submit(
+      generation,
+      STUDIO_STEP.RENDER,
+      {
+        ...patch,
+        ...clipOptions,
+        regenerateClipIds,
+        // 同一分镜重做镜头时保留字幕和上次成片，成功后仅替换对应的素材选择。
+        ...(clipsOnly && sameTimeline && clipOptions.clipSplitMode === generation.clipSplitMode
+          ? {}
+          : { edit: null, renderId: null, renderEngine: null }),
+      },
+      clipsOnly ? { operation: RENDER_OPERATION.CLIPS } : {},
+    )
+    return this.get(id)
+  }
+
+  async compose(id: string, input: ComposeVideoRequest): Promise<VideoGeneration> {
+    const generation = await this.findOrFail(id)
+    await this.assertIdle(generation)
+    const { attempt, ...edit } = input
+    if (generation.attempt !== attempt)
+      throw BusinessException.invalidState('任务已更新，请刷新剪辑页')
+    await this.clips.editSources(generation, edit)
+    await this.submit(
+      generation,
+      STUDIO_STEP.COMPOSE,
+      { edit },
+      { operation: RENDER_OPERATION.COMPOSE },
+    )
     return this.get(id)
   }
 
@@ -203,8 +374,8 @@ export class VideoGenerationService {
     const generation = await this.findOrFail(id)
     if (!generation.script) throw BusinessException.invalidState('请先生成脚本')
     const runtime = await this.runtimeOf(generation)
-    if (generation.status === VideoGenerationStatus.SCRIPTING && runtime.running) {
-      throw BusinessException.invalidState('正在生成新脚本，完成后会自动校验')
+    if (runtime.running) {
+      throw BusinessException.invalidState('任务执行中，请稍后再审核')
     }
     if (runtime.scriptReviewRunning) {
       throw BusinessException.invalidState('脚本校验正在进行中，请稍后再试')
@@ -238,7 +409,12 @@ export class VideoGenerationService {
 
   async get(id: string): Promise<VideoGeneration> {
     const generation = await this.findOrFail(id)
-    return toVideoGenerationView(generation, await this.runtimeOf(generation))
+    const view = toVideoGenerationView(generation, await this.runtimeOf(generation))
+    view.productionReviewCurrent =
+      generation.status !== VideoGenerationStatus.SCRIPTING &&
+      Boolean(generation.scriptReviewScorecard?.productionHash) &&
+      isProductionReviewed(generation, await this.referenceImages.loadForRender(generation))
+    return view
   }
 
   async list(query: PaginationQuery): Promise<PageResult<VideoGeneration>> {
@@ -252,14 +428,13 @@ export class VideoGenerationService {
     return toPageResult(views, total, query)
   }
 
-  async getImage(id: string): Promise<StoredObject> {
+  async getImage(id: string): Promise<StoredMedia> {
     const generation = await this.findOrFail(id)
-    if (!generation.imageKey || !generation.imageContentType) {
-      throw BusinessException.notFound('参考图片', id)
-    }
-    const body = await this.storage.get(generation.imageKey)
-    if (!body) throw BusinessException.notFound('参考图片', id)
-    return { body, contentType: generation.imageContentType }
+    const { imageKey, imageContentType } = generation
+    if (!imageKey || !imageContentType) throw BusinessException.notFound('参考图片', id)
+    const stat = await this.storage.stat(imageKey)
+    if (!stat) throw BusinessException.notFound('参考图片', id)
+    return { key: imageKey, contentType: imageContentType, size: stat.size }
   }
 
   private async findOrFail(id: string): Promise<VideoGenerationEntity> {
@@ -273,11 +448,16 @@ export class VideoGenerationService {
     const scriptReviewRunning = await this.scriptReview.isRunning(generation)
     const step = runningStepOf(generation.status)
     if (!step) return { running: false, interrupted: false, scriptReviewRunning }
-    const state = await this.studioQueue.getJobState(
+    const state = await this.queueOf(step).getJobState(
       studioJobId(generation.id, step, generation.attempt),
     )
     const running = LIVE_JOB_STATES.has(state)
     return { running, interrupted: !running, scriptReviewRunning }
+  }
+
+  /** 镜头生成与剪辑共用 video-clips 队列和轮次保护，脚本另走 video-studio */
+  private queueOf(step: StudioStep): Queue<StudioJobData> {
+    return step === STUDIO_STEP.SCRIPT ? this.studioQueue : this.clipQueue
   }
 
   private async assertIdle(generation: VideoGenerationEntity): Promise<void> {
@@ -288,14 +468,33 @@ export class VideoGenerationService {
   private async submit(
     current: VideoGenerationEntity,
     step: StudioStep,
-    patch: ScriptEditPatch & { autoRevisionCount?: number },
-    revisionNote?: string,
+    patch: ScriptEditPatch & {
+      edit?: VideoEdit | null
+      renderId?: null
+      renderEngine?: null
+      autoRevisionCount?: number
+      clipAudio?: boolean
+      captionsEnabled?: boolean
+      regenerateClipIds?: string[]
+      clipResolution?: VideoClipResolution | null
+      clipModel?: VideoClipModel | null
+      clipSplitMode?: VideoClipSplitMode
+      clipGuideMode?: VideoClipGuideMode
+    },
+    options:
+      | { revisionNote: string }
+      | { revision: VideoRevisionRequest }
+      | { operation?: RenderOperation } = {},
   ): Promise<void> {
     const generationId = current.id
     const attempt = current.attempt + 1
     const status = STEP_RUNNING_STATUS[step]
     const result = await this.generationRepository.update(
-      { id: generationId, attempt: current.attempt },
+      {
+        id: generationId,
+        attempt: current.attempt,
+        scriptReviewAttempt: current.scriptReviewAttempt,
+      },
       { ...patch, status, attempt, error: null, failedStage: null },
     )
     if (!result.affected) {
@@ -303,12 +502,10 @@ export class VideoGenerationService {
     }
 
     const jobId = studioJobId(generationId, step, attempt)
-    const data: StudioJobData = revisionNote
-      ? { generationId, attempt, revisionNote }
-      : { generationId, attempt }
+    const data: StudioJobData = { generationId, attempt, ...options }
     try {
       // 脚本与渲染耗时长、成本高，失败后由用户决定是否重新提交，不自动重试
-      await this.studioQueue.add(STEP_JOB_NAME[step], data, {
+      await this.queueOf(step).add(STEP_JOB_NAME[step], workspaceJob(data), {
         ...DEFAULT_JOB_OPTIONS,
         attempts: 1,
         jobId,

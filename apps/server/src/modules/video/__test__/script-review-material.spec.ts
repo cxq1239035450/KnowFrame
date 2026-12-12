@@ -1,11 +1,14 @@
 /**
  * @file 视频脚本校验材料测试
- * @description 验证交给 bot 的脚本校验材料包含制作要求、用户素材、行业版位画像 [P1] 与爆款规律 [T1]、带编号的引用资料与分段、提示词、发布文案、Hashtag 与创作依据，以及没有画像、规律、引用资料和发布文案时的说明。
+ * @description 验证交给 bot 的脚本校验材料包含制作要求（含内容风格、画面风格与不烧录字幕时的说明和校验要求）、用户素材、行业版位画像 [P1] 与爆款规律 [T1]、带编号的引用资料与分段、提示词、发布文案、Hashtag 与创作依据，外贸预设任务的预设结构、询盘动作、核心信息、实拍要求与对应的校验要求（自由创作不出现），以及没有画像、规律、引用资料和发布文案时的说明。
  */
+import { VideoTradePresetId } from '@knowframe/shared'
 import {
+  buildScriptReviewGuidance,
   buildScriptReviewMaterial,
   type ScriptReviewMaterialInput,
 } from '../studio/script-review-material'
+import { tradeOptions } from './video-trade.fixtures'
 
 const input: ScriptReviewMaterialInput = {
   inputText: '新品降噪耳机',
@@ -79,7 +82,55 @@ describe('buildScriptReviewMaterial', () => {
     expect(material).toContain('## 推荐 Hashtag\n#earbuds #tech')
     expect(material).toContain('- 开场钩子模式：痛点提问')
     expect(material).toContain('- 参考资料：T1、K1')
-    expect(material).toContain('P1、T1、K1')
+    expect(buildScriptReviewGuidance(input)).toContain('P1、T1、K1')
+    expect(material).not.toContain('## 校验要求')
+  })
+
+  it('制作要求中包含内容风格与画面风格，未指定时标注未指定', () => {
+    expect(buildScriptReviewMaterial(input)).toContain('- 内容风格：未指定；画面风格：未指定')
+    expect(
+      buildScriptReviewMaterial({ ...input, contentStyle: '痛点解决', visualStyle: '电影感' }),
+    ).toContain('- 内容风格：痛点解决；画面风格：电影感')
+  })
+  it('不烧录字幕时提示 bot 不按字幕扣分、重点检查画面是否自明；开启或未提供时不出现', () => {
+    const off = buildScriptReviewMaterial({ ...input, captionsEnabled: false })
+    expect(off).toContain('- 字幕：成片不烧录字幕，分段字幕只供审核参考')
+    expect(buildScriptReviewGuidance({ captionsEnabled: false })).toContain(
+      '不要因字幕可读性、长度或位置扣分，重点检查每个分段的画面是否自明',
+    )
+    for (const material of [
+      buildScriptReviewGuidance(input),
+      buildScriptReviewGuidance({ captionsEnabled: true }),
+      buildScriptReviewMaterial(input),
+      buildScriptReviewMaterial({ ...input, captionsEnabled: true }),
+    ]) {
+      expect(material).not.toContain('不烧录字幕')
+    }
+  })
+
+  it('外贸预设任务附上预设结构、询盘动作、核心信息与实拍要求，并要求检查结构、询盘动作与待补充占位', () => {
+    const trade = tradeOptions({
+      presetId: VideoTradePresetId.QUALITY_INSPECTION,
+      coreMessage: '每台阀门出厂前压力测试',
+    })
+    const material = buildScriptReviewMaterial({
+      ...input,
+      trade,
+    })
+    expect(material).toContain('## 外贸预设\n- 预设：质量检测展示')
+    expect(material).toContain('- 固定内容结构：检验项目 → 检验过程 → 判定依据 → 记录')
+    expect(material).toContain('- 询盘动作：索取规格（英文：Ask us for the specification sheet.')
+    expect(material).toContain('- 本条核心信息：每台阀门出厂前压力测试')
+    expect(material).toContain('【需实拍素材】')
+    const guidance = buildScriptReviewGuidance({ trade })
+    expect(guidance).toContain('只有这一个询盘动作')
+    expect(guidance).toContain('[待补充：')
+    expect(guidance).not.toContain('每台阀门出厂前压力测试')
+    expect(buildScriptReviewGuidance(input)).not.toContain('询盘动作')
+
+    const free = buildScriptReviewMaterial(input)
+    expect(free).not.toContain('## 外贸预设')
+    expect(free).not.toContain('询盘动作')
   })
 
   it('没有引用资料与文案时给出说明', () => {

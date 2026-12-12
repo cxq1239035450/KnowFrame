@@ -4,15 +4,18 @@
  */
 import type { JobsOptions } from 'bullmq'
 import { type BotReview, BotReviewStatus, type Scorecard } from '@knowframe/shared'
+import type { WorkspaceJobData } from '@common/workspace/workspace-job'
 import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 
-export interface ScriptReviewJobData {
+export interface ScriptReviewJobData extends WorkspaceJobData {
   generationId: string
+  /** 生成前审核使用已确认的图片，不触发自动重写。 */
+  production?: boolean
   /** 提交时的校验次数；与生成任务当前值不一致的任务已过期，直接跳过 */
   reviewAttempt: number
 }
 
-export interface AnalysisReviewJobData {
+export interface AnalysisReviewJobData extends WorkspaceJobData {
   analysisId: string
   reviewAttempt: number
 }
