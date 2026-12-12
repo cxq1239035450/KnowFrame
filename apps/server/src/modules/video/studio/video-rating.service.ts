@@ -1,20 +1,18 @@
 /**
  * @file 成片与评分服务
- * @description 视频工作室的成片列表、用户上传成片（按内容 sha256 去重）、成片媒体读取，以及 5 维度评分的提交（同一评分人对同一成片 upsert）、查询与汇总。成片文件本体通过存储接口读写。
+ * @description 视频工作室的成片列表、用户上传成片（multer 临时文件，按内容 sha256 在企业内去重后写入本企业的存储路径）、成片媒体定位（只确认存在与大小，内容由媒体交付服务流式写出），以及 5 维度评分的提交（同一评分人对同一成片 upsert）、查询与汇总。成片文件本体通过存储接口读写。
  */
-import { HttpStatus, Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Between, type FindOperator, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm'
 import { z } from 'zod'
 import {
-  ErrorCode,
   type PageResult,
   type PaginationQuery,
   type UploadVideoRenderRequest,
   type UploadVideoRenderResult,
   type UpsertVideoRatingRequest,
   type UpsertVideoRatingResult,
-  VIDEO_MAX_UPLOAD_BYTES,
   type VideoRating,
   type VideoRatingListQuery,
   type VideoRatingScores,
@@ -23,27 +21,22 @@ import {
   type VideoRender,
   VideoRenderSource,
 } from '@knowframe/shared'
+import { currentWorkspaceId } from '@common/workspace/workspace-context'
 import { BusinessException } from '@exceptions/business.exception'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
 import { isUniqueViolation } from '@utils/db-error.util'
-import { sha256 } from '@utils/hash.util'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { VideoRatingEntity } from '../entities/video-rating.entity'
 import { VideoRenderEntity } from '../entities/video-render.entity'
-import { sniffVideo, type StoredObject } from './media.util'
+import type { StoredMedia } from './media.util'
 import { summarizeRatings } from './rating-summary'
+import { inspectUploadedVideo, type UploadedVideoFile } from './video-upload'
 import {
   EMPTY_RATING_STATS,
   type RenderRatingStats,
   toVideoRatingView,
   toVideoRenderView,
 } from './video-studio.mapper'
-
-/** multer 解析出的上传文件中本服务用到的部分 */
-export interface UploadedVideo {
-  buffer: Buffer
-  size: number
-}
 
 const RatingStatsRowsSchema = z.array(
   z.object({
@@ -76,9 +69,6 @@ SELECT render_id AS "renderId", COUNT(*) AS "ratingCount", MAX(updated_at) AS "l
 FROM video_ratings
 WHERE render_id = ANY($1::uuid[])
 GROUP BY render_id`
-
-const validationFailed = (message: string): BusinessException =>
-  new BusinessException(ErrorCode.VALIDATION_FAILED, message, HttpStatus.BAD_REQUEST)
 
 const scoresOf = (rating: VideoRatingEntity): VideoRatingScores => ({
   hook: rating.scoreHook,
@@ -118,23 +108,22 @@ export class VideoRatingService {
   }
 
   async uploadRender(
-    file: UploadedVideo | undefined,
+    file: UploadedVideoFile | undefined,
     input: UploadVideoRenderRequest,
   ): Promise<UploadVideoRenderResult> {
-    if (!file || file.buffer.length === 0) throw validationFailed('请上传视频文件')
-    if (file.size > VIDEO_MAX_UPLOAD_BYTES || file.buffer.length > VIDEO_MAX_UPLOAD_BYTES) {
-      throw validationFailed(`视频不能超过 ${VIDEO_MAX_UPLOAD_BYTES / 1024 / 1024} MB`)
-    }
-    const sniffed = sniffVideo(file.buffer)
-    if (!sniffed) throw validationFailed('只支持 MP4、MOV、WebM 视频')
-
-    const digest = sha256(file.buffer)
+    const { path, sniffed, sha256: digest, bytes } = await inspectUploadedVideo(file)
+    const owner = currentWorkspaceId()
+    if (!owner) throw BusinessException.invalidState('请先选择企业工作空间')
     const existing = await this.renderRepository.findOne({ where: { sha256: digest } })
     if (existing) return { render: await this.renderView(existing), created: false }
 
-    // key 由内容哈希决定，重复上传只会覆盖为相同内容
-    const storageKey = `video-studio/uploads/${digest}.${sniffed.extension}`
-    await this.storage.put({ key: storageKey, body: file.buffer, contentType: sniffed.contentType })
+    // 相同文件在不同企业拥有独立的存储路径，旧成片仍按已保存的路径读取。
+    const storageKey = `video-studio/uploads/${owner}/${digest}.${sniffed.extension}`
+    await this.storage.putFile({
+      key: storageKey,
+      filePath: path,
+      contentType: sniffed.contentType,
+    })
     const render = this.renderRepository.create({
       source: VideoRenderSource.UPLOADED,
       generationId: null,
@@ -142,7 +131,7 @@ export class VideoRatingService {
       topic: input.topic ?? null,
       storageKey,
       contentType: sniffed.contentType,
-      bytes: file.buffer.length,
+      bytes,
       sha256: digest,
       width: null,
       height: null,
@@ -159,11 +148,11 @@ export class VideoRatingService {
     }
   }
 
-  async getRenderMedia(id: string): Promise<StoredObject> {
+  async getRenderMedia(id: string): Promise<StoredMedia> {
     const render = await this.findRenderOrFail(id)
-    const body = await this.storage.get(render.storageKey)
-    if (!body) throw BusinessException.notFound('成片文件', id)
-    return { body, contentType: render.contentType }
+    const stat = await this.storage.stat(render.storageKey)
+    if (!stat) throw BusinessException.notFound('成片文件', id)
+    return { key: render.storageKey, contentType: render.contentType, size: stat.size }
   }
 
   async upsertRating(input: UpsertVideoRatingRequest): Promise<UpsertVideoRatingResult> {

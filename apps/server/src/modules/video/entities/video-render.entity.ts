@@ -1,6 +1,6 @@
 /**
  * @file 成片实体
- * @description 视频工作室中可评分的成片：由生成任务渲染或用户上传。按内容 sha256 去重，同一内容只登记一次；文件本体保存在存储中。
+ * @description 视频工作室中可评分的成片：由生成任务渲染或用户上传。上传的成片按内容 sha256 在企业内去重；生成任务渲染的成片只在同一生成任务内按 sha256 去重，不同任务渲染出相同字节时各自登记。文件本体保存在存储中。
  */
 import {
   Column,
@@ -15,8 +15,18 @@ import {
 import type { VideoRenderSource } from '@knowframe/shared'
 import { VideoGenerationEntity } from './video-generation.entity'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('video_renders')
-export class VideoRenderEntity {
+@Index('IDX_video_renders_uploaded_sha256', ['workspaceId', 'sha256'], {
+  unique: true,
+  where: `"source" = 'uploaded'`,
+})
+@Index('IDX_video_renders_generation_sha256', ['generationId', 'sha256'], {
+  unique: true,
+  where: `"source" = 'generated'`,
+})
+export class VideoRenderEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 
@@ -49,7 +59,7 @@ export class VideoRenderEntity {
   @Column({ type: 'int', comment: '视频文件字节数' })
   bytes: number
 
-  @Index({ unique: true })
+  @Index('IDX_video_renders_sha256')
   @Column({ type: 'varchar', length: 64, comment: '视频文件内容的 sha256，用于去重' })
   sha256: string
 

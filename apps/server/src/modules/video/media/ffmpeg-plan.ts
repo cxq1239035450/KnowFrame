@@ -1,9 +1,14 @@
 /**
  * @file ffmpeg 渲染计划
- * @description 纯函数：把脚本分段、画幅、标题和参考图片转换为 ffmpeg 参数数组与字幕文本文件清单，并提供字幕折行与中文字体查找；不执行任何命令，由 FfmpegVideoRenderer 负责落盘与调用。
+ * @description 纯函数：把脚本分段、画幅、标题和画面来源（逐镜头或整段的生成片段、逐镜头的画面图片、参考图片或渐变背景）转换为 ffmpeg 参数数组与字幕文本文件清单，并提供字幕折行与中文字体查找；不执行任何命令，由 FfmpegVideoRenderer 负责落盘与调用。
  */
 import { existsSync } from 'fs'
-import { VIDEO_ASPECT_DIMENSIONS, type VideoAspectRatio, type VideoShot } from '@knowframe/shared'
+import {
+  VIDEO_ASPECT_DIMENSIONS,
+  type VideoAspectRatio,
+  type VideoShot,
+  WHOLE_VIDEO_SHOT_INDEX,
+} from '@knowframe/shared'
 import { VideoRenderError } from './video-render.error'
 
 export const FFMPEG_FPS = 30
@@ -160,6 +165,10 @@ export function wrapCaption(text: string, maxUnits: number): string {
 export interface FfmpegRenderPlanInput {
   /** 参考图片路径；没有时使用 lavfi 动态渐变背景 */
   imagePath?: string
+  /** 逐镜头片段（与镜头一一对应），或一个 shotIndex 为 WHOLE_VIDEO_SHOT_INDEX 的整段片段 */
+  clipPaths?: { path: string; shotIndex: number }[]
+  /** 每个镜头各自的画面图片，按镜头顺序；优先于 imagePath */
+  shotImagePaths?: string[]
   shots: readonly VideoShot[]
   durationSec: number
   aspectRatio: VideoAspectRatio
@@ -206,7 +215,85 @@ export function buildFfmpegRenderPlan(input: FfmpegRenderPlanInput): FfmpegRende
 
   const args = ['-hide_banner', '-loglevel', 'error', '-y']
   let background: string
-  if (imagePath) {
+  const wholeClip =
+    input.clipPaths?.length === 1 && input.clipPaths[0]?.shotIndex === WHOLE_VIDEO_SHOT_INDEX
+      ? input.clipPaths[0]
+      : undefined
+  if (wholeClip) {
+    args.push('-i', wholeClip.path)
+    // 整段素材按整秒生成，可能比脚本略长或略短：短的用末帧补齐，长的裁到总帧数
+    background =
+      `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,` +
+      `fps=${FFMPEG_FPS},tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${frames},` +
+      'setpts=PTS-STARTPTS'
+  } else if (input.clipPaths?.length) {
+    if (input.clipPaths.length !== shots.length)
+      throw new VideoRenderError('镜头素材数量与脚本不符')
+    const parts = input.clipPaths.map((clip, index) => {
+      const shot = shots[index]
+      if (!shot || clip.shotIndex !== index) throw new VideoRenderError('镜头素材顺序不符')
+      args.push('-i', clip.path)
+      const length = Math.round(shot.endSec * FFMPEG_FPS) - Math.round(shot.startSec * FFMPEG_FPS)
+      return (
+        '[' +
+        index +
+        ':v]scale=' +
+        W +
+        ':' +
+        H +
+        ':force_original_aspect_ratio=increase,crop=' +
+        W +
+        ':' +
+        H +
+        ',setsar=1,fps=' +
+        FFMPEG_FPS +
+        ',tpad=stop_mode=clone:stop_duration=2,trim=end_frame=' +
+        length +
+        ',setpts=PTS-STARTPTS[c' +
+        index +
+        ']'
+      )
+    })
+    background =
+      parts.join(';') +
+      ';' +
+      input.clipPaths.map((_, index) => '[c' + index + ']').join('') +
+      'concat=n=' +
+      input.clipPaths.length +
+      ':v=1:a=0'
+  } else if (input.shotImagePaths?.length) {
+    if (input.shotImagePaths.length !== shots.length)
+      throw new VideoRenderError('镜头图片数量与脚本不符')
+    const parts = input.shotImagePaths.map((path, index) => {
+      const shot = shots[index] as VideoShot
+      const length = Math.max(
+        1,
+        Math.round(shot.endSec * FFMPEG_FPS) - Math.round(shot.startSec * FFMPEG_FPS),
+      )
+      args.push(
+        '-loop',
+        '1',
+        '-framerate',
+        String(FFMPEG_FPS),
+        '-t',
+        String(length / FFMPEG_FPS + 1),
+        '-i',
+        path,
+      )
+      // 每个镜头单独从 zoom=1 开始缓推，镜头之间硬切
+      return (
+        `[${index}:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=decrease,` +
+        `pad=${W * 2}:${H * 2}:(ow-iw)/2:(oh-ih)/2:color=white,` +
+        `zoompan=z='1+0.08*on/${length}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FFMPEG_FPS},` +
+        `setsar=1,trim=end_frame=${length},setpts=PTS-STARTPTS[s${index}]`
+      )
+    })
+    background =
+      parts.join(';') +
+      ';' +
+      input.shotImagePaths.map((_, index) => `[s${index}]`).join('') +
+      `concat=n=${input.shotImagePaths.length}:v=1:a=0`
+  } else if (imagePath) {
     args.push(
       '-loop',
       '1',
@@ -236,7 +323,7 @@ export function buildFfmpegRenderPlan(input: FfmpegRenderPlanInput): FfmpegRende
 
   const filters = [background]
   // 上传的图片自带版式，标题叠加会遮挡它，所以只在生成的渐变背景上绘制标题
-  if (title && !imagePath) {
+  if (title && !imagePath && !input.clipPaths?.length && !input.shotImagePaths?.length) {
     const titleFile = addText(wrapCaption(title, (W * 0.86) / titleSize))
     filters.push(
       `drawtext=${font}:textfile=${titleFile}:fontsize=${titleSize}:fontcolor=white:` +
@@ -268,7 +355,7 @@ export function buildFfmpegRenderPlan(input: FfmpegRenderPlanInput): FfmpegRende
     '-map',
     '[v]',
     '-map',
-    '1:a',
+    `${input.clipPaths?.length || input.shotImagePaths?.length || 1}:a`,
     '-c:v',
     'libx264',
     '-preset',

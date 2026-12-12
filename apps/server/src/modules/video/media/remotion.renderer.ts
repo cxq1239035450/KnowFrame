@@ -1,6 +1,6 @@
 /**
  * @file Remotion 视频渲染器
- * @description VIDEO_RENDERER=remotion 时使用：在 Remotion 项目的 jobs/<jobKey> 目录写入 brief 与入口文件，经 AgentPort 让 Agent 编写 Video.tsx，再调用 Remotion CLI 渲染并用 ffprobe 校验尺寸与时长；首次渲染失败时带报错让 Agent 修复一次。同一进程内的渲染串行执行，任务目录保留用于排错。
+ * @description VIDEO_RENDERER=remotion 时使用：在 Remotion 项目的 jobs/<jobKey> 目录写入 brief、入口文件、镜头图片与生成片段，有生成片段时写入固定合成模板，否则经 AgentPort 让 Agent 编写 Video.tsx，再调用 Remotion CLI 渲染并用 ffprobe 校验尺寸与时长；首次渲染失败时带报错让 Agent 修复一次。同一进程内的渲染串行执行，任务目录保留用于排错。
  */
 import { randomUUID } from 'crypto'
 import { existsSync } from 'fs'
@@ -17,9 +17,12 @@ import {
   buildAuthoringPrompt,
   buildRemotionBrief,
   buildServerOwnedFiles,
+  clipFileName,
+  shotImageFiles,
   type RemotionBrief,
 } from './remotion-brief'
 import { VideoRenderError } from './video-render.error'
+import { buildClipComposition } from './remotion-clips'
 import type { RenderClipInput, RenderClipResult, VideoRenderer } from './video-renderer'
 
 const DURATION_TOLERANCE_SEC = 0.25
@@ -159,9 +162,20 @@ export class RemotionVideoRenderer implements VideoRenderer {
     if (input.image && brief.image) {
       await writeFile(join(publicDir, brief.image), input.image.bytes)
     }
+    const imageFiles = shotImageFiles(input)
+    for (const [index, image] of (input.shotImages ?? []).entries()) {
+      await writeFile(join(publicDir, imageFiles[index] as string), image.bytes)
+    }
+    for (const clip of input.clips ?? []) {
+      await writeFile(join(publicDir, clipFileName(clip.shotIndex)), clip.video)
+    }
     await this.writeServerOwnedFiles(jobDir, brief)
 
     const author = async (round: number, repairError?: string): Promise<void> => {
+      if (brief.clips?.length) {
+        await writeFile(join(jobDir, 'Video.tsx'), buildClipComposition(brief), 'utf8')
+        return
+      }
       this.logger.log({ msg: 'Agent 编写 Remotion 画面代码', jobKey: input.jobKey, round })
       const targetFile = join(jobDir, 'Video.tsx')
       await this.agent.authorVideoComposition({
@@ -207,7 +221,7 @@ export class RemotionVideoRenderer implements VideoRenderer {
       try {
         await executeRender()
       } catch (firstError) {
-        if (isAbortLike(firstError)) throw firstError
+        if (brief.clips?.length || isAbortLike(firstError)) throw firstError
         this.logger.warn({ msg: 'Remotion 首次渲染失败，交给 Agent 修复', jobKey: input.jobKey })
         await author(2, errorDetail(firstError, REPAIR_ERROR_LIMIT))
         try {

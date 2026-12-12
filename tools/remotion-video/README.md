@@ -52,3 +52,5 @@ Found an issue with Remotion? [File an issue here](https://github.com/remotion-d
 ## License
 
 Note that for some entities a company license is needed. [Read the terms here](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md).
+
+KnowFrame 有 ComfyUI 片段时写入 jobs/<jobKey>/public/clip-<index>.mp4，使用服务端固定 Video.tsx 合成模板（硬切与字幕，无音轨）；没有片段时继续由 Agent 编写画面代码。

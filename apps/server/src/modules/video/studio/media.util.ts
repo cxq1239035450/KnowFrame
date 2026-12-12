@@ -1,13 +1,8 @@
 /**
  * @file 视频工作室媒体工具
- * @description 纯函数：按文件签名识别参考图片（PNG/JPEG/WebP）与上传视频（MP4/MOV/WebM）的真实类型（不信任客户端提供的文件名或 MIME），以及解析 HTTP Range 请求头。
+ * @description 纯函数：按文件签名识别参考图片（PNG/JPEG/WebP，实现位于 utils/image.util）与上传视频（MP4/MOV/WebM）的真实类型（不信任客户端提供的文件名或 MIME），以及解析 HTTP Range 请求头。
  */
-import type { ImageExtension } from '@integrations/integration.types'
-
-export interface SniffedImage {
-  extension: ImageExtension
-  contentType: 'image/png' | 'image/jpeg' | 'image/webp'
-}
+export { type SniffedImage, sniffImage } from '@utils/image.util'
 
 export interface SniffedVideo {
   extension: 'mp4' | 'mov' | 'webm'
@@ -16,27 +11,11 @@ export interface SniffedVideo {
 
 export type ByteRange = { start: number; end: number }
 
-/** 从存储读出的媒体文件 */
-export interface StoredObject {
-  body: Buffer
+/** 已确认存在于存储中的媒体对象，只携带元数据，内容由媒体响应按需流式读取 */
+export interface StoredMedia {
+  key: string
   contentType: string
-}
-
-export function sniffImage(bytes: Buffer): SniffedImage | undefined {
-  if (bytes.length >= 8 && bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) {
-    return { extension: 'png', contentType: 'image/png' }
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return { extension: 'jpg', contentType: 'image/jpeg' }
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes.toString('ascii', 0, 4) === 'RIFF' &&
-    bytes.toString('ascii', 8, 12) === 'WEBP'
-  ) {
-    return { extension: 'webp', contentType: 'image/webp' }
-  }
-  return undefined
+  size: number
 }
 
 export function sniffVideo(bytes: Buffer): SniffedVideo | undefined {

@@ -17,6 +17,8 @@ import {
 } from 'typeorm'
 import { VideoRenderEntity } from './video-render.entity'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('video_ratings')
 @Unique(['renderId', 'raterId'])
 @Index(['renderId', 'createdAt'])
@@ -25,7 +27,7 @@ import { VideoRenderEntity } from './video-render.entity'
 @Check('"score_visual" BETWEEN 1 AND 5')
 @Check('"score_audio" BETWEEN 1 AND 5')
 @Check('"score_pacing" BETWEEN 1 AND 5')
-export class VideoRatingEntity {
+export class VideoRatingEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 

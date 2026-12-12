@@ -1,14 +1,15 @@
 /**
  * @file Remotion 渲染器测试
- * @description 用假 Agent 与假进程验证 brief 与提示词构造、项目预检、正常渲染、首次渲染失败后的修复、修复后仍失败、ffprobe 校验与串行执行；不依赖真实的 Remotion 项目。
+ * @description 用假 Agent 与假进程验证 brief 与提示词构造（含镜头图片文件与整段片段）、项目预检、正常渲染、首次渲染失败后的修复、修复后仍失败、ffprobe 校验与串行执行；不依赖真实的 Remotion 项目。
  */
 import { existsSync } from 'fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { VideoAspectRatio } from '@knowframe/shared'
+import { VideoAspectRatio, WHOLE_VIDEO_SHOT_INDEX } from '@knowframe/shared'
 import type { AgentPort, AuthorVideoCompositionInput } from '@integrations/agent/agent.port'
-import { buildAuthoringPrompt, buildRemotionBrief } from '../media/remotion-brief'
+import { buildAuthoringPrompt, buildRemotionBrief, shotImageFiles } from '../media/remotion-brief'
+import { buildClipComposition } from '../media/remotion-clips'
 import {
   RemotionVideoRenderer,
   type RemotionVideoRendererOptions,
@@ -59,6 +60,8 @@ function createFakeAgent(
     inferAudiencePersona: () => Promise.reject(new Error('not used')),
     summarizeSocialTrends: () => Promise.reject(new Error('not used')),
     answerAssistant: () => Promise.reject(new Error('not used')),
+    profileEnterprise: () => Promise.reject(new Error('not used')),
+    generateProductViews: () => Promise.reject(new Error('not used')),
     authorVideoComposition: async input => {
       calls.push(input)
       await onAuthor(input)
@@ -135,6 +138,37 @@ describe('buildRemotionBrief', () => {
   it('拒绝无效时长', () => {
     expect(() => buildRemotionBrief({ ...baseInput, durationSec: 0 })).toThrow('无效的视频时长')
   })
+
+  it('有镜头图片时每段 shot 按序号轮换带上 public 中的图片文件名', () => {
+    const shotImages = [
+      { bytes: Buffer.from([1]), extension: 'png' as const },
+      { bytes: Buffer.from([2]), extension: 'webp' as const },
+    ]
+    expect(shotImageFiles({ shotImages })).toEqual(['shot-image-0.png', 'shot-image-1.webp'])
+    const brief = buildRemotionBrief({ ...baseInput, shotImages })
+    expect(brief.shots.map(shot => shot.image)).toEqual(['shot-image-0.png', 'shot-image-1.webp'])
+    expect(buildAuthoringPrompt({ jobDirRel: 'jobs/demo', brief })).toContain(
+      'staticFile(shot.image)',
+    )
+  })
+
+  it('没有镜头图片时 shot.image 为 null，提示词不要求 staticFile(shot.image)', () => {
+    expect(shotImageFiles({})).toEqual([])
+    const brief = buildRemotionBrief(baseInput)
+    expect(brief.shots.every(shot => shot.image === null)).toBe(true)
+    expect(buildAuthoringPrompt({ jobDirRel: 'jobs/demo', brief })).not.toContain(
+      'staticFile(shot.image)',
+    )
+  })
+
+  it('整段片段（WHOLE_VIDEO_SHOT_INDEX）在 brief 中记为 clip-whole.mp4', () => {
+    const brief = buildRemotionBrief({
+      ...baseInput,
+      clips: [{ shotIndex: WHOLE_VIDEO_SHOT_INDEX, video: Buffer.from('clip') }],
+    })
+    expect(brief.clips).toEqual([{ shotIndex: WHOLE_VIDEO_SHOT_INDEX, filename: 'clip-whole.mp4' }])
+    expect(buildClipComposition(brief)).toContain('staticFile(clips[0].filename)')
+  })
 })
 
 describe('buildAuthoringPrompt', () => {
@@ -202,6 +236,24 @@ describe('RemotionVideoRenderer', () => {
     renderTimeoutMs: 1000,
   })
 
+  it('生成片段走固定模板且不调用 Agent，片段落入 public 目录', async () => {
+    const projectDir = await createFakeProject()
+    const agent = createFakeAgent(writeVideo)
+    const fake = createRemotionSpawn()
+    const renderer = new RemotionVideoRenderer(options(projectDir), agent, {
+      spawnProcess: fake.spawnProcess,
+    })
+    const clips = baseInput.shots.map((_, shotIndex) => ({
+      shotIndex,
+      video: Buffer.from(`clip-${shotIndex}`),
+    }))
+    await renderer.render({ ...baseInput, clips })
+    expect(agent.calls).toHaveLength(0)
+    const dir = join(projectDir, 'jobs', baseInput.jobKey)
+    expect(await readFile(join(dir, 'public', 'clip-0.mp4'), 'utf8')).toBe('clip-0')
+    expect(await readFile(join(dir, 'Video.tsx'), 'utf8')).toContain('OffthreadVideo')
+  })
+
   it('项目缺少技能时给出可操作的提示，且不调用 Agent 和进程', async () => {
     const projectDir = await createFakeProject(false)
     const agent = createFakeAgent(writeVideo)
@@ -222,6 +274,31 @@ describe('RemotionVideoRenderer', () => {
       createFakeAgent(writeVideo),
     )
     await expect(renderer.render(baseInput)).rejects.toThrow(/tools\/remotion-video; npm i/)
+  })
+
+  it('有镜头图片时把图片写入 public 目录并在 brief 中按镜头轮换引用', async () => {
+    const projectDir = await createFakeProject()
+    const jobDir = join(projectDir, 'jobs', 'gen-1-render-1')
+    const renderer = new RemotionVideoRenderer(options(projectDir), createFakeAgent(writeVideo), {
+      spawnProcess: createRemotionSpawn().spawnProcess,
+    })
+    const first = Buffer.from([1, 1])
+    const second = Buffer.from([2, 2])
+
+    await renderer.render({
+      ...baseInput,
+      shotImages: [
+        { bytes: first, extension: 'png' },
+        { bytes: second, extension: 'jpg' },
+      ],
+    })
+
+    expect(await readFile(join(jobDir, 'public', 'shot-image-0.png'))).toEqual(first)
+    expect(await readFile(join(jobDir, 'public', 'shot-image-1.jpg'))).toEqual(second)
+    const brief = JSON.parse(await readFile(join(jobDir, 'brief.json'), 'utf8')) as {
+      shots: { image: string | null }[]
+    }
+    expect(brief.shots.map(shot => shot.image)).toEqual(['shot-image-0.png', 'shot-image-1.jpg'])
   })
 
   it('正常流程：写入 brief 与图片，Agent 编写代码，渲染并校验后返回字节', async () => {

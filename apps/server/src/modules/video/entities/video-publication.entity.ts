@@ -22,9 +22,11 @@ import type {
 } from '@knowframe/shared'
 import { VideoRenderEntity } from './video-render.entity'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('video_publications')
 @Index(['renderId', 'placement'], { unique: true })
-export class VideoPublicationEntity {
+export class VideoPublicationEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 

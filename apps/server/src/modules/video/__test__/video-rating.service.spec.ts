@@ -1,7 +1,11 @@
 /**
  * @file 成片与评分服务测试
- * @description 验证评分 upsert（新建与覆盖）、成片不存在时的 NOT_FOUND、评分汇总的数值与成片信息、成片列表的评分统计，以及上传成片的格式校验与按内容去重。
+ * @description 验证评分 upsert（新建与覆盖）、成片不存在时的 NOT_FOUND、评分汇总的数值与成片信息、成片列表的评分统计，以及上传成片（multer 临时文件）的格式校验、按内容去重与流式写入，成片媒体定位只返回 key 与大小。
  */
+import { runInWorkspace } from '@common/workspace/workspace-context'
+import { mkdtemp, rm, writeFile } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { ErrorCode, VideoRatingSummarySchema, VideoRenderSource } from '@knowframe/shared'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { sha256 } from '@utils/hash.util'
@@ -52,7 +56,25 @@ const scores = (hook: number, visual: number) => ({
   pacing: 4,
 })
 
+let uploadDir: string
+let uploadSeq = 0
+
+/** 模拟 multer 磁盘存储写出的临时文件 */
+const upload = async (buffer: Buffer) => {
+  const path = join(uploadDir, `upload-${uploadSeq++}`)
+  await writeFile(path, buffer)
+  return { path, size: buffer.length }
+}
+
 describe('VideoRatingService', () => {
+  beforeAll(async () => {
+    uploadDir = await mkdtemp(join(tmpdir(), 'knowframe-render-upload-'))
+  })
+
+  afterAll(async () => {
+    await rm(uploadDir, { recursive: true, force: true })
+  })
+
   let renders: InMemoryRepository<VideoRenderEntity>
   let ratings: RatingRepository
   let storage: MockStorageAdapter
@@ -192,9 +214,10 @@ describe('VideoRatingService', () => {
   })
 
   it('上传成片按签名识别格式、按内容哈希存储，相同内容不重复登记', async () => {
-    const first = await service.uploadRender(
-      { buffer: MP4_BYTES, size: MP4_BYTES.length },
-      { title: '上传' },
+    const putFile = jest.spyOn(storage, 'putFile')
+    const owner = 'cbb3f34a-7397-4a7b-9319-3d71be38d48e'
+    const first = await runInWorkspace(owner, async () =>
+      service.uploadRender(await upload(MP4_BYTES), { title: '上传' }),
     )
     expect(first.created).toBe(true)
     expect(first.render).toMatchObject({
@@ -203,20 +226,32 @@ describe('VideoRatingService', () => {
       contentType: 'video/mp4',
       bytes: MP4_BYTES.length,
     })
-    const key = `video-studio/uploads/${sha256(MP4_BYTES)}.mp4`
+    const key = `video-studio/uploads/${owner}/${sha256(MP4_BYTES)}.mp4`
     expect(await storage.get(key)).toEqual(MP4_BYTES)
     expect(await service.getRenderMedia(first.render.id)).toEqual({
-      body: MP4_BYTES,
+      key,
       contentType: 'video/mp4',
+      size: MP4_BYTES.length,
     })
 
-    const again = await service.uploadRender({ buffer: MP4_BYTES, size: MP4_BYTES.length }, {})
+    const again = await runInWorkspace(owner, async () =>
+      service.uploadRender(await upload(MP4_BYTES), {}),
+    )
     expect(again).toMatchObject({ created: false, render: { id: first.render.id } })
+    expect(putFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('缺失工作空间时禁止写入上传文件', async () => {
+    const putFile = jest.spyOn(storage, 'putFile')
+    await expect(service.uploadRender(await upload(MP4_BYTES), {})).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+    expect(putFile).not.toHaveBeenCalled()
   })
 
   it('上传非视频文件返回 VALIDATION_FAILED；成片文件在存储中丢失时返回 NOT_FOUND', async () => {
     await expect(
-      service.uploadRender({ buffer: Buffer.from('hello world!'), size: 12 }, {}),
+      service.uploadRender(await upload(Buffer.from('hello world!')), {}),
     ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED })
     await expect(service.uploadRender(undefined, {})).rejects.toMatchObject({
       errorCode: ErrorCode.VALIDATION_FAILED,

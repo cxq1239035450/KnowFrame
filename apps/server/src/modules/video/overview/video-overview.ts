@@ -67,7 +67,9 @@ const GENERATION_STATUS_LABELS: Record<VideoGenerationStatus, string> = {
   [VideoGenerationStatus.PENDING]: '等待中',
   [VideoGenerationStatus.SCRIPTING]: '编写脚本中',
   [VideoGenerationStatus.SCRIPTED]: '脚本已完成',
+  [VideoGenerationStatus.CLIPS_READY]: '待剪辑',
   [VideoGenerationStatus.RENDERING]: '渲染中',
+  [VideoGenerationStatus.COMPOSING]: '合成中',
   [VideoGenerationStatus.RENDERED]: '已出成片',
   [VideoGenerationStatus.FAILED]: '失败',
 }

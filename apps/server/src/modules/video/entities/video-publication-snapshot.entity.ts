@@ -14,9 +14,11 @@ import {
 import type { VideoPublicationMetrics } from '@knowframe/shared'
 import { VideoPublicationEntity } from './video-publication.entity'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('video_publication_snapshots')
 @Index(['publicationId', 'capturedAt'])
-export class VideoPublicationSnapshotEntity {
+export class VideoPublicationSnapshotEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 

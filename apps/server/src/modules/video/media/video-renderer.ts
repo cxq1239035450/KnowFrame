@@ -18,7 +18,14 @@ export interface RenderPlatformBrief {
   cta: string
 }
 
+export interface RenderVideoAsset {
+  shotIndex: number
+  video: Buffer
+}
+
 export interface RenderClipInput {
+  /** 已持久化并读回的生成片段：逐镜头时每个镜头一段，按镜头精确裁切后合成；整段生成时只有一段（shotIndex 为 WHOLE_VIDEO_SHOT_INDEX），铺满全片 */
+  clips?: RenderVideoAsset[]
   /** 幂等键，同时用作渲染工作目录名；只含字母、数字、- 和 _ */
   jobKey: string
   title: string
@@ -30,6 +37,8 @@ export interface RenderClipInput {
   negativePrompt?: string
   /** 参考图片，作为视频首帧 */
   image?: ImageAsset
+  /** 没有生成片段时作为镜头画面的图片（首帧图、参考图或三视图设定图）；第 i 个镜头使用 shotImages[i % n] */
+  shotImages?: ImageAsset[]
   platform?: RenderPlatformBrief
   language?: { id: string; label: string }
 }

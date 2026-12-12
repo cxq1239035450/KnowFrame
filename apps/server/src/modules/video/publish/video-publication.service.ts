@@ -25,6 +25,7 @@ import {
   VideoPublicationStatus,
   type VideoPublicationTrend,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
@@ -293,7 +294,7 @@ export class VideoPublicationService {
     try {
       await this.publishQueue.add(
         JobName.PUBLICATION_PUBLISH,
-        { publicationId, attempt },
+        workspaceJob({ publicationId, attempt }),
         { ...DEFAULT_JOB_OPTIONS, jobId },
       )
     } catch (error) {

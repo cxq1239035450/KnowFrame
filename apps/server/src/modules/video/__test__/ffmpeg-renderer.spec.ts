@@ -1,12 +1,12 @@
 /**
  * @file ffmpeg 渲染器测试
- * @description 验证字幕折行、ffmpeg 参数计划、字体查找，以及 FfmpegVideoRenderer 的临时目录管理；真实 ffmpeg 冒烟测试需设置 RUN_FFMPEG_SMOKE=1 才运行。
+ * @description 验证字幕折行、ffmpeg 参数计划、字体查找，以及 FfmpegVideoRenderer 的临时目录管理、镜头图片写出（缓推硬切）与整段片段铺满裁切；真实 ffmpeg 冒烟测试需设置 RUN_FFMPEG_SMOKE=1 才运行。
  */
 import { spawnSync } from 'child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { VideoAspectRatio, type VideoShot } from '@knowframe/shared'
+import { VideoAspectRatio, type VideoShot, WHOLE_VIDEO_SHOT_INDEX } from '@knowframe/shared'
 import { FfmpegVideoRenderer } from '../media/ffmpeg.renderer'
 import {
   FFMPEG_WATERMARK,
@@ -108,6 +108,42 @@ describe('buildFfmpegRenderPlan', () => {
     expect(plan.textFiles).toHaveLength(1)
     expect(plan).toMatchObject({ width: 720, height: 720 })
   })
+
+  it('每个镜头使用各自的画面图片：逐个缓推后硬切拼接，不绘制标题', () => {
+    const plan = buildFfmpegRenderPlan({
+      shotImagePaths: ['D:/v/view-front.png', 'D:/v/view-side.png'],
+      shots,
+      durationSec: 6,
+      aspectRatio: VideoAspectRatio.PORTRAIT,
+      title: '标题',
+      outputPath: 'o.mp4',
+      fontFile: 'f.ttf',
+    })
+    const graph = plan.args[plan.args.indexOf('-filter_complex') + 1] ?? ''
+    expect(plan.args.filter(arg => arg.startsWith('D:/v/'))).toEqual([
+      'D:/v/view-front.png',
+      'D:/v/view-side.png',
+    ])
+    expect(graph).toContain('[s0][s1]concat=n=2:v=1:a=0')
+    expect(graph).toContain('color=white')
+    expect(graph).toContain("zoompan=z='1+0.08*on/75'")
+    expect(graph).toContain('trim=end_frame=105')
+    expect(plan.args[plan.args.indexOf('-map', plan.args.indexOf('[v]')) + 1]).toBe('2:a')
+    expect(plan.textFiles.map(file => file.content)).toEqual(['第一句', '第二句', FFMPEG_WATERMARK])
+  })
+
+  it('镜头图片数量与脚本不符时报错', () => {
+    expect(() =>
+      buildFfmpegRenderPlan({
+        shotImagePaths: ['a.png'],
+        shots,
+        durationSec: 6,
+        aspectRatio: VideoAspectRatio.PORTRAIT,
+        outputPath: 'o.mp4',
+        fontFile: 'f.ttf',
+      }),
+    ).toThrow('镜头图片数量与脚本不符')
+  })
 })
 
 describe('findCaptionFont', () => {
@@ -186,6 +222,58 @@ describe('FfmpegVideoRenderer', () => {
       'ffmpeg 渲染失败（退出码 1）：Invalid filter graph',
     )
     expect(await readdir(scratchRoot)).toEqual([])
+  })
+
+  it('有镜头图片时逐镜头写出图片并作为各镜头画面（缓推后硬切）；没有镜头图片时回落到参考图或渐变背景', async () => {
+    const seen: { files: string[]; args: string[] } = { files: [], args: [] }
+    const fake = createFakeSpawn(async call => {
+      seen.files = (await readdir(String(call.options.cwd))).sort()
+      seen.args = call.args
+      await writeFile(call.args.at(-1) ?? '', Buffer.from('mp4-bytes'))
+      return { exitCode: 0 }
+    })
+    const renderer = new FfmpegVideoRenderer(
+      { ffmpegPath: 'ffmpeg-test', fontFile: 'f.ttf' },
+      { spawnProcess: fake.spawnProcess, fileExists: () => true, scratchRoot },
+    )
+    const image = { bytes: Buffer.from([9]), extension: 'png' as const }
+
+    await renderer.render({ ...input, shotImages: [image, { ...image, extension: 'jpg' }] })
+    expect(seen.files).toEqual(expect.arrayContaining(['shot-image-0.png', 'shot-image-1.jpg']))
+    expect(
+      seen.args
+        .filter(arg => arg.endsWith('.png') || arg.endsWith('.jpg'))
+        .map(arg => arg.split(/[\\/]/).pop()),
+    ).toEqual(['shot-image-0.png', 'shot-image-1.jpg'])
+    expect(seen.args.join(' ')).toContain('zoompan')
+
+    await renderer.render({ ...input })
+    expect(seen.files.some(name => name.startsWith('shot-image-'))).toBe(false)
+  })
+
+  it('整段片段（shotIndex 为 WHOLE_VIDEO_SHOT_INDEX）铺满全片并裁到总帧数，不重复上传镜头图片', async () => {
+    const seen: { files: string[]; args: string[] } = { files: [], args: [] }
+    const fake = createFakeSpawn(async call => {
+      seen.files = (await readdir(String(call.options.cwd))).sort()
+      seen.args = call.args
+      await writeFile(call.args.at(-1) ?? '', Buffer.from('mp4-bytes'))
+      return { exitCode: 0 }
+    })
+    const renderer = new FfmpegVideoRenderer(
+      { ffmpegPath: 'ffmpeg-test', fontFile: 'f.ttf' },
+      { spawnProcess: fake.spawnProcess, fileExists: () => true, scratchRoot },
+    )
+    await renderer.render({
+      ...input,
+      clips: [{ shotIndex: WHOLE_VIDEO_SHOT_INDEX, video: Buffer.from('clip') }],
+      shotImages: [{ bytes: Buffer.from([9]), extension: 'png' }],
+    })
+    expect(seen.files).toContain('clip-0.mp4')
+    expect(seen.files.some(name => name.startsWith('shot-image-'))).toBe(false)
+    const filter = seen.args[seen.args.indexOf('-filter_complex') + 1] ?? ''
+    expect(filter).toContain('tpad=stop_mode=clone')
+    expect(filter).toContain('trim=end_frame=')
+    expect(filter).not.toContain('concat')
   })
 })
 

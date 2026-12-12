@@ -31,7 +31,13 @@ describe('VideoPublicationJobService', () => {
       publications as never,
       renders as never,
       publisher,
-      { get: async (key: string) => files.get(key) ?? null, put: jest.fn() },
+      {
+        get: async (key: string) => files.get(key) ?? null,
+        put: jest.fn(),
+        putFile: jest.fn(),
+        stat: jest.fn(),
+        getStream: jest.fn(),
+      },
       new VideoPublicationMetricsService(publications as never, snapshots as never, publisher),
     )
   }
@@ -148,7 +154,7 @@ describe('VideoPublicationProcessor', () => {
     ({
       id: 'p-publish-1',
       name: JobName.PUBLICATION_PUBLISH,
-      data: { publicationId: 'p', attempt: 1 },
+      data: { workspaceId: '00000000-0000-4000-8000-000000000001', publicationId: 'p', attempt: 1 },
       attemptsMade,
       opts: { attempts: 3 },
     }) as unknown as Job<PublishJobData>
