@@ -1,9 +1,11 @@
 /**
  * @file 基础设施模块
- * @description 统一注册配置、TypeORM、BullMQ 与进程内事件总线；API 进程与 worker 进程共用，保证两边连接配置一致。
+ * @description 统一注册配置、工作空间目录与隔离数据源、BullMQ 与进程内事件总线；API 进程与 worker 进程共用，保证两边连接配置一致。
  */
 import { BullModule } from '@nestjs/bullmq'
-import { Module } from '@nestjs/common'
+import { Global, Module } from '@nestjs/common'
+import { WorkspaceDataSource } from '@common/workspace/workspace-data-source'
+import { WorkspaceDirectoryService } from '@common/workspace/workspace-directory'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { TypeOrmModule } from '@nestjs/typeorm'
@@ -13,10 +15,17 @@ import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 
 type AppConfig = ConfigService<Env, true>
 
+@Global()
 @Module({
+  providers: [WorkspaceDirectoryService],
+  exports: [WorkspaceDirectoryService],
   imports: [
     ConfigModule.forRoot(configModuleOptions),
     TypeOrmModule.forRootAsync({
+      dataSourceFactory: async options => {
+        if (!options) throw new Error('缺少数据库连接配置')
+        return new WorkspaceDataSource(options)
+      },
       inject: [ConfigService],
       useFactory: (config: AppConfig) =>
         buildOrmOptions({

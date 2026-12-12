@@ -1,0 +1,49 @@
+/* 企业工作空间入口和顶部切换器，窄屏保留当前企业名称，长名称可在下拉菜单中查看。 */
+.workspace-gate {
+  display: grid;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: 24px;
+  place-items: center;
+  background: #f4f6fa;
+}
+.workspace-card {
+  width: min(400px, 100%);
+  min-width: 0;
+}
+.workspace-mark {
+  padding: 10px;
+  font-size: 20px;
+  color: #255ee8;
+  background: #eaf1ff;
+  border-radius: 10px;
+}
+.app-header .workspace-switcher {
+  width: clamp(136px, 15vw, 218px);
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+.workspace-switcher .anticon-bank {
+  color: #255ee8;
+}
+.workspace-list-label {
+  display: block;
+  margin: 6px 12px 8px;
+  font-size: 12px;
+}
+.workspace-shortcuts {
+  border-top: 1px solid var(--kf-line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+@media (max-width: 600px) {
+  .app-header .workspace-switcher {
+    width: clamp(94px, 32vw, 144px);
+  }
+}
+@media (max-width: 380px) {
+  .app-header .workspace-switcher .anticon-bank {
+    display: none;
+  }
+}

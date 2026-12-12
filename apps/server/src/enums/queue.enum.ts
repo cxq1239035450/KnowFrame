@@ -8,14 +8,20 @@ export const QueueName = {
   KNOWLEDGE: 'knowledge',
   /** 视频工作室：脚本生成与渲染，耗时长，单并发执行 */
   VIDEO_STUDIO: 'video-studio',
+  /** 外部镜头生成与后续合成，不阻塞脚本编写 */
+  VIDEO_CLIPS: 'video-clips',
   /** 视频分析：Agent 分析参考/竞品视频与 bot 校验 */
   VIDEO_ANALYSIS: 'video-analysis',
   /** 视频脚本与视频分析的 bot 校验：调用外部 bot，不占用本机渲染与抽帧资源 */
   VIDEO_REVIEW: 'video-review',
   /** 成片发布到社媒平台 */
   VIDEO_PUBLISH: 'video-publish',
+  /** 产品三视图：本机 Agent 生图耗时长，单并发执行 */
+  VIDEO_PRODUCT_VIEWS: 'video-product-views',
   /** 首页助手：Agent 回答对话消息 */
   ASSISTANT: 'assistant',
+  /** 企业画像：Agent 阅读企业官网生成画像 */
+  ENTERPRISE: 'enterprise',
 } as const
 export type QueueName = (typeof QueueName)[keyof typeof QueueName]
 
@@ -34,6 +40,8 @@ export const JobName = {
   WIKI_PUBLISH: 'wiki-publish',
   STUDIO_SCRIPT: 'studio-script',
   STUDIO_RENDER: 'studio-render',
+  /** Agent 生成产品三视图 */
+  PRODUCT_VIEWS_GENERATE: 'product-views-generate',
   /** bot 校验视频脚本 */
   STUDIO_SCRIPT_REVIEW: 'studio-script-review',
   ANALYSIS_RUN: 'analysis-run',
@@ -43,5 +51,7 @@ export const JobName = {
   PUBLICATION_PUBLISH: 'publication-publish',
   /** Agent 回答一条对话消息 */
   ASSISTANT_REPLY: 'assistant-reply',
+  /** Agent 阅读企业官网生成企业画像 */
+  ENTERPRISE_PROFILE: 'enterprise-profile',
 } as const
 export type JobName = (typeof JobName)[keyof typeof JobName]

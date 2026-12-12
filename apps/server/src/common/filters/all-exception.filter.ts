@@ -41,7 +41,7 @@ export class AllExceptionFilter implements ExceptionFilter {
 
     if (resolved.code >= 500) {
       this.logger.error(
-        { msg: resolved.msg, requestId, path: request.url },
+        { msg: resolved.msg, requestId, path: request.url.split('?')[0]! },
         exception instanceof Error ? exception.stack : undefined,
       )
     }
@@ -51,7 +51,7 @@ export class AllExceptionFilter implements ExceptionFilter {
       data: null,
       requestId,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: request.url.split('?')[0]!,
     }
     this.adapterHost.httpAdapter.reply(ctx.getResponse(), body, resolved.code)
   }
@@ -78,7 +78,9 @@ export function resolveError(exception: unknown): ResolvedError {
     const status = exception.getStatus()
     return {
       code: status,
-      errorCode: STATUS_ERROR_CODES[status] ?? (status >= 500 ? ErrorCode.INTERNAL_ERROR : ErrorCode.HTTP_ERROR),
+      errorCode:
+        STATUS_ERROR_CODES[status] ??
+        (status >= 500 ? ErrorCode.INTERNAL_ERROR : ErrorCode.HTTP_ERROR),
       msg: exception.message,
     }
   }

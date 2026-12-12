@@ -1,9 +1,15 @@
 /**
  * @file 统一请求客户端
- * @description 封装 fetch：拼接 /api/v1 前缀与查询参数，JSON 与 FormData（文件上传）两种请求体，解包 { code, msg, data } 响应，用 Zod 校验返回数据，错误统一抛出 ApiError。
+ * @description 在当前工作空间内封装 fetch：拼接 /api/v1 前缀与查询参数，JSON 与 FormData（文件上传）两种请求体，解包 { code, msg, data } 响应，用 Zod 校验返回数据，错误统一抛出 ApiError。
  */
 import { ApiErrorResponseSchema, ErrorCode, SUCCESS_CODE } from '@knowframe/shared'
 import type { z } from 'zod'
+import {
+  changeWorkspaceAccess,
+  clearWorkspaceAccess,
+  currentWorkspaceId,
+  workspaceHeaders,
+} from './workspace'
 
 export const API_BASE = '/api/v1'
 
@@ -96,12 +102,19 @@ export async function request<S extends z.ZodType>(
   options: RequestOptions<S>,
 ): Promise<z.infer<S>> {
   const { method = 'GET', query, body, schema, signal } = options
+  const init = buildRequestInit(method, body, signal)
+  init.cache = 'no-store'
+  init.headers = { ...init.headers, ...workspaceHeaders(path, method) }
   let response: Response
   try {
-    response = await fetch(buildUrl(path, query), buildRequestInit(method, body, signal))
+    response = await fetch(buildUrl(path, query), init)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError('无法连接服务器', 0, ErrorCode.INTERNAL_ERROR)
+  }
+  if (response.status === 401) {
+    if (path === '/workspaces' && !currentWorkspaceId()) clearWorkspaceAccess()
+    else changeWorkspaceAccess()
   }
   const payload: unknown = await response.json().catch(() => null)
   return parseResponse(response.status, payload, schema)

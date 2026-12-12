@@ -1,6 +1,6 @@
 /**
  * @file 内存仓储与队列测试替身
- * @description 供 Service 单元测试使用：内存仓储支持按字段相等与 In、IsNull 运算符过滤、排序、分页、计数、条件更新、自增与带唯一键（可为组合键，含空值的组合不冲突）的忽略冲突插入；队列替身记录投递的任务并可设置任务状态。不连接数据库与 Redis。
+ * @description 供 Service 单元测试使用：内存仓储支持按字段相等与 In、IsNull、LessThan 运算符过滤（条件数组按 OR 处理）、排序、分页、计数、条件更新、按条件删除、自增与带唯一键（可为组合键，含空值的组合不冲突）的忽略冲突插入；队列替身记录投递的任务并可设置任务状态。不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -16,11 +16,18 @@ function matchesValue(expected: unknown, actual: unknown): boolean {
   if (!(expected instanceof FindOperator)) return actual === expected
   if (expected.type === 'in') return (expected.value as unknown as unknown[]).includes(actual)
   if (expected.type === 'isNull') return actual === null || actual === undefined
+  if (expected.type === 'lessThan') {
+    const limit = expected.value as unknown
+    if (actual instanceof Date && limit instanceof Date) return actual.getTime() < limit.getTime()
+    return typeof actual === 'number' && typeof limit === 'number' && actual < limit
+  }
   throw new Error(`内存仓储不支持运算符：${expected.type}`)
 }
 
-function matches(row: Row, where: Where | undefined): boolean {
+/** 数组形式的条件按“任一满足”处理，与 TypeORM 的 where 数组（OR）一致 */
+function matches(row: Row, where: Where | Where[] | undefined): boolean {
   if (!where) return true
+  if (Array.isArray(where)) return where.some(item => matches(row, item))
   return Object.entries(where).every(([key, expected]) => matchesValue(expected, field(row, key)))
 }
 
@@ -41,7 +48,7 @@ function sortRows<T extends Row>(rows: T[], order: Order | undefined): T[] {
 }
 
 interface FindOptions {
-  where?: Where
+  where?: Where | Where[]
   order?: Order
   skip?: number
   take?: number
@@ -123,6 +130,16 @@ export class InMemoryRepository<T extends Row> {
     for (const row of this.rows.values()) {
       if (!matches(row, where)) continue
       Object.assign(row, patch, { updatedAt: this.now() })
+      affected += 1
+    }
+    return { affected }
+  }
+
+  async delete(where: Where): Promise<{ affected: number }> {
+    let affected = 0
+    for (const row of this.all()) {
+      if (!matches(row, where)) continue
+      this.rows.delete(row.id)
       affected += 1
     }
     return { affected }

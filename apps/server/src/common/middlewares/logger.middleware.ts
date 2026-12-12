@@ -14,7 +14,7 @@ export class LoggerMiddleware implements NestMiddleware {
     res.on('finish', () => {
       this.logger.log({
         method: req.method,
-        path: req.originalUrl,
+        path: req.originalUrl.split('?')[0],
         status: res.statusCode,
         durationMs: Date.now() - startedAt,
         requestId: req.requestId,
