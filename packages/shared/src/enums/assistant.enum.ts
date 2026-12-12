@@ -106,6 +106,18 @@ export const AssistantToolDecision = {
 export type AssistantToolDecision =
   (typeof AssistantToolDecision)[keyof typeof AssistantToolDecision]
 
+/**
+ * 不经过模型、由系统直接写入的回答所记录的引擎：
+ * - tool-confirm：用户回复“确认执行”/“取消”后处理待确认单的结果
+ * - script-follow-up：对话中创建或改写的脚本写完（或失败）后，系统在原会话中追加的跟进
+ */
+export const AssistantSystemEngine = {
+  TOOL_CONFIRM: 'tool-confirm',
+  SCRIPT_FOLLOW_UP: 'script-follow-up',
+} as const
+export type AssistantSystemEngine =
+  (typeof AssistantSystemEngine)[keyof typeof AssistantSystemEngine]
+
 /** 首页对话可调用的工具，前后端统一识别 */
 export const AssistantToolName = {
   LIST_INTEL_TOPICS: 'list_intel_topics',

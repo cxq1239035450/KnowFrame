@@ -1,6 +1,6 @@
 /**
  * @file 情报枚举
- * @description 定义情报资料的来源类型、采集方式、采集批次的类型 / 触发方式 / 状态，以及爆款内容与用户画像所用的社媒平台、平台版位、画像状态与置信度、爆款规律总结状态、爆款内容数据来源与排序方式。
+ * @description 定义情报资料的来源类型、采集方式、采集批次的类型 / 触发方式 / 状态，以及爆款内容与用户画像所用的社媒平台、平台版位、画像状态与置信度、爆款规律总结状态、爆款内容数据来源与排序方式，以及爆款内容检索策略。
  */
 
 /** 情报来源类型；新的采集只采行业动态，竞品与参考保留用于展示历史资料 */
@@ -121,3 +121,14 @@ export const SocialVideoSort = {
   VIEWS: 'views',
 } as const
 export type SocialVideoSort = (typeof SocialVideoSort)[keyof typeof SocialVideoSort]
+
+/** 爆款内容检索策略：减少与以往批次重复、扩大召回；行业采集配置给出默认值，单次采集可以改选 */
+export const SocialSearchStrategy = {
+  /** 把近期已采集过的内容链接告诉 Agent，要求不再返回 */
+  EXCLUDE_SEEN: 'exclude-seen',
+  /** 按批次 id 确定性轮换搜索角度与关键词顺序，不同批次从不同角度搜索 */
+  ROTATE_ANGLES: 'rotate-angles',
+  /** 用企业画像的产品、应用场景、关键词与 Hashtag 扩充搜索词 */
+  PROFILE_TERMS: 'profile-terms',
+} as const
+export type SocialSearchStrategy = (typeof SocialSearchStrategy)[keyof typeof SocialSearchStrategy]

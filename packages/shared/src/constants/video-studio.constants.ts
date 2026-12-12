@@ -1,12 +1,13 @@
 /**
  * @file 视频工作室常量
- * @description 生成参数范围、画幅像素、输入长度上限（含发布文案、Hashtag 与创作依据）、上传限制、视频分析的标签与分镜数量范围，以及评分维度说明与预置标签；前后端共用同一份取值。
+ * @description 生成参数范围、画幅像素、输入长度上限（含发布文案、Hashtag 与创作依据）、上传限制（成片时长上限 45 秒）、视频分析的标签与分镜数量范围，评分维度说明与预置标签，产品三视图设定图的修改意见与历史版本上限、参考图数量上限，以及内容风格与画面风格的预设；前后端共用同一份取值。
  */
 import { RatingCriterionKey, VideoAspectRatio } from '../enums/video-studio.enum'
 
 export const VIDEO_DURATION_MIN_SEC = 2
-export const VIDEO_DURATION_MAX_SEC = 30
-export const VIDEO_DURATION_OPTIONS = [5, 8, 10, 15, 20, 30] as const
+/** 成片时长上限与单段生成上限（HappyWan 节点 2–45 秒）一致；默认时长不变，45 秒需手动选择 */
+export const VIDEO_DURATION_MAX_SEC = 45
+export const VIDEO_DURATION_OPTIONS = [5, 8, 10, 15, 20, 30, 45] as const
 export const VIDEO_DEFAULT_DURATION_SEC = 10
 export const VIDEO_DEFAULT_ASPECT_RATIO: VideoAspectRatio = VideoAspectRatio.PORTRAIT
 
@@ -28,6 +29,8 @@ export const VIDEO_MAX_PROMPT = 4000
 export const VIDEO_MAX_NEGATIVE_PROMPT = 2000
 export const VIDEO_MAX_IMAGE_DESCRIPTION = 2000
 export const VIDEO_MAX_REVISION_NOTE = 1000
+/** 可一次选中多条完整的审核意见，保留原有整稿重写的长度限制。 */
+export const VIDEO_MAX_TARGETED_REVISION_NOTE = 4000
 /** 发布文案（发布到平台时填写的视频描述）长度上限，取 TikTok 描述上限 */
 export const VIDEO_MAX_PUBLISH_COPY = 2200
 /** 推荐 Hashtag 数量上限 */
@@ -112,3 +115,88 @@ export const RATING_MAX_RATER_ID = 64
 export const RATING_DEFAULT_RATER_ID = 'local-user'
 export const RATING_SUMMARY_DEFAULT_LIMIT = 500
 export const RATING_SUMMARY_MAX_LIMIT = 1000
+
+/** 每个生成任务可上传的参考图上限（不含首帧图与三视图设定图） */
+export const VIDEO_MAX_REFERENCE_IMAGES = 6
+/** 三视图生成时附带的修改意见上限 */
+export const PRODUCT_VIEW_MAX_NOTE = 500
+/** 三视图接口返回的历史版本上限 */
+export const PRODUCT_VIEW_HISTORY_LIMIT = 60
+
+/** 内容风格与画面风格的长度上限；可选预设，也可以手动填写 */
+export const VIDEO_MAX_STYLE = 60
+
+/** 风格预设：label 即提交与保存的取值，hint 写进脚本提示词，帮助 Agent 理解该风格 */
+export interface VideoStylePreset {
+  label: string
+  hint: string
+}
+
+/** 内容风格预设：决定脚本的叙事方式、结构与语气 */
+export const VIDEO_CONTENT_STYLE_PRESETS: readonly VideoStylePreset[] = [
+  { label: '痛点解决', hint: '开场点出用户痛点，再展示产品如何解决，结尾给出明确利益点' },
+  { label: '产品测评', hint: '客观展示参数、使用过程与实测结果，语气专业可信' },
+  { label: '开箱展示', hint: '按拆箱、外观细节、上手体验的顺序推进，突出第一印象' },
+  { label: '教程干货', hint: '分步骤讲清用法或技巧，信息密度高，字幕简洁直给' },
+  { label: '对比实测', hint: '与旧方案或常见替代品做前后、左右对比，用结果说话' },
+  { label: '场景种草', hint: '把产品放进真实生活或工作场景，强调氛围与代入感' },
+  { label: '剧情反转', hint: '用小故事铺垫冲突，在结尾反转引出产品' },
+  { label: '幽默搞笑', hint: '轻松夸张的表达与梗，节奏明快，避免冒犯' },
+]
+
+/** 画面风格预设：决定镜头、光线、色调与质感，主要影响分段画面与视频提示词 */
+export const VIDEO_VISUAL_STYLE_PRESETS: readonly VideoStylePreset[] = [
+  {
+    label: '自然写实',
+    hint: 'natural realistic footage, natural light, everyday real environment',
+  },
+  {
+    label: '商业棚拍',
+    hint: 'commercial studio shot, clean backdrop, refined lighting, clear material texture',
+  },
+  {
+    label: '电影叙事',
+    hint: 'cinematic storytelling, designed composition, dramatic light and shadow, depth of field',
+  },
+  {
+    label: '纪实摄影',
+    hint: 'documentary photography, authentic on-site feel, restrained grading, real workplace',
+  },
+  {
+    label: '三维渲染',
+    hint: '3D rendered look, clear structure, clean product model, studio light',
+  },
+  { label: '二维插画/动漫', hint: '2D illustration or anime style, flat colors, clean line art' },
+  {
+    label: '创意超现实',
+    hint: 'creative surreal look, floating objects, exaggerated scale, fantastical environment',
+  },
+  { label: '真实实拍', hint: 'realistic handheld footage, natural light, authentic UGC look' },
+  {
+    label: '电影感',
+    hint: 'cinematic lighting, shallow depth of field, smooth camera moves, film grade',
+  },
+  {
+    label: '极简干净',
+    hint: 'minimalist clean background, soft even lighting, product-focused composition',
+  },
+  { label: '明亮清新', hint: 'bright airy palette, high key lighting, fresh and vibrant colors' },
+  { label: '暗调质感', hint: 'low key moody lighting, rich contrast, premium texture' },
+  {
+    label: '科技感',
+    hint: 'futuristic tech style, cool blue tones, sleek reflections, dynamic light trails',
+  },
+  { label: '温馨生活', hint: 'warm cozy home atmosphere, golden hour light, lifestyle scenes' },
+  {
+    label: '工业硬核',
+    hint: 'industrial setting, metallic textures, strong directional light, macro details',
+  },
+]
+
+/** 按取值查找风格预设；手动填写的风格返回 undefined */
+export function findVideoStylePreset(
+  presets: readonly VideoStylePreset[],
+  value: string,
+): VideoStylePreset | undefined {
+  return presets.find(preset => preset.label === value)
+}

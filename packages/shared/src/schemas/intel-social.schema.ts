@@ -1,10 +1,11 @@
 /**
  * @file 行业采集配置、爆款内容与用户画像 schema
- * @description 定义行业采集配置（关键词、Hashtag、版位、市场与语言）、按版位采集的爆款内容（链接、账号、发布时间、时长、开场钩子、原帖 Hashtag、中文内容标签、可选的播放与互动数据、评论样本、数据来源）、Agent 推断的分版位用户画像（按行业配置 × 版位 × 市场 × 语言分版本）、采集批次的爆款规律总结、手动发起爆款内容采集与重新生成画像的请求，以及每日定时采集的状态。互动数据拿不到时为 null，不允许编造。本文件不得 import intel.schema，避免循环依赖。
+ * @description 定义行业采集配置（关键词、Hashtag、版位、市场与语言、爆款内容自动拆解的补充维度、爆款内容检索策略）、按版位采集的爆款内容（链接、账号、发布时间、时长、开场钩子、原帖 Hashtag、中文内容标签、可选的播放与互动数据、评论样本、数据来源）、Agent 推断的分版位用户画像（按行业配置 × 版位 × 市场 × 语言分版本）、采集批次的爆款规律总结、手动发起爆款内容采集与重新生成画像的请求，以及每日定时采集的状态。互动数据拿不到时为 null，不允许编造。本文件不得 import intel.schema，避免循环依赖。
  */
 import { z } from 'zod'
 import {
   ALL_SOCIAL_PLACEMENTS,
+  ALL_SOCIAL_SEARCH_STRATEGIES,
   INTEL_MAX_HASHTAG_LENGTH,
   INTEL_MAX_KEYWORD_LENGTH,
   INTEL_MAX_KEYWORDS,
@@ -25,11 +26,15 @@ import {
   PersonaConfidence,
   SocialPlacement,
   SocialPlatform,
+  SocialSearchStrategy,
   SocialVideoSort,
   SocialVideoSource,
 } from '../enums/intel.enum'
+import { ALL_VIDEO_ANALYSIS_ASPECTS } from '../constants/video-analysis.constants'
+import { VideoAnalysisAspect } from '../enums/video-analysis.enum'
 import { OutputLanguage, PublishMarket } from '../enums/video-studio.enum'
 import { PaginationQuerySchema } from './common.schema'
+import { videoAnalysisAspectList } from './video-analysis.schema'
 
 const NEED_KEYWORD_OR_HASHTAG = '至少填写一个关键词或 Hashtag'
 
@@ -67,6 +72,12 @@ const placementList = () =>
     .min(1)
     .transform(values => [...new Set(values)])
 
+/** 爆款内容检索策略列表：去重并按固定顺序排列，可以为空（全部关闭） */
+export const socialSearchStrategyList = () =>
+  z
+    .array(z.enum(SocialSearchStrategy))
+    .transform(values => ALL_SOCIAL_SEARCH_STRATEGIES.filter(item => values.includes(item)))
+
 const marketField = () => z.enum(PublishMarket).default(PublishMarket.GLOBAL)
 const languageField = () => z.enum(OutputLanguage).nullable().default(null)
 
@@ -84,6 +95,10 @@ export const IntelTopicSchema = z.object({
   language: z.enum(OutputLanguage).nullable(),
   /** 停用的配置不参与定时采集 */
   enabled: z.boolean(),
+  /** 爆款内容自动拆解时分析的补充维度（剧本、运镜、产品总是分析） */
+  analysisAspects: z.array(z.enum(VideoAnalysisAspect)),
+  /** 爆款内容采集默认使用的检索策略 */
+  searchStrategies: z.array(z.enum(SocialSearchStrategy)),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 })
@@ -98,6 +113,8 @@ export const CreateIntelTopicRequestSchema = z
     market: marketField(),
     language: languageField(),
     enabled: z.boolean().default(true),
+    analysisAspects: videoAnalysisAspectList().default([...ALL_VIDEO_ANALYSIS_ASPECTS]),
+    searchStrategies: socialSearchStrategyList().default([...ALL_SOCIAL_SEARCH_STRATEGIES]),
   })
   .refine(body => body.keywords.length + body.hashtags.length >= 1, {
     message: NEED_KEYWORD_OR_HASHTAG,
@@ -115,6 +132,8 @@ export const UpdateIntelTopicRequestSchema = z
     market: z.enum(PublishMarket),
     language: z.enum(OutputLanguage).nullable(),
     enabled: z.boolean(),
+    analysisAspects: videoAnalysisAspectList(),
+    searchStrategies: socialSearchStrategyList(),
   })
   .partial()
   .refine(body => Object.keys(body).length > 0, '至少修改一个字段')
@@ -195,15 +214,19 @@ export const SocialVideoListQuerySchema = PaginationQuerySchema.extend({
 })
 export type SocialVideoListQuery = z.infer<typeof SocialVideoListQuerySchema>
 
-/** 手动发起一次爆款内容采集；请求中的取值原样使用，topicId 只用于把批次关联到行业采集配置 */
+/** 手动发起一次爆款内容采集；请求中的取值原样使用，topicId 只用于把批次关联到行业采集配置；analysisAspects、searchStrategies 不传时取配置的取值，没有配置时全部启用 */
 export const CreateSocialCollectionRequestSchema = z
   .object({
     topicId: z.uuid().nullable().default(null),
+    /** 企业画像 id，省略时沿用当前工作空间 */
+    profileId: z.uuid().nullable().default(null),
     keywords: keywordList(INTEL_MAX_KEYWORDS).default([]),
     hashtags: hashtagList(INTEL_TOPIC_MAX_HASHTAGS).default([]),
     placements: placementList().default([...ALL_SOCIAL_PLACEMENTS]),
     market: marketField(),
     language: languageField(),
+    analysisAspects: videoAnalysisAspectList().nullable().default(null),
+    searchStrategies: socialSearchStrategyList().nullable().default(null),
   })
   .refine(body => body.keywords.length + body.hashtags.length >= 1, {
     message: NEED_KEYWORD_OR_HASHTAG,

@@ -1,8 +1,8 @@
 /**
  * @file 情报常量
- * @description 热点资讯与爆款内容采集的关键词、Hashtag 与内容标签的数量和长度上限，行业采集配置的字段上限，各社媒平台的链接域名、版位归属与版位中文名称，以及按链接识别版位、规范化 Hashtag 的纯函数；前后端共用。只用正则解析链接，不依赖 DOM 或 Node 的 URL。
+ * @description 热点资讯与爆款内容采集的关键词、Hashtag 与内容标签的数量和长度上限，行业采集配置的字段上限，各社媒平台的链接域名、版位归属与版位中文名称，爆款内容检索策略的全集与中文说明，以及按链接识别版位、规范化 Hashtag 的纯函数；前后端共用。只用正则解析链接，不依赖 DOM 或 Node 的 URL。
  */
-import { SocialPlacement, SocialPlatform } from '../enums/intel.enum'
+import { SocialPlacement, SocialPlatform, SocialSearchStrategy } from '../enums/intel.enum'
 
 export const INTEL_MAX_KEYWORDS = 10
 export const INTEL_MAX_KEYWORD_LENGTH = 50
@@ -59,6 +59,28 @@ export const SOCIAL_PLACEMENT_LABELS: Record<SocialPlacement, string> = {
   [SocialPlacement.FACEBOOK_VIDEO]: 'Facebook 视频',
 }
 
+/** 全部爆款内容检索策略，顺序固定；新建配置与未指定策略时默认全部启用 */
+export const ALL_SOCIAL_SEARCH_STRATEGIES: readonly SocialSearchStrategy[] =
+  Object.values(SocialSearchStrategy)
+
+/** 爆款内容检索策略的中文名称与说明 */
+export const SOCIAL_SEARCH_STRATEGY_META: Record<
+  SocialSearchStrategy,
+  { label: string; description: string }
+> = {
+  [SocialSearchStrategy.EXCLUDE_SEEN]: {
+    label: '排除已采内容',
+    description: '把近期已采集过的链接告诉 Agent，不再重复返回',
+  },
+  [SocialSearchStrategy.ROTATE_ANGLES]: {
+    label: '轮换搜索角度',
+    description: '每个批次换一组搜索角度与关键词顺序，减少每次搜到同一批内容',
+  },
+  [SocialSearchStrategy.PROFILE_TERMS]: {
+    label: '画像扩充搜索词',
+    description: '用企业画像中的产品、应用场景、关键词与 Hashtag 补充搜索词',
+  },
+}
 /** 全部版位，顺序与枚举定义一致 */
 export const ALL_SOCIAL_PLACEMENTS: readonly SocialPlacement[] = Object.values(SocialPlacement)
 

@@ -1,10 +1,11 @@
 /**
  * @file 首页常量
- * @description 定义功能页名称、看板趋势天数、最近动态条数，首页 Agent 对话的消息长度、会话标题长度、建议操作数量与风险分级映射，以及对话工具的步数与数量上限、风险分级、所属功能页与中文名称。
+ * @description 定义功能页名称、看板趋势天数、最近动态条数，首页 Agent 对话的消息长度、会话标题长度、建议操作数量与风险分级映射，以及对话工具的步数与数量上限、风险分级、只能点击卡片确认的工具、所属功能页与中文名称，系统直接写入的回答的来源名称。
  */
 import {
   AssistantActionTier,
   AssistantActionType,
+  AssistantSystemEngine,
   AssistantToolName,
   AssistantToolTier,
 } from '../enums/assistant.enum'
@@ -71,7 +72,10 @@ export const ASSISTANT_TOOL_SUMMARY_MAX_CHARS = 300
 /** 列表类工具单次最多返回的条数 */
 export const ASSISTANT_TOOL_MAX_PAGE_SIZE = 20
 
-/** 每个对话工具的风险分级 */
+/**
+ * 每个对话工具的风险分级：会改动对外内容或调用外部服务（采集、发布文案、渲染、发布）以及改动采集配置、知识库的工具为 L2，
+ * 只登记待确认单，由用户确认后执行
+ */
 export const ASSISTANT_TOOL_TIERS: Record<AssistantToolName, AssistantToolTier> = {
   [AssistantToolName.LIST_INTEL_TOPICS]: AssistantToolTier.READ,
   [AssistantToolName.LIST_INTEL_ITEMS]: AssistantToolTier.READ,
@@ -79,9 +83,9 @@ export const ASSISTANT_TOOL_TIERS: Record<AssistantToolName, AssistantToolTier> 
   [AssistantToolName.GET_SOCIAL_VIDEO]: AssistantToolTier.READ,
   [AssistantToolName.LIST_AUDIENCE_PERSONAS]: AssistantToolTier.READ,
   [AssistantToolName.GET_INTEL_COLLECTION]: AssistantToolTier.READ,
-  [AssistantToolName.UPSERT_INTEL_TOPIC]: AssistantToolTier.L1,
-  [AssistantToolName.START_NEWS_COLLECTION]: AssistantToolTier.L1,
-  [AssistantToolName.START_SOCIAL_COLLECTION]: AssistantToolTier.L1,
+  [AssistantToolName.UPSERT_INTEL_TOPIC]: AssistantToolTier.L2,
+  [AssistantToolName.START_NEWS_COLLECTION]: AssistantToolTier.L2,
+  [AssistantToolName.START_SOCIAL_COLLECTION]: AssistantToolTier.L2,
   [AssistantToolName.RETRY_INTEL_TASK]: AssistantToolTier.L1,
   [AssistantToolName.REGENERATE_PERSONA]: AssistantToolTier.L1,
   [AssistantToolName.SEARCH_KNOWLEDGE]: AssistantToolTier.READ,
@@ -94,10 +98,15 @@ export const ASSISTANT_TOOL_TIERS: Record<AssistantToolName, AssistantToolTier> 
   [AssistantToolName.GET_PUBLICATION_STATS]: AssistantToolTier.READ,
   [AssistantToolName.CREATE_VIDEO_SCRIPT]: AssistantToolTier.L1,
   [AssistantToolName.REVISE_VIDEO_SCRIPT]: AssistantToolTier.L1,
-  [AssistantToolName.UPDATE_PUBLISH_COPY]: AssistantToolTier.L1,
+  [AssistantToolName.UPDATE_PUBLISH_COPY]: AssistantToolTier.L2,
   [AssistantToolName.RENDER_VIDEO_GENERATION]: AssistantToolTier.L2,
   [AssistantToolName.PUBLISH_VIDEO_RENDER]: AssistantToolTier.L2,
 }
+
+/** 只能点击卡片确认、不接受文字回复确认的 L2 工具（对外公开且不可撤回） */
+export const ASSISTANT_CLICK_CONFIRM_ONLY_TOOLS: readonly AssistantToolName[] = [
+  AssistantToolName.PUBLISH_VIDEO_RENDER,
+]
 
 /** 每个对话工具结果所在的功能页，前端据此提供跳转 */
 export const ASSISTANT_TOOL_SECTIONS: Record<AssistantToolName, AppSection> = {
@@ -125,6 +134,12 @@ export const ASSISTANT_TOOL_SECTIONS: Record<AssistantToolName, AppSection> = {
   [AssistantToolName.UPDATE_PUBLISH_COPY]: AppSection.VIDEO_STUDIO,
   [AssistantToolName.RENDER_VIDEO_GENERATION]: AppSection.VIDEO_STUDIO,
   [AssistantToolName.PUBLISH_VIDEO_RENDER]: AppSection.VIDEO_STUDIO,
+}
+
+/** 系统直接写入的回答在消息下方展示的来源名称 */
+export const ASSISTANT_SYSTEM_ENGINE_LABELS: Record<AssistantSystemEngine, string> = {
+  [AssistantSystemEngine.TOOL_CONFIRM]: '确认指令',
+  [AssistantSystemEngine.SCRIPT_FOLLOW_UP]: '脚本跟进',
 }
 
 /** 对话工具的中文名称，用于工具轨迹与待确认卡片 */

@@ -1,10 +1,11 @@
 /**
  * @file 首页助手 schema
- * @description 定义首页 Agent 对话的会话、消息、分级建议操作（L0 页面跳转、L1 低风险采集/重校验/脚本草稿生成、L2 双审一致候选审批）及其确认执行结果记录的请求结构，以及回答中的工具调用轨迹（read 自动执行、L1 直接执行、L2 待确认单）与待确认单确认/取消的请求结构。
+ * @description 定义首页 Agent 对话的会话、消息、分级建议操作（L0 页面跳转、L1 低风险采集/重校验/脚本草稿生成、L2 双审一致候选审批）及其确认执行结果记录的请求结构，以及回答中的工具调用轨迹（read 自动执行、L1 直接执行、L2 待确认单）、待确认单确认/取消的请求结构，以及能否用文字回复确认待确认单的判定（只有恰好一张且不是对外发布时才可以）。
  */
 import { z } from 'zod'
 import {
   ASSISTANT_ACTION_LABEL_MAX_CHARS,
+  ASSISTANT_CLICK_CONFIRM_ONLY_TOOLS,
   ASSISTANT_ACTION_REASON_MAX_CHARS,
   ASSISTANT_EXECUTION_SUMMARY_MAX_CHARS,
   ASSISTANT_MESSAGE_MAX_CHARS,
@@ -200,6 +201,21 @@ export const AssistantToolCallSchema = z.object({
   executedAt: z.iso.datetime().nullable(),
 })
 export type AssistantToolCall = z.infer<typeof AssistantToolCallSchema>
+
+/**
+ * 用户能否用文字回复（如“确认执行”）确认这些待确认单：只有恰好一张、且不是只能点击卡片确认的工具时才可以，
+ * 避免一句话批量执行多项操作或执行对外发布
+ */
+export function canConfirmTicketsByText(
+  tickets: ReadonlyArray<Pick<AssistantToolCall, 'toolName'>>,
+): boolean {
+  const [only] = tickets
+  return (
+    tickets.length === 1 &&
+    only !== undefined &&
+    !ASSISTANT_CLICK_CONFIRM_ONLY_TOOLS.includes(only.toolName)
+  )
+}
 export const AssistantMessageSchema = z.object({
   id: z.uuid(),
   conversationId: z.uuid(),
@@ -250,10 +266,7 @@ export type SendAssistantMessageRequest = z.input<typeof SendAssistantMessageReq
 
 /** 记录用户在对话中确认执行某条建议操作后的结果 */
 export const RecordAssistantActionExecutionRequestSchema = z.object({
-  status: z.enum([
-    AssistantActionExecutionStatus.SUCCEEDED,
-    AssistantActionExecutionStatus.FAILED,
-  ]),
+  status: z.enum([AssistantActionExecutionStatus.SUCCEEDED, AssistantActionExecutionStatus.FAILED]),
   resultSummary: z.string().trim().min(1).max(ASSISTANT_EXECUTION_SUMMARY_MAX_CHARS),
 })
 export type RecordAssistantActionExecutionRequest = z.infer<

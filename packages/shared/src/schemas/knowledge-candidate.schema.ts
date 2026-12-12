@@ -1,6 +1,6 @@
 /**
  * @file 入库审批 schema
- * @description 定义入库候选（采集资料、视频分析结论）、Agent 的入库评估、人工审批请求与审批统计；候选只有人工审批通过后才写入知识库。
+ * @description 定义入库候选（采集资料、视频分析结论，含归属企业）、Agent 的入库评估、人工审批请求与审批统计；候选只有人工审批通过后才写入知识库。
  */
 import { z } from 'zod'
 import {
@@ -52,6 +52,8 @@ export const KnowledgeCandidateSchema = z.object({
   content: z.string(),
   sourceUrl: z.string().nullable(),
   category: z.string().nullable(),
+  /** 归属企业画像 id，旧版未归属记录不对工作空间开放 */
+  profileId: z.uuid().nullable(),
   status: z.enum(KnowledgeCandidateStatus),
   assessment: KnowledgeAssessmentSchema.nullable(),
   assessError: z.string().nullable(),
@@ -69,6 +71,8 @@ export type KnowledgeCandidate = z.infer<typeof KnowledgeCandidateSchema>
 export const KnowledgeCandidateListQuerySchema = PaginationQuerySchema.extend({
   status: z.enum(KnowledgeCandidateStatus).optional(),
   source: z.enum(KnowledgeCandidateSource).optional(),
+  /** 只允许当前工作空间的企业 id，缺省时沿用当前工作空间 */
+  profileId: z.uuid().optional(),
 })
 export type KnowledgeCandidateListQuery = z.infer<typeof KnowledgeCandidateListQuerySchema>
 

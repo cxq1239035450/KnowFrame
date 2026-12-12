@@ -57,19 +57,24 @@ export const SCORECARD_DIMENSIONS: Record<ScorecardSubject, readonly ScorecardDi
     { key: 'evidence', label: '证据充分', description: '结论是否有时间码或画面依据' },
   ],
   [ScorecardSubject.VIDEO_SCRIPT]: [
-    { key: 'hook', label: '开头钩子', description: '前 3 秒是否抓人，钩子是否清楚' },
     {
-      key: 'platformFit',
-      label: '平台适配',
-      description: '时长、画幅、语气是否符合投放平台与位置',
+      key: 'materials',
+      label: '素材',
+      description:
+        '核对原图、设定图、首帧与参考图能否支撑每段画面和产品事实。指出欠缺的角度、细节或实拍凭证及补拍要求，不推测未见内容。',
     },
     {
-      key: 'knowledgeUse',
-      label: '知识运用',
-      description: '是否合理使用知识库资料，事实是否有依据',
+      key: 'script',
+      label: '剧本',
+      description:
+        '检查前 3 秒钩子、卖点证据、叙事节奏、结尾动作、字幕与平台适配，指出不实或不清楚的表述并给出可替换的写法。',
     },
-    { key: 'clarity', label: '表达清晰', description: '信息是否清楚，分段与字幕是否易懂' },
-    { key: 'compliance', label: '合规可信', description: '有无夸大、虚假或违规表述' },
+    {
+      key: 'camera',
+      label: '运镜',
+      description:
+        '逐段核对景别、机位、运动方向和速度、主体动作、转场衔接与可用秒数。定位冲突或缺漏，给出可直接执行的替代镜头。',
+    },
   ],
 }
 

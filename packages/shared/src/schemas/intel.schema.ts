@@ -1,6 +1,6 @@
 /**
  * @file 情报 schema
- * @description 定义情报资料及其溯源信息（来源、采集时间、发布时间、内容哈希、市场、语言、关联的行业采集配置），以及采集批次（热点资讯或爆款内容、触发方式（手动或每日定时）、采集方式、关键词 / Hashtag / 版位、bot 评分表、爆款规律总结及其状态、提交入库审批的数量）与手动采集热点资讯的请求。
+ * @description 定义情报资料及其溯源信息（来源、采集时间、发布时间、内容哈希、市场、语言、关联的行业采集配置），以及采集批次（热点资讯或爆款内容、触发方式（手动或每日定时）、采集方式、关键词 / Hashtag / 版位、新内容自动拆解的补充维度、爆款内容检索策略、bot 评分表、爆款规律总结及其状态、提交入库审批的数量）与手动采集热点资讯的请求。
  */
 import { z } from 'zod'
 import { INTEL_MAX_KEYWORD_LENGTH, INTEL_MAX_KEYWORDS } from '../constants/intel.constants'
@@ -11,8 +11,10 @@ import {
   IntelSourceType,
   IntelTrigger,
   SocialPlacement,
+  SocialSearchStrategy,
   TrendSummaryStatus,
 } from '../enums/intel.enum'
+import { VideoAnalysisAspect } from '../enums/video-analysis.enum'
 import { OutputLanguage, PublishMarket } from '../enums/video-studio.enum'
 import { BotReviewSchema } from './bot-review.schema'
 import { PaginationQuerySchema } from './common.schema'
@@ -59,6 +61,8 @@ export const IntelListQuerySchema = PaginationQuerySchema.extend({
   topicId: z.uuid().optional(),
   market: z.enum(PublishMarket).optional(),
   language: z.enum(OutputLanguage).optional(),
+  /** 在标题与正文中做包含匹配的关键词 */
+  keyword: z.string().trim().min(1).max(100).optional(),
 })
 export type IntelListQuery = z.infer<typeof IntelListQuerySchema>
 
@@ -71,6 +75,8 @@ export const IntelCollectionSchema = z.object({
   topicId: z.uuid().nullable(),
   /** 关联的行业采集配置名称 */
   topicName: z.string().nullable(),
+  /** 所属工作空间的企业画像 id，历史数据允许为空 */
+  profileId: z.uuid().nullable(),
   /** 热点资讯与爆款内容的检索关键词 */
   keywords: z.array(z.string()),
   /** 爆款内容的检索 Hashtag；热点资讯为空 */
@@ -79,6 +85,10 @@ export const IntelCollectionSchema = z.object({
   sourceTypes: z.array(z.enum(IntelSourceType)),
   /** 爆款内容覆盖的版位；热点资讯为空 */
   placements: z.array(z.enum(SocialPlacement)),
+  /** 爆款内容新内容自动拆解时分析的补充维度；热点资讯为空 */
+  analysisAspects: z.array(z.enum(VideoAnalysisAspect)),
+  /** 爆款内容采集使用的检索策略；热点资讯为空 */
+  searchStrategies: z.array(z.enum(SocialSearchStrategy)),
   market: z.enum(PublishMarket),
   language: z.enum(OutputLanguage).nullable(),
   collector: z.enum(IntelCollector),
@@ -118,6 +128,8 @@ export const CreateIntelCollectionRequestSchema = z.object({
     .max(INTEL_MAX_KEYWORDS)
     .transform(keywords => [...new Set(keywords)]),
   topicId: z.uuid().nullable().default(null),
+  /** 企业画像 id，省略时沿用当前工作空间 */
+  profileId: z.uuid().nullable().default(null),
   market: z.enum(PublishMarket).default(PublishMarket.GLOBAL),
   language: z.enum(OutputLanguage).nullable().default(null),
 })

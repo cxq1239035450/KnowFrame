@@ -176,7 +176,12 @@ export const GetPublicationStatsToolArgsSchema = z.object({
 })
 
 export const CreateVideoScriptToolArgsSchema = z.object({
-  inputText: z.string().trim().min(1).max(VIDEO_MAX_INPUT_TEXT).describe('选题、核心卖点与参考要点'),
+  inputText: z
+    .string()
+    .trim()
+    .min(1)
+    .max(VIDEO_MAX_INPUT_TEXT)
+    .describe('选题、核心卖点与参考要点'),
   durationSec: z.number().int().min(VIDEO_DURATION_MIN_SEC).max(VIDEO_DURATION_MAX_SEC).optional(),
   aspectRatio: z.enum(VideoAspectRatio).optional(),
   placement: z.enum(PublishPlacement).optional(),

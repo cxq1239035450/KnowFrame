@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室 schema 测试
- * @description 验证生成任务表单（含行业）、渲染请求、发布文案修改、创作依据、评分提交与评分汇总查询对合法与非法样例的校验结果，保证前后端契约稳定。
+ * @description 验证生成任务表单（含行业、内容风格与画面风格）、风格预设、渲染请求、发布文案修改、创作依据、评分提交与评分汇总查询对合法与非法样例的校验结果，保证前后端契约稳定。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -8,15 +8,19 @@ import {
   DEFAULT_OUTPUT_LANGUAGE,
   DEFAULT_PUBLISH_MARKET,
   DEFAULT_PUBLISH_PLACEMENT,
+  findVideoStylePreset,
   RATING_DEFAULT_RATER_ID,
   RATING_MAX_TAGS,
   RenderVideoRequestSchema,
   UpdateVideoPublishCopyRequestSchema,
   UpsertVideoRatingRequestSchema,
+  VIDEO_CONTENT_STYLE_PRESETS,
   VIDEO_DEFAULT_ASPECT_RATIO,
   VIDEO_DEFAULT_DURATION_SEC,
   VIDEO_MAX_HASHTAGS,
   VIDEO_MAX_PUBLISH_COPY,
+  VIDEO_MAX_STYLE,
+  VIDEO_VISUAL_STYLE_PRESETS,
   VideoCreativeBasisSchema,
   VideoRatingSummaryQuerySchema,
 } from '../index'
@@ -35,9 +39,17 @@ describe('CreateVideoGenerationRequestSchema', () => {
         market: '',
         outputLanguage: '',
         topicId: '',
+        contentStyle: ' ',
+        visualStyle: '',
+        clipAudio: '',
+        captionsEnabled: '',
       }),
     ).toEqual({
+      clipAudio: false,
+      captionsEnabled: true,
       inputText: undefined,
+      contentStyle: undefined,
+      visualStyle: undefined,
       topicId: undefined,
       durationSec: VIDEO_DEFAULT_DURATION_SEC,
       aspectRatio: VIDEO_DEFAULT_ASPECT_RATIO,
@@ -56,14 +68,65 @@ describe('CreateVideoGenerationRequestSchema', () => {
   })
 
   it('拒绝超出范围的时长和未知画幅', () => {
-    expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '31' }).success).toBe(false)
+    expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '46' }).success).toBe(false)
     expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '1' }).success).toBe(false)
     expect(CreateVideoGenerationRequestSchema.safeParse({ aspectRatio: '4:3' }).success).toBe(false)
+  })
+
+  it('按 multipart 字符串解析声音开关，字符串 false 不会被当成 true', () => {
+    const parse = (clipAudio: unknown): unknown =>
+      CreateVideoGenerationRequestSchema.parse({ clipAudio }).clipAudio
+    expect(parse('true')).toBe(true)
+    expect(parse('1')).toBe(true)
+    expect(parse(true)).toBe(true)
+    expect(parse('false')).toBe(false)
+    expect(parse('0')).toBe(false)
+    expect(parse(false)).toBe(false)
+    expect(parse(undefined)).toBe(false)
+    expect(CreateVideoGenerationRequestSchema.safeParse({ clipAudio: 'yes' }).success).toBe(false)
+  })
+
+  it('字幕开关默认开启，按 multipart 字符串解析', () => {
+    const parse = (captionsEnabled: unknown): unknown =>
+      CreateVideoGenerationRequestSchema.parse({ captionsEnabled }).captionsEnabled
+    expect(parse(undefined)).toBe(true)
+    expect(parse('true')).toBe(true)
+    expect(parse('false')).toBe(false)
+    expect(parse('0')).toBe(false)
+    expect(CreateVideoGenerationRequestSchema.safeParse({ captionsEnabled: 'no' }).success).toBe(
+      false,
+    )
+    expect(RenderVideoRequestSchema.parse({ captionsEnabled: false }).captionsEnabled).toBe(false)
+    expect(RenderVideoRequestSchema.parse({}).captionsEnabled).toBeUndefined()
   })
 
   it('接受行业 id，拒绝非 uuid 的行业', () => {
     expect(CreateVideoGenerationRequestSchema.parse({ topicId: RENDER_ID }).topicId).toBe(RENDER_ID)
     expect(CreateVideoGenerationRequestSchema.safeParse({ topicId: 'valve' }).success).toBe(false)
+  })
+
+  it('接受预设或手动填写的内容风格与画面风格，拒绝超长风格', () => {
+    const preset = VIDEO_CONTENT_STYLE_PRESETS[0]?.label ?? ''
+    expect(
+      CreateVideoGenerationRequestSchema.parse({
+        contentStyle: preset,
+        visualStyle: ' 赛博朋克霓虹 ',
+      }),
+    ).toMatchObject({ contentStyle: preset, visualStyle: '赛博朋克霓虹' })
+    expect(
+      CreateVideoGenerationRequestSchema.safeParse({ visualStyle: 'a'.repeat(VIDEO_MAX_STYLE + 1) })
+        .success,
+    ).toBe(false)
+  })
+
+  it('风格预设取值唯一且不超过长度上限', () => {
+    for (const presets of [VIDEO_CONTENT_STYLE_PRESETS, VIDEO_VISUAL_STYLE_PRESETS]) {
+      const labels = presets.map(preset => preset.label)
+      expect(new Set(labels).size).toBe(labels.length)
+      expect(labels.every(label => label.length <= VIDEO_MAX_STYLE)).toBe(true)
+      expect(findVideoStylePreset(presets, labels[0] ?? '')?.label).toBe(labels[0])
+    }
+    expect(findVideoStylePreset(VIDEO_VISUAL_STYLE_PRESETS, '手动风格')).toBeUndefined()
   })
 })
 

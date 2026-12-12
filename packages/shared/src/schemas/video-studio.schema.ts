@@ -1,6 +1,6 @@
 /**
- * @file 视频工作室 schema
- * @description 定义短视频生成任务（素材与可选的行业 → 取已审批的行业版位画像、爆款规律并检索知识库写脚本、发布文案与推荐 Hashtag → bot 校验脚本 → 渲染）、创作依据、成片、5 维度评分与评分汇总的请求与响应结构；生成与渲染异步执行，客户端轮询生成任务状态。
+ * @file 视频工作室与剧本、运镜定向优化 schema
+ * @description 定义短视频生成任务（素材、可选的内容风格与画面风格、可选的外贸预设（内容方向、预设、呈现形式、节奏、语气、运镜、目标采购商、核心信息、询盘动作）与企业画像、可选的行业 → 取已审批的行业版位画像、爆款规律并检索知识库写脚本、发布文案与推荐 Hashtag → bot 校验脚本 → 三视图设定图人工确认 → 渲染，可选逐镜头拆分或整段生成、参考图或首帧引导、原生声音与是否烧录字幕）、创作依据、成片、5 维度评分与评分汇总的请求与响应结构；生成与渲染异步执行，客户端轮询生成任务状态。
  */
 import { z } from 'zod'
 import {
@@ -31,6 +31,8 @@ import {
   VIDEO_MAX_SCRIPT,
   VIDEO_MAX_SHOT_VISUAL,
   VIDEO_MAX_SHOTS,
+  VIDEO_MAX_STYLE,
+  VIDEO_MAX_TARGETED_REVISION_NOTE,
   VIDEO_MAX_TITLE,
 } from '../constants/video-studio.constants'
 import {
@@ -47,15 +49,43 @@ import {
   VideoGenerationStage,
   VideoGenerationStatus,
   VideoRenderSource,
+  VideoRevisionTarget,
 } from '../enums/video-studio.enum'
+import {
+  VideoClipGuideMode,
+  VideoClipModel,
+  VideoClipResolution,
+  VideoClipSplitMode,
+} from '../enums/video-clip.enum'
+import {
+  VideoCameraMotion,
+  VideoContentDirection,
+  VideoInquiryCtaId,
+  VideoPace,
+  VideoPrimaryFormat,
+  VideoTone,
+  VideoTradePresetId,
+} from '../enums/video-trade.enum'
+import { VIDEO_MAX_CORE_MESSAGE, VIDEO_MAX_TARGET_BUYER } from '../constants/video-trade.constants'
 import { BotReviewSchema } from './bot-review.schema'
 import { PaginationQuerySchema } from './common.schema'
 import { hashtagList } from './intel-social.schema'
 import { CitationSchema } from './knowledge.schema'
+import { VideoTradeOptionsSchema } from './video-trade.schema'
 
 /** multipart 表单中的空字符串视为未填写 */
 const emptyToUndefined = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? undefined : value
+
+/** multipart 表单中的布尔值：'true'/'1' 为 true，'false'/'0' 为 false，空串视为未填写；z.coerce.boolean 会把 'false' 转成 true，不能使用 */
+const parseMultipartBoolean = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value
+  const normalized = value.trim().toLowerCase()
+  if (normalized === '') return undefined
+  if (normalized === 'true' || normalized === '1') return true
+  if (normalized === 'false' || normalized === '0') return false
+  return value
+}
 
 /** 脚本中的一段：按时间首尾相接覆盖整条视频 */
 const VideoShotSchema = z.object({
@@ -64,6 +94,26 @@ const VideoShotSchema = z.object({
   visual: z.string().max(VIDEO_MAX_SHOT_VISUAL),
   caption: z.string().max(VIDEO_MAX_CAPTION),
 })
+/** 剪辑使用独立字幕轨，允许间隙，不能重叠。素材顺序对应原镜头或单个整段。 */
+export const VideoEditSchema = z.object({
+  clipIds: z.array(z.uuid()).min(1).max(VIDEO_MAX_SHOTS),
+  captionsEnabled: z.boolean(),
+  keepAudio: z.boolean(),
+  captions: z
+    .array(VideoShotSchema.pick({ startSec: true, endSec: true, caption: true }))
+    .max(100)
+    .refine(
+      rows =>
+        rows.every(
+          (row, i) => row.startSec >= (rows[i - 1]?.endSec ?? 0) && row.endSec > row.startSec,
+        ),
+      '字幕时间需递增且不能重叠',
+    ),
+})
+export type VideoEdit = z.infer<typeof VideoEditSchema>
+export const ComposeVideoRequestSchema = VideoEditSchema.extend({ attempt: z.int().nonnegative() })
+export type ComposeVideoRequest = z.infer<typeof ComposeVideoRequestSchema>
+
 export type VideoShot = z.infer<typeof VideoShotSchema>
 
 /** 创作依据中的引用编号：P 行业版位画像，T 爆款规律总结，K 知识库资料 */
@@ -79,6 +129,17 @@ export type VideoCreativeBasis = z.infer<typeof VideoCreativeBasisSchema>
 
 /** 生成任务 */
 export const VideoGenerationSchema = z.object({
+  /** 镜头素材是否由 HappyWan 生成原生声音；成片保留素材原声，关闭时成片为静音 */
+  clipAudio: z.boolean(),
+  /** 成片是否烧录分镜字幕；关闭时脚本仍写字幕文字供审核，只是合成时不烧录 */
+  captionsEnabled: z.boolean(),
+  /** 镜头生成选择的画质与模型；null 表示沿用服务端默认 */
+  clipResolution: z.enum(VideoClipResolution).nullable().optional(),
+  clipModel: z.enum(VideoClipModel).nullable().optional(),
+  /** 多镜头逐段拆分生成还是整段一次生成 */
+  clipSplitMode: z.enum(VideoClipSplitMode),
+  /** 第一段用参考图引导还是严格使用首帧图 */
+  clipGuideMode: z.enum(VideoClipGuideMode),
   id: z.uuid(),
   status: z.enum(VideoGenerationStatus),
   failedStage: z.enum(VideoGenerationStage).nullable(),
@@ -91,12 +152,20 @@ export const VideoGenerationSchema = z.object({
   placement: z.enum(PublishPlacement),
   market: z.enum(PublishMarket),
   outputLanguage: z.enum(OutputLanguage),
+  /** 内容风格与画面风格：预设名称或手动填写的文字；null 表示不指定，由 Agent 按平台习惯决定 */
+  contentStyle: z.string().nullable(),
+  visualStyle: z.string().nullable(),
   /** 关联的行业采集配置；为空时只按版位取通用画像与爆款规律 */
   topicId: z.uuid().nullable(),
+  /** 所属工作空间的企业画像 id，历史数据允许为空 */
+  enterpriseProfileId: z.uuid().nullable(),
+  /** 外贸预设配置；自由创作的任务为 null */
+  trade: VideoTradeOptionsSchema.nullable(),
   title: z.string().nullable(),
   imageDescription: z.string().nullable(),
   script: z.string().nullable(),
   shots: z.array(VideoShotSchema),
+  edit: VideoEditSchema.nullable().optional(),
   videoPrompt: z.string().nullable(),
   negativePrompt: z.string().nullable(),
   scriptEngine: z.string().nullable(),
@@ -115,6 +184,10 @@ export const VideoGenerationSchema = z.object({
   trendCitation: CitationSchema.nullable(),
   /** bot 对当前脚本的校验与评分表 */
   scriptReview: BotReviewSchema,
+  /** 详情中标明当前素材、分镜和提示词是否与已完成的生成前审核一致。 */
+  productionReviewCurrent: z.boolean().optional(),
+  /** 最近一次审核后已执行的定向优化，原建议保留以便继续处理其他项。 */
+  revisedTarget: z.enum(VideoRevisionTarget).optional(),
   /** 最近一次渲染出的成片 */
   renderId: z.uuid().nullable(),
   videoUrl: z.string().nullable(),
@@ -122,6 +195,8 @@ export const VideoGenerationSchema = z.object({
   attempt: z.number().int().min(0),
   /** 由 bot 校验自动触发的脚本修订次数 */
   autoRevisionCount: z.number().int().min(0),
+  /** 当前选用的三视图设定图已人工确认；未确认时不能生成视频 */
+  productViewsConfirmed: z.boolean(),
   /** 脚本或渲染正在队列中执行 */
   running: z.boolean(),
   /** 状态显示执行中，但队列中已没有对应任务（如服务重启），可以重新提交 */
@@ -131,34 +206,83 @@ export const VideoGenerationSchema = z.object({
 })
 export type VideoGeneration = z.infer<typeof VideoGenerationSchema>
 
+/** 只在外贸预设下有意义的字段；企业画像在自由创作时也可以指定 */
+const TRADE_ONLY_FIELDS = [
+  'contentDirection',
+  'primaryFormat',
+  'pace',
+  'tone',
+  'cameraMotion',
+  'targetBuyer',
+  'coreMessage',
+  'ctaId',
+] as const
+
 /** 新建生成任务（multipart 表单字段；参考图片作为文件字段 image 上传，文案与图片至少提供一项） */
-export const CreateVideoGenerationRequestSchema = z.object({
-  inputText: z.preprocess(emptyToUndefined, z.string().trim().max(VIDEO_MAX_INPUT_TEXT).optional()),
-  durationSec: z.preprocess(
-    emptyToUndefined,
-    z.coerce
-      .number()
-      .int()
-      .min(VIDEO_DURATION_MIN_SEC)
-      .max(VIDEO_DURATION_MAX_SEC)
-      .default(VIDEO_DEFAULT_DURATION_SEC),
-  ),
-  aspectRatio: z.preprocess(
-    emptyToUndefined,
-    z.enum(VideoAspectRatio).default(VIDEO_DEFAULT_ASPECT_RATIO),
-  ),
-  placement: z.preprocess(
-    emptyToUndefined,
-    z.enum(PublishPlacement).default(DEFAULT_PUBLISH_PLACEMENT),
-  ),
-  market: z.preprocess(emptyToUndefined, z.enum(PublishMarket).default(DEFAULT_PUBLISH_MARKET)),
-  outputLanguage: z.preprocess(
-    emptyToUndefined,
-    z.enum(OutputLanguage).default(DEFAULT_OUTPUT_LANGUAGE),
-  ),
-  /** 行业采集配置 id；不存在时不报错，只是取不到该行业的画像与爆款规律 */
-  topicId: z.preprocess(emptyToUndefined, z.uuid().optional()),
-})
+export const CreateVideoGenerationRequestSchema = z
+  .object({
+    inputText: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_INPUT_TEXT).optional(),
+    ),
+    durationSec: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number()
+        .int()
+        .min(VIDEO_DURATION_MIN_SEC)
+        .max(VIDEO_DURATION_MAX_SEC)
+        .default(VIDEO_DEFAULT_DURATION_SEC),
+    ),
+    aspectRatio: z.preprocess(
+      emptyToUndefined,
+      z.enum(VideoAspectRatio).default(VIDEO_DEFAULT_ASPECT_RATIO),
+    ),
+    placement: z.preprocess(
+      emptyToUndefined,
+      z.enum(PublishPlacement).default(DEFAULT_PUBLISH_PLACEMENT),
+    ),
+    market: z.preprocess(emptyToUndefined, z.enum(PublishMarket).default(DEFAULT_PUBLISH_MARKET)),
+    outputLanguage: z.preprocess(
+      emptyToUndefined,
+      z.enum(OutputLanguage).default(DEFAULT_OUTPUT_LANGUAGE),
+    ),
+    /** 内容风格与画面风格：可选 VIDEO_*_STYLE_PRESETS 中的预设，也可以手动填写；不填时不指定 */
+    contentStyle: z.preprocess(emptyToUndefined, z.string().trim().max(VIDEO_MAX_STYLE).optional()),
+    visualStyle: z.preprocess(emptyToUndefined, z.string().trim().max(VIDEO_MAX_STYLE).optional()),
+    /** 当前工作空间中的行业采集配置 id */
+    topicId: z.preprocess(emptyToUndefined, z.uuid().optional()),
+    /** 默认是否生成画面原生声音；生成视频时还可以切换 */
+    clipAudio: z.preprocess(parseMultipartBoolean, z.boolean().default(false)),
+    /** 默认是否在成片中烧录字幕；生成视频时还可以切换 */
+    captionsEnabled: z.preprocess(parseMultipartBoolean, z.boolean().default(true)),
+    /** 企业画像 id，省略时沿用当前工作空间 */
+    enterpriseProfileId: z.preprocess(emptyToUndefined, z.uuid().optional()),
+    /** 外贸预设；传入后按预设结构、询盘动作与企业画像写脚本，下列外贸选项未填时取预设默认值 */
+    presetId: z.preprocess(emptyToUndefined, z.enum(VideoTradePresetId).optional()),
+    contentDirection: z.preprocess(emptyToUndefined, z.enum(VideoContentDirection).optional()),
+    primaryFormat: z.preprocess(emptyToUndefined, z.enum(VideoPrimaryFormat).optional()),
+    pace: z.preprocess(emptyToUndefined, z.enum(VideoPace).optional()),
+    tone: z.preprocess(emptyToUndefined, z.enum(VideoTone).optional()),
+    cameraMotion: z.preprocess(emptyToUndefined, z.enum(VideoCameraMotion).optional()),
+    targetBuyer: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_TARGET_BUYER).optional(),
+    ),
+    coreMessage: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_CORE_MESSAGE).optional(),
+    ),
+    ctaId: z.preprocess(emptyToUndefined, z.enum(VideoInquiryCtaId).optional()),
+  })
+  .superRefine((value, ctx) => {
+    if (value.presetId) return
+    for (const key of TRADE_ONLY_FIELDS) {
+      if (value[key] !== undefined) {
+        ctx.addIssue({ code: 'custom', path: [key], message: '外贸选项需要先选择外贸预设' })
+      }
+    }
+  })
 export type CreateVideoGenerationRequest = z.infer<typeof CreateVideoGenerationRequestSchema>
 
 /** 重新生成脚本 */
@@ -167,8 +291,34 @@ export const RegenerateVideoScriptRequestSchema = z.object({
 })
 export type RegenerateVideoScriptRequest = z.infer<typeof RegenerateVideoScriptRequestSchema>
 
+/** 定向修改要绑定当前任务和审核版本。分镜编号与审核意见中的 S1、S2 一致，从 1 开始。 */
+export const VideoRevisionRequestSchema = z.strictObject({
+  target: z.enum(VideoRevisionTarget),
+  attempt: z.int().nonnegative(),
+  reviewedAt: z.iso.datetime(),
+  revisionNote: z.string().trim().min(1).max(VIDEO_MAX_TARGETED_REVISION_NOTE),
+  shotNumbers: z
+    .array(z.int().min(1).max(VIDEO_MAX_SHOTS))
+    .min(1)
+    .max(VIDEO_MAX_SHOTS)
+    .refine(items => new Set(items).size === items.length, '镜头编号不能重复'),
+})
+export type VideoRevisionRequest = z.infer<typeof VideoRevisionRequestSchema>
+
 /** 渲染视频；可同时提交对脚本的修改，未提供的字段沿用当前脚本 */
 export const RenderVideoRequestSchema = z.object({
+  /** 明确重新生成的素材 id；会再次调用付费服务，其余素材继续复用 */
+  regenerateClipIds: z.array(z.uuid()).max(VIDEO_MAX_SHOTS).optional(),
+  /** 镜头生成画质与模型，未传时沿用任务设置；改变后新素材按新规格计费生成 */
+  clipResolution: z.enum(VideoClipResolution).optional(),
+  clipModel: z.enum(VideoClipModel).optional(),
+  /** 生成方式与引导方式，未传时沿用任务设置；首帧模式需要先上传首帧图 */
+  clipSplitMode: z.enum(VideoClipSplitMode).optional(),
+  clipGuideMode: z.enum(VideoClipGuideMode).optional(),
+  /** 是否生成原生声音，未传时沿用任务设置；改变后按新设置生成新素材（同设置的已有素材继续复用） */
+  clipAudio: z.boolean().optional(),
+  /** 是否烧录字幕，未传时沿用任务设置；只影响合成，已有镜头素材继续复用、不重新计费 */
+  captionsEnabled: z.boolean().optional(),
   title: z.string().trim().min(1).max(VIDEO_MAX_TITLE).optional(),
   script: z.string().trim().min(1).max(VIDEO_MAX_SCRIPT).optional(),
   shots: z.array(VideoShotSchema).min(1).max(VIDEO_MAX_SHOTS).optional(),
@@ -176,6 +326,14 @@ export const RenderVideoRequestSchema = z.object({
   negativePrompt: z.string().trim().max(VIDEO_MAX_NEGATIVE_PROMPT).optional(),
 })
 export type RenderVideoRequest = z.infer<typeof RenderVideoRequestSchema>
+
+/** 保存待生成的脚本与镜头选项并送审，不包含付费重做指令。 */
+export const ProductionReviewRequestSchema = RenderVideoRequestSchema.omit({
+  regenerateClipIds: true,
+})
+  .extend({ attempt: z.number().int().nonnegative() })
+  .strict()
+export type ProductionReviewRequest = z.infer<typeof ProductionReviewRequestSchema>
 
 /** 修改发布文案与推荐 Hashtag；不影响脚本与成片，未提供的字段保持不变 */
 export const UpdateVideoPublishCopyRequestSchema = z
@@ -329,6 +487,16 @@ export type VideoRatingSummary = z.infer<typeof VideoRatingSummarySchema>
 
 /** 视频工作室运行信息：当前使用的脚本与渲染引擎（由后端配置决定） */
 export const VideoStudioMetaSchema = z.object({
+  /** 镜头生成引擎及其默认画质与模型；未配置时为 null */
+  clipEngine: z
+    .object({
+      id: z.string(),
+      label: z.string(),
+      defaultResolution: z.enum(VideoClipResolution).optional(),
+      defaultModel: z.enum(VideoClipModel).optional(),
+    })
+    .nullable()
+    .optional(),
   scriptEngine: z.object({ id: z.string(), label: z.string() }),
   renderEngine: z.object({ id: z.string(), label: z.string() }),
   /** 发布到社媒平台使用的适配器；mock 时不会真正发布，数据为模拟 */

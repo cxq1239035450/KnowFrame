@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CreateIntelCollectionRequestSchema,
   findAudience,
+  IntelListQuerySchema,
   hasMarketAudience,
   KnowledgeSearchRequestSchema,
   PaginationQuerySchema,
@@ -18,6 +19,15 @@ import {
   QcIssueSchema,
   socialPlacementsForPublish,
 } from '../index'
+
+describe('IntelListQuerySchema', () => {
+  it('关键词去掉首尾空白，空白或超长关键词被拒绝', () => {
+    expect(IntelListQuerySchema.parse({ keyword: ' 阀门 ' }).keyword).toBe('阀门')
+    expect(IntelListQuerySchema.parse({}).keyword).toBeUndefined()
+    expect(IntelListQuerySchema.safeParse({ keyword: '   ' }).success).toBe(false)
+    expect(IntelListQuerySchema.safeParse({ keyword: 'a'.repeat(101) }).success).toBe(false)
+  })
+})
 
 describe('PaginationQuerySchema', () => {
   it('把 query 字符串转换为数字并填充默认值', () => {
@@ -95,6 +105,7 @@ describe('CreateIntelCollectionRequestSchema', () => {
     expect(parsed).toEqual({
       keywords: ['a'],
       topicId: null,
+      profileId: null,
       market: 'global',
       language: null,
     })

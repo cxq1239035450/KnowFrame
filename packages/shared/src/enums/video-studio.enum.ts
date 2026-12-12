@@ -1,13 +1,15 @@
 /**
  * @file 视频工作室枚举
- * @description 定义短视频生成任务状态、失败阶段、画幅、成片来源、评分维度，以及发布平台、投放位置、目标市场与输出语言。
+ * @description 定义短视频任务状态、定向优化范围、失败阶段、画幅、成片来源、评分维度，以及发布平台、投放位置、目标市场与输出语言。
  */
 
-/** 生成任务状态：pending → scripting → scripted → rendering → rendered，任一步失败为 failed */
+/** 生成任务状态：pending → scripting → scripted → rendering → clips_ready → composing → rendered，任一步失败为 failed */
 export const VideoGenerationStatus = {
   PENDING: 'pending',
   SCRIPTING: 'scripting',
   SCRIPTED: 'scripted',
+  CLIPS_READY: 'clips_ready',
+  COMPOSING: 'composing',
   RENDERING: 'rendering',
   RENDERED: 'rendered',
   FAILED: 'failed',
@@ -19,8 +21,13 @@ export type VideoGenerationStatus =
 export const VideoGenerationStage = {
   SCRIPT: 'script',
   VIDEO: 'video',
+  COMPOSE: 'compose',
 } as const
 export type VideoGenerationStage = (typeof VideoGenerationStage)[keyof typeof VideoGenerationStage]
+
+/** 定向优化只修改指定的文本字段，补充素材沿用独立的上传接口。 */
+export const VideoRevisionTarget = { SCRIPT: 'script', CAMERA: 'camera' } as const
+export type VideoRevisionTarget = (typeof VideoRevisionTarget)[keyof typeof VideoRevisionTarget]
 
 /** 画幅 */
 export const VideoAspectRatio = {

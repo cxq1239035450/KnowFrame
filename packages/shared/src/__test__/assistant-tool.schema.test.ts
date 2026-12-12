@@ -1,11 +1,12 @@
 /**
  * @file 首页对话工具 schema 测试
- * @description 验证 24 个对话工具的分级、所属功能页与名称映射完整，入参 schema 都能转换为 JSON Schema 并对合法与非法样例给出正确结果，工具调用轨迹与消息的默认值，以及待确认单确认请求的校验。
+ * @description 验证 24 个对话工具的分级（含哪些工具需要确认、哪些只能点击卡片确认）、所属功能页与名称映射完整，能否用文字回复确认待确认单的判定，入参 schema 都能转换为 JSON Schema 并对合法与非法样例给出正确结果，工具调用轨迹与消息的默认值，以及待确认单确认请求的校验。
  */
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   AppSection,
+  ASSISTANT_CLICK_CONFIRM_ONLY_TOOLS,
   ASSISTANT_TOOL_ARGS_SCHEMAS,
   ASSISTANT_TOOL_LABELS,
   ASSISTANT_TOOL_MAX_PAGE_SIZE,
@@ -16,6 +17,7 @@ import {
   AssistantToolCallStatus,
   AssistantToolName,
   AssistantToolTier,
+  canConfirmTicketsByText,
   ConfirmAssistantToolCallRequestSchema,
   CreateVideoScriptToolArgsSchema,
   ListSocialVideosToolArgsSchema,
@@ -38,15 +40,45 @@ describe('对话工具映射', () => {
     }
   })
 
-  it('知识库审批、成片渲染与社媒发布属于 L2', () => {
+  it('维护采集配置、发起采集、修改发布文案、知识库审批、成片渲染与社媒发布属于 L2', () => {
     const l2 = NAMES.filter(name => ASSISTANT_TOOL_TIERS[name] === AssistantToolTier.L2)
     expect(l2.sort()).toEqual(
       [
+        AssistantToolName.UPSERT_INTEL_TOPIC,
+        AssistantToolName.START_NEWS_COLLECTION,
+        AssistantToolName.START_SOCIAL_COLLECTION,
         AssistantToolName.DECIDE_KNOWLEDGE_CANDIDATE,
+        AssistantToolName.UPDATE_PUBLISH_COPY,
         AssistantToolName.PUBLISH_VIDEO_RENDER,
         AssistantToolName.RENDER_VIDEO_GENERATION,
       ].sort(),
     )
+  })
+
+  it('只能点击卡片确认的工具都是 L2', () => {
+    for (const name of ASSISTANT_CLICK_CONFIRM_ONLY_TOOLS) {
+      expect(ASSISTANT_TOOL_TIERS[name]).toBe(AssistantToolTier.L2)
+    }
+  })
+})
+
+describe('canConfirmTicketsByText', () => {
+  const ticket = (toolName: AssistantToolName) => ({ toolName })
+
+  it('只有恰好一张且不是发布成片的待确认单才能用文字确认', () => {
+    expect(canConfirmTicketsByText([ticket(AssistantToolName.RENDER_VIDEO_GENERATION)])).toBe(true)
+    expect(canConfirmTicketsByText([ticket(AssistantToolName.START_NEWS_COLLECTION)])).toBe(true)
+  })
+
+  it('没有、多张或发布成片的待确认单不能用文字确认', () => {
+    expect(canConfirmTicketsByText([])).toBe(false)
+    expect(
+      canConfirmTicketsByText([
+        ticket(AssistantToolName.RENDER_VIDEO_GENERATION),
+        ticket(AssistantToolName.UPDATE_PUBLISH_COPY),
+      ]),
+    ).toBe(false)
+    expect(canConfirmTicketsByText([ticket(AssistantToolName.PUBLISH_VIDEO_RENDER)])).toBe(false)
   })
 
   it('入参 schema 都能按输入侧转换为 object 类型的 JSON Schema', () => {
@@ -81,9 +113,9 @@ describe('对话工具入参', () => {
     expect(
       CreateVideoScriptToolArgsSchema.safeParse({ inputText: '防卡粮', durationSec: 120 }).success,
     ).toBe(false)
-    expect(
-      CreateVideoScriptToolArgsSchema.parse({ inputText: '防卡粮', durationSec: 20 }),
-    ).toEqual({ inputText: '防卡粮', durationSec: 20 })
+    expect(CreateVideoScriptToolArgsSchema.parse({ inputText: '防卡粮', durationSec: 20 })).toEqual(
+      { inputText: '防卡粮', durationSec: 20 },
+    )
   })
 
   it('修改发布文案至少改一项；维护配置的 id 必须是 uuid', () => {

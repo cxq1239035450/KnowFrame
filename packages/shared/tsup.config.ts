@@ -4,11 +4,12 @@
  */
 import { defineConfig } from 'tsup'
 
-export default defineConfig({
+export default defineConfig(options => ({
   entry: ['src/index.ts'],
   format: ['esm', 'cjs'],
   dts: true,
-  clean: true,
+  // watch 启动时清空 dist 会删掉类型声明，与 pnpm dev 中同时启动的后端编译竞争，导致后端报找不到类型
+  clean: !options.watch,
   sourcemap: true,
   target: 'es2023',
-})
+}))

@@ -10,6 +10,8 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   /** 当前状态不允许该操作 */
   INVALID_STATE: 'INVALID_STATE',
+  /** 产品三视图尚未人工确认，不能生成视频 */
+  PRODUCT_VIEWS_NOT_CONFIRMED: 'PRODUCT_VIEWS_NOT_CONFIRMED',
   /** 请求过于频繁 */
   TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
   /** 其他 4xx HTTP 错误 */

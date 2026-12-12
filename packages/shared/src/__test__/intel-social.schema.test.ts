@@ -1,10 +1,12 @@
 /**
  * @file 行业采集配置、爆款内容与用户画像 schema 测试
- * @description 验证版位链接识别、Hashtag 规范化、行业采集配置、爆款内容采集请求、爆款内容与列表查询、用户画像与爆款规律总结对合法与非法样例的校验结果，保证前后端契约稳定。
+ * @description 验证版位链接识别、Hashtag 规范化、行业采集配置（含检索策略）、爆款内容采集请求、爆款内容与列表查询、用户画像与爆款规律总结对合法与非法样例的校验结果，保证前后端契约稳定。
  */
 import { describe, expect, it } from 'vitest'
 import {
   ALL_SOCIAL_PLACEMENTS,
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  ALL_VIDEO_ANALYSIS_ASPECTS,
   AudiencePersonaListQuerySchema,
   AudiencePersonaProfileSchema,
   CreateAudiencePersonaRequestSchema,
@@ -146,6 +148,41 @@ describe('CreateIntelTopicRequestSchema', () => {
       market: 'global',
       language: null,
       enabled: true,
+      analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
+      searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
+    })
+  })
+
+  it('自动拆解的补充维度可以为空，拒绝未知维度', () => {
+    const base = { name: 'A', keywords: ['a'] }
+    expect(
+      CreateIntelTopicRequestSchema.parse({ ...base, analysisAspects: [] }).analysisAspects,
+    ).toEqual([])
+    expect(
+      CreateIntelTopicRequestSchema.parse({ ...base, analysisAspects: ['virality', 'pacing'] })
+        .analysisAspects,
+    ).toEqual(['pacing', 'virality'])
+    expect(
+      CreateIntelTopicRequestSchema.safeParse({ ...base, analysisAspects: ['music'] }).success,
+    ).toBe(false)
+  })
+
+  it('检索策略默认全部启用，可以为空，按固定顺序去重，拒绝未知策略', () => {
+    const base = { name: 'A', keywords: ['a'] }
+    expect(
+      CreateIntelTopicRequestSchema.parse({ ...base, searchStrategies: [] }).searchStrategies,
+    ).toEqual([])
+    expect(
+      CreateIntelTopicRequestSchema.parse({
+        ...base,
+        searchStrategies: ['profile-terms', 'exclude-seen', 'profile-terms'],
+      }).searchStrategies,
+    ).toEqual(['exclude-seen', 'profile-terms'])
+    expect(
+      CreateIntelTopicRequestSchema.safeParse({ ...base, searchStrategies: ['random'] }).success,
+    ).toBe(false)
+    expect(UpdateIntelTopicRequestSchema.parse({ searchStrategies: [] })).toEqual({
+      searchStrategies: [],
     })
   })
 
@@ -195,12 +232,39 @@ describe('CreateSocialCollectionRequestSchema', () => {
     const parsed = CreateSocialCollectionRequestSchema.parse({ keywords: ['skincare'] })
     expect(parsed).toEqual({
       topicId: null,
+      profileId: null,
       keywords: ['skincare'],
       hashtags: [],
       placements: ALL_SOCIAL_PLACEMENTS,
       market: 'global',
       language: null,
+      analysisAspects: null,
+      searchStrategies: null,
     })
+  })
+
+  it('补充维度不传时为 null（取配置），传空数组时保留', () => {
+    expect(
+      CreateSocialCollectionRequestSchema.parse({ keywords: ['a'], analysisAspects: [] })
+        .analysisAspects,
+    ).toEqual([])
+  })
+
+  it('检索策略不传时为 null（取配置），传空数组时保留，拒绝未知策略', () => {
+    expect(
+      CreateSocialCollectionRequestSchema.parse({ keywords: ['a'], searchStrategies: [] })
+        .searchStrategies,
+    ).toEqual([])
+    expect(
+      CreateSocialCollectionRequestSchema.parse({
+        keywords: ['a'],
+        searchStrategies: ['rotate-angles'],
+      }).searchStrategies,
+    ).toEqual(['rotate-angles'])
+    expect(
+      CreateSocialCollectionRequestSchema.safeParse({ keywords: ['a'], searchStrategies: ['x'] })
+        .success,
+    ).toBe(false)
   })
 
   it('请求取值原样使用并去重', () => {

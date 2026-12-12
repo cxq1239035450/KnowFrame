@@ -15,6 +15,8 @@ export const KnowledgeEntryKind = {
   PERSONA: 'persona',
   /** Agent 从爆款内容采集批次归纳的爆款规律总结 */
   TREND: 'trend',
+  /** Agent 阅读企业官网生成、经人工确认的企业画像 */
+  ENTERPRISE: 'enterprise',
 } as const
 export type KnowledgeEntryKind = (typeof KnowledgeEntryKind)[keyof typeof KnowledgeEntryKind]
 
@@ -25,6 +27,8 @@ export const KnowledgeCandidateSource = {
   AUDIENCE_PERSONA: 'audience-persona',
   /** 爆款内容采集批次的爆款规律总结 */
   INTEL_SOCIAL_SUMMARY: 'intel-social-summary',
+  /** 企业画像 */
+  ENTERPRISE_PROFILE: 'enterprise-profile',
 } as const
 export type KnowledgeCandidateSource =
   (typeof KnowledgeCandidateSource)[keyof typeof KnowledgeCandidateSource]

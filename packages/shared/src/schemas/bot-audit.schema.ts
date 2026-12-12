@@ -23,8 +23,7 @@ export const ScorecardAnomalyCode = {
   /** 结论要求修改或不合格，但未列出任何具体问题 */
   MISSING_ISSUES: 'missing-issues',
 } as const
-export type ScorecardAnomalyCode =
-  (typeof ScorecardAnomalyCode)[keyof typeof ScorecardAnomalyCode]
+export type ScorecardAnomalyCode = (typeof ScorecardAnomalyCode)[keyof typeof ScorecardAnomalyCode]
 
 export interface ScorecardAnomaly {
   code: ScorecardAnomalyCode
@@ -107,7 +106,9 @@ export function auditScorecard(scorecard: Scorecard): ScorecardAnomaly[] {
     })
   }
 
-  const highIssues = scorecard.issues.filter(issue => issue.severity === ScorecardIssueSeverity.HIGH)
+  const highIssues = scorecard.issues.filter(
+    issue => issue.severity === ScorecardIssueSeverity.HIGH,
+  )
   if (scorecard.verdict === ScorecardVerdict.PASS && highIssues.length > 0) {
     anomalies.push({
       code: ScorecardAnomalyCode.VERDICT_SCORE_MISMATCH,
@@ -123,7 +124,8 @@ export function auditScorecard(scorecard: Scorecard): ScorecardAnomaly[] {
   }
 
   if (
-    (scorecard.verdict === ScorecardVerdict.REVISE || scorecard.verdict === ScorecardVerdict.FAIL) &&
+    (scorecard.verdict === ScorecardVerdict.REVISE ||
+      scorecard.verdict === ScorecardVerdict.FAIL) &&
     scorecard.issues.length === 0
   ) {
     anomalies.push({
@@ -172,7 +174,11 @@ export function classifyCandidateAudit(input: {
     }
   }
   if (!assessment) {
-    return { verdict: CandidateAuditVerdict.NORMAL_REVIEW, reasons: ['入库评估尚未完成'], anomalies }
+    return {
+      verdict: CandidateAuditVerdict.NORMAL_REVIEW,
+      reasons: ['入库评估尚未完成'],
+      anomalies,
+    }
   }
 
   if (scorecard) {
@@ -185,7 +191,9 @@ export function classifyCandidateAudit(input: {
     if (botPass && agentReject) {
       return {
         verdict: CandidateAuditVerdict.CONFLICT,
-        reasons: [`Bot 评分 ${scorecard.score}（合格），但入库评估建议驳回（${assessment.score} 分）`],
+        reasons: [
+          `Bot 评分 ${scorecard.score}（合格），但入库评估建议驳回（${assessment.score} 分）`,
+        ],
         anomalies,
       }
     }
@@ -201,7 +209,9 @@ export function classifyCandidateAudit(input: {
     if (diff >= CANDIDATE_AUDIT_CONFLICT_DIFF) {
       return {
         verdict: CandidateAuditVerdict.CONFLICT,
-        reasons: [`Bot 评分（${scorecard.score}）与入库评估（${assessment.score}）分差达 ${diff} 分`],
+        reasons: [
+          `Bot 评分（${scorecard.score}）与入库评估（${assessment.score}）分差达 ${diff} 分`,
+        ],
         anomalies,
       }
     }

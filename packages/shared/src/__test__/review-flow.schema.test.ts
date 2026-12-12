@@ -1,10 +1,12 @@
 /**
  * @file 审批与校验流程 schema 测试
- * @description 验证 bot 评分表、入库候选审批请求、视频分析结果与上传表单、采集批次请求对合法与非法样例的校验结果，保证前后端契约稳定。
+ * @description 验证 bot 评分表、入库候选审批请求、视频分析结果（含运镜与补充维度，早期结果补默认值）、上传表单与按链接分析请求（补充维度）、分析列表查询、采集批次请求对合法与非法样例的校验结果，保证前后端契约稳定。
  */
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_VIDEO_ANALYSIS_ASPECTS,
   CreateIntelCollectionRequestSchema,
+  CreateVideoAnalysisLinkRequestSchema,
   CreateVideoAnalysisRequestSchema,
   DecideKnowledgeCandidateRequestSchema,
   INTEL_MAX_KEYWORDS,
@@ -18,6 +20,8 @@ import {
   VIDEO_ANALYSIS_TAG_MAX_LENGTH,
   VIDEO_ANALYSIS_TAGS_MAX,
   VIDEO_ANALYSIS_TAGS_MIN,
+  VIDEO_ANALYSIS_MAX_SOCIAL_IDS,
+  VideoAnalysisListQuerySchema,
   VideoAnalysisResultSchema,
 } from '../index'
 
@@ -149,8 +153,37 @@ describe('VideoAnalysisResultSchema', () => {
     risks: [],
   }
 
-  it('接受合法分析结果', () => {
-    expect(VideoAnalysisResultSchema.parse(result)).toEqual(result)
+  const cameraWork = {
+    summary: '以特写为主，推镜突出质感',
+    shooting: '稳定器手持',
+    techniques: [{ name: '推', usage: '第 0–2 秒推近嘴唇，突出颜色' }],
+  }
+  const aspects = [
+    { aspect: 'pacing', prominence: 'high', summary: '2 秒一切', points: ['信息密度高'] },
+  ]
+
+  it('接受带运镜与补充维度的分析结果', () => {
+    const full = { ...result, cameraWork, aspects }
+    expect(VideoAnalysisResultSchema.parse(full)).toEqual(full)
+  })
+
+  it('早期结果没有运镜与补充维度时补为 null 与空数组', () => {
+    expect(VideoAnalysisResultSchema.parse(result)).toEqual({
+      ...result,
+      cameraWork: null,
+      aspects: [],
+    })
+  })
+
+  it('拒绝未知的补充维度与突出程度', () => {
+    const unknownAspect = [{ ...aspects[0], aspect: 'music' }]
+    expect(VideoAnalysisResultSchema.safeParse({ ...result, aspects: unknownAspect }).success).toBe(
+      false,
+    )
+    const unknownProminence = [{ ...aspects[0], prominence: 'extreme' }]
+    expect(
+      VideoAnalysisResultSchema.safeParse({ ...result, aspects: unknownProminence }).success,
+    ).toBe(false)
   })
 
   it('接受没有出现产品的结果', () => {
@@ -183,10 +216,23 @@ describe('VideoAnalysisResultSchema', () => {
 })
 
 describe('CreateVideoAnalysisRequestSchema', () => {
-  it('把表单空字符串视为未填写', () => {
+  it('把表单空字符串视为未填写，不传补充维度时全部分析', () => {
     expect(CreateVideoAnalysisRequestSchema.parse({ title: '', sourceUrl: ' ', note: '' })).toEqual(
-      { title: undefined, sourceUrl: undefined, note: undefined },
+      {
+        title: undefined,
+        sourceUrl: undefined,
+        note: undefined,
+        aspects: ALL_VIDEO_ANALYSIS_ASPECTS,
+      },
     )
+  })
+
+  it('补充维度逗号分隔，按固定顺序；空字符串表示不分析补充维度', () => {
+    expect(CreateVideoAnalysisRequestSchema.parse({ aspects: 'virality, pacing' }).aspects).toEqual(
+      ['pacing', 'virality'],
+    )
+    expect(CreateVideoAnalysisRequestSchema.parse({ aspects: '' }).aspects).toEqual([])
+    expect(CreateVideoAnalysisRequestSchema.safeParse({ aspects: 'music' }).success).toBe(false)
   })
 
   it('拒绝非法来源链接', () => {
@@ -196,11 +242,46 @@ describe('CreateVideoAnalysisRequestSchema', () => {
   })
 })
 
+describe('CreateVideoAnalysisLinkRequestSchema', () => {
+  it('默认全部补充维度，只接受 http(s) 链接', () => {
+    expect(
+      CreateVideoAnalysisLinkRequestSchema.parse({ url: 'https://www.tiktok.com/@a/video/1' }),
+    ).toMatchObject({ aspects: ALL_VIDEO_ANALYSIS_ASPECTS })
+    expect(CreateVideoAnalysisLinkRequestSchema.safeParse({ url: 'ftp://a.com/v' }).success).toBe(
+      false,
+    )
+    expect(
+      CreateVideoAnalysisLinkRequestSchema.safeParse({
+        url: 'https://a.com/v',
+        socialVideoId: 'not-uuid',
+      }).success,
+    ).toBe(false)
+  })
+})
+
+describe('VideoAnalysisListQuerySchema', () => {
+  const ID = '6f1c1d36-9f43-4a8e-9a53-0b1d5c7a1e01'
+
+  it('爆款内容 id 逗号分隔，可按来源过滤', () => {
+    expect(
+      VideoAnalysisListQuerySchema.parse({ socialVideoIds: `${ID}, ${ID}`, origin: 'social' }),
+    ).toMatchObject({ socialVideoIds: [ID, ID], origin: 'social' })
+  })
+
+  it('拒绝非法 id、超出数量上限与未知来源', () => {
+    expect(VideoAnalysisListQuerySchema.safeParse({ socialVideoIds: 'x' }).success).toBe(false)
+    const many = Array.from({ length: VIDEO_ANALYSIS_MAX_SOCIAL_IDS + 1 }, () => ID).join(',')
+    expect(VideoAnalysisListQuerySchema.safeParse({ socialVideoIds: many }).success).toBe(false)
+    expect(VideoAnalysisListQuerySchema.safeParse({ origin: 'ftp' }).success).toBe(false)
+  })
+})
+
 describe('CreateIntelCollectionRequestSchema', () => {
   it('关键词去重', () => {
     expect(CreateIntelCollectionRequestSchema.parse({ keywords: ['口红', ' 口红 '] })).toEqual({
       keywords: ['口红'],
       topicId: null,
+      profileId: null,
       market: 'global',
       language: null,
     })
