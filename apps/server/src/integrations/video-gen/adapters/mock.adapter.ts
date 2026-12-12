@@ -1,14 +1,39 @@
 /**
  * @file 视频生成 mock 适配器
- * @description 返回占位视频数据，用于本地跑通制作流程。
+ * @description 确定性返回任务与占位 MP4 文件头供离线状态测试，快照与 ComfyUI 一致只在开启声音时记录 audio；生产付费素材入口在 mock 配置下关闭。
  */
-import type { GenerateShotInput, GenerateShotResult, VideoGenPort } from '../video-gen.port'
+import { VideoClipStatus } from '@knowframe/shared'
+import {
+  VideoGenRequestSchema,
+  type VideoGenInput,
+  type VideoGenPort,
+  type VideoGenRequest,
+  type VideoGenStatus,
+} from '../video-gen.port'
 
 export class MockVideoGenAdapter implements VideoGenPort {
-  async generateShot(input: GenerateShotInput): Promise<GenerateShotResult> {
-    return {
-      video: Buffer.from(`MOCK-VIDEO:${input.durationSec}s:${input.description}`, 'utf8'),
-      format: 'mp4',
-    }
+  readonly engine = { id: 'mock', label: '模拟镜头生成' }
+  readonly defaults = null
+  prepare(input: VideoGenInput): VideoGenRequest {
+    const { audio, ...rest } = input
+    return VideoGenRequestSchema.parse({
+      ...rest,
+      ...(audio === true ? { audio: true } : {}),
+      provider: 'mock',
+      endpoint: 'mock',
+      workflowVersion: 'mock-v1',
+    })
+  }
+  async submit(_request: VideoGenRequest, requestId: string): Promise<string> {
+    return requestId
+  }
+  async findSubmission(_request: VideoGenRequest, requestId: string): Promise<string | null> {
+    return requestId
+  }
+  async getStatus(): Promise<VideoGenStatus> {
+    return { status: VideoClipStatus.GENERATED }
+  }
+  async getResult(): Promise<Buffer> {
+    return Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(12)])
   }
 }
