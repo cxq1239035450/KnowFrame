@@ -1,6 +1,6 @@
 /**
  * @file Vite 配置
- * @description 配置 React 插件、@ 路径别名，以及开发环境把 /api 代理到 NestJS 后端。
+ * @description 配置 React 插件、@ 路径别名、IPv4 局域网访问，以及开发环境把 /api 与客户端来源转发到 NestJS 后端。
  */
 import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
@@ -12,8 +12,8 @@ export default defineConfig({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   server: {
-    // Windows 上 localhost 可能只绑定 ::1，部分浏览器只走 IPv4，固定 IPv4 避免连接被拒
-    host: '127.0.0.1',
+    // 监听所有 IPv4 网卡，支持本机和局域网访问，同时避免 localhost 绑定到 ::1
+    host: '0.0.0.0',
     // 代理同样固定 IPv4：本机 ::1 回环连接会被拒绝（EACCES），用 localhost 会先尝试 ::1
     port: 5180,
     strictPort: true,
@@ -21,6 +21,8 @@ export default defineConfig({
       '/api': {
         target: process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:3100',
         changeOrigin: true,
+        // 服务端需要区分本机开发者和通过开发代理访问的局域网用户。
+        xfwd: true,
       },
     },
   },
