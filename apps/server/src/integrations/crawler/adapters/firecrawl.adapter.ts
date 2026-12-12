@@ -3,9 +3,16 @@
  * @description 调用 Firecrawl v2 search 接口按关键词搜索网页并抓取正文（markdown），转换为项目自己的 CrawledDocument；负责超时控制、错误转换为 IntegrationError 与返回数据的 Zod 校验。
  */
 import { Logger } from '@nestjs/common'
-import { IntelSourceType } from '@knowframe/shared'
 import { z } from 'zod'
 import { describeNetworkError, IntegrationError } from '../../integration.error'
+import {
+  isTimeoutError,
+  metadataString,
+  PUBLISHED_TIME_KEYS,
+  QUERY_SUFFIX,
+  SITE_NAME_KEYS,
+  toIsoOrNull,
+} from '../crawl-metadata'
 import type { CrawlRequest, CrawledDocument, CrawlerPort } from '../crawler.port'
 
 export interface FirecrawlAdapterOptions {
@@ -18,21 +25,6 @@ export interface FirecrawlAdapterOptions {
 }
 
 const CAPABILITY = 'crawler'
-
-/** 按来源类型追加检索词，让同一关键词分别命中行业、竞品与参考内容 */
-const QUERY_SUFFIX: Record<IntelSourceType, string> = {
-  [IntelSourceType.INDUSTRY]: '行业动态',
-  [IntelSourceType.COMPETITOR]: '竞品 评测',
-  [IntelSourceType.REFERENCE]: '宣传片 案例',
-}
-
-const PUBLISHED_TIME_KEYS = [
-  'publishedTime',
-  'article:published_time',
-  'og:article:published_time',
-  'datePublished',
-]
-const SITE_NAME_KEYS = ['ogSiteName', 'og:site_name']
 
 const SearchResultSchema = z.object({
   url: z.url(),
@@ -50,31 +42,6 @@ const SearchResponseSchema = z.object({
   error: z.string().optional(),
   warning: z.string().optional(),
 })
-
-function metadataString(metadata: SearchResult['metadata'], keys: string[]): string | undefined {
-  for (const key of keys) {
-    const value = metadata?.[key]
-    const first = Array.isArray(value) ? value[0] : value
-    if (typeof first === 'string' && first.trim()) return first.trim()
-  }
-  return undefined
-}
-
-/** fetch 超时抛出的是 DOMException，跨 realm 时 instanceof Error 不成立，按 name 判断 */
-function errorName(error: unknown): string | undefined {
-  return typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    typeof error.name === 'string'
-    ? error.name
-    : undefined
-}
-
-function toIsoOrNull(value: string | undefined): string | null {
-  if (!value) return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : new Date(time).toISOString()
-}
 
 export class FirecrawlCrawlerAdapter implements CrawlerPort {
   private readonly logger = new Logger(FirecrawlCrawlerAdapter.name)
@@ -137,10 +104,9 @@ export class FirecrawlCrawlerAdapter implements CrawlerPort {
         signal: AbortSignal.timeout(this.options.timeoutMs),
       })
     } catch (error) {
-      const message =
-        errorName(error) === 'TimeoutError'
-          ? `Firecrawl 请求超时（${this.options.timeoutMs}ms）`
-          : `无法连接 Firecrawl：${describeNetworkError(error)}`
+      const message = isTimeoutError(error)
+        ? `Firecrawl 请求超时（${this.options.timeoutMs}ms）`
+        : `无法连接 Firecrawl：${describeNetworkError(error)}`
       throw new IntegrationError(CAPABILITY, message, true, { cause: error })
     }
 
