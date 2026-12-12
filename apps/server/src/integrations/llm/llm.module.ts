@@ -23,7 +23,9 @@ import { OpenAiCompatibleLlmAdapter } from './adapters/openai-compatible.adapter
             const apiUrl = config.get('LLM_API_URL', { infer: true })
             const chatModel = config.get('LLM_CHAT_MODEL', { infer: true })
             if (!apiUrl || !chatModel) {
-              throw new Error('LLM_PROVIDER=openai-compatible 时必须配置 LLM_API_URL 与 LLM_CHAT_MODEL')
+              throw new Error(
+                'LLM_PROVIDER=openai-compatible 时必须配置 LLM_API_URL 与 LLM_CHAT_MODEL',
+              )
             }
             return new OpenAiCompatibleLlmAdapter({
               apiUrl,

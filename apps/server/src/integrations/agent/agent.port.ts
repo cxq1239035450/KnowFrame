@@ -1,6 +1,6 @@
 /**
  * @file Agent 能力接口
- * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估与首页助手问答等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
+ * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答、企业画像生成、产品三视图设定图生成等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
  */
 import type { IntelSourceType, KnowledgeAssessmentRecommendation } from '@knowframe/shared'
 import type { EngineInfo, ImageAsset } from '../integration.types'
@@ -51,6 +51,10 @@ export const AgentCapability = {
   INTEL_SOCIAL_SUMMARY: 'intel-social-summary',
   /** 首页助手：依据看板数据与知识库回答用户问题 */
   ASSISTANT_CHAT: 'assistant-chat',
+  /** 阅读企业官网生成企业画像 */
+  ENTERPRISE_PROFILE: 'enterprise-profile',
+  /** 生成产品三视图设定图（一张图内画出正、侧、背面） */
+  PRODUCT_VIEWS: 'product-views',
 } as const
 export type AgentCapability = (typeof AgentCapability)[keyof typeof AgentCapability]
 
@@ -128,6 +132,27 @@ export interface AssessKnowledgeResult {
   durationMs: number
 }
 
+export interface GenerateProductViewsInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  /** 产品文字说明（用户文案与 Agent 对参考图片的描述） */
+  productDescription: string
+  /** 用户上传的产品参考图片 */
+  productImage?: ImageAsset
+  /** 当前选用的设定图；有修改意见时表示在这张图的基础上调整 */
+  previousSheet?: ImageAsset
+  /** 人工给出的修改意见 */
+  note?: string
+  timeoutMs: number
+}
+
+export interface GenerateProductViewsResult {
+  /** 三视图设定图：同一张横向画布上从左到右画出正面、侧面、背面 */
+  image: ImageAsset
+  engine: string
+  durationMs: number
+}
+
 export interface AgentPort {
   /** 当前使用的 Agent 服务 */
   readonly engine: EngineInfo
@@ -151,4 +176,8 @@ export interface AgentPort {
   summarizeSocialTrends(input: StructuredTaskInput): Promise<StructuredOutputResult>
   /** 首页助手多步工具循环中的一步：依据提示词中的业务上下文与之前步骤的工具结果，给出回答或要调用的工具（自身只读，不联网、不改文件；工具由后端执行），返回符合 outputSchema 的结果 */
   answerAssistant(input: StructuredTaskInput): Promise<StructuredOutputResult>
+  /** 联网阅读企业官网（产品、应用、案例等页面），返回符合 outputSchema 的企业画像 */
+  profileEnterprise(input: StructuredTaskInput): Promise<StructuredOutputResult>
+  /** 依据产品图片与说明生成一张白底三视图设定图（正面、侧面、背面画在同一张图上） */
+  generateProductViews(input: GenerateProductViewsInput): Promise<GenerateProductViewsResult>
 }

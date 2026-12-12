@@ -1,12 +1,13 @@
 /**
  * @file mock 适配器测试
- * @description 验证 mock 适配器的确定性与关键约束（向量维度与单位长度、采集结果含重复内容、脚本草稿确定性、画面代码写出目标文件、爆款内容、分版位用户画像与爆款规律总结按 JSON Schema 中的 enum 生成合法输出，模拟发布的幂等、失败比例与随时间增长的视频数据等）。
+ * @description 验证 mock 适配器的确定性与关键约束（向量维度与单位长度、采集结果含重复内容、脚本草稿确定性、画面代码写出目标文件、爆款内容、分版位用户画像与爆款规律总结按 JSON Schema 中的 enum 生成合法输出、企业画像输出合法且确定、脚本镜头不带视角与三视图设定图生成确定的 PNG，模拟发布的幂等、失败比例与随时间增长的视频数据等）。
  */
 import { readFile, mkdtemp, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   ALL_SOCIAL_PLACEMENTS,
+  EnterpriseProfileContentSchema,
   IntelSourceType,
   isSocialPlacementUrl,
   isSocialPlatformUrl,
@@ -18,6 +19,7 @@ import {
   type PublishPlacement,
   type PublishPlatform,
 } from '@knowframe/shared'
+import { sniffImage } from '@utils/image.util'
 import { MockAgentAdapter } from '../agent/adapters/mock.adapter'
 import { MockCrawlerAdapter } from '../crawler/adapters/mock.adapter'
 import { MockLlmAdapter, hashingEmbedding } from '../llm/adapters/mock.adapter'
@@ -186,6 +188,40 @@ describe('MockAgentAdapter', () => {
     const parsed = SocialTrendSummaryAgentSchema.parse(result.output)
     expect(parsed.evidence.map(e => e.url)).toEqual(urls)
     expect(parsed.placementNotes.map(n => n.placement)).toEqual([SocialPlacement.TIKTOK_FEED])
+  })
+
+  it('profileEnterprise 取提示词中的官网作为依据，输出合法的企业画像', async () => {
+    const result = await new MockAgentAdapter().profileEnterprise({
+      idempotencyKey: 'k',
+      prompt: '请阅读官网\n官网：https://dqsvalve.com/\n生成画像',
+      outputSchema: {},
+      timeoutMs: 1_000,
+    })
+    const parsed = EnterpriseProfileContentSchema.parse(result.output)
+    expect(parsed.name).toContain('dqsvalve.com')
+    expect(parsed.evidence.map(e => e.url)).toEqual(['https://dqsvalve.com/'])
+  })
+
+  it('脚本草稿的镜头不再指定视角', async () => {
+    const { draft } = await new MockAgentAdapter().draftVideoScript(scriptInput('设定图'))
+    const shots = draft.shots as Array<Record<string, unknown>>
+    expect(shots.length).toBeGreaterThan(0)
+    expect(shots.every(shot => !('view' in shot))).toBe(true)
+  })
+
+  it('generateProductViews 生成一张确定性的纯色 PNG 设定图，随产品说明与修改意见变化', async () => {
+    const agent = new MockAgentAdapter()
+    const input = { idempotencyKey: 'k', productDescription: '耳机', timeoutMs: 1_000 }
+    const a = await agent.generateProductViews(input)
+    const b = await agent.generateProductViews(input)
+    expect(a).toEqual(b)
+    expect(a.engine).toBe('mock')
+    expect(a.image.extension).toBe('png')
+    expect(sniffImage(a.image.bytes)?.extension).toBe('png')
+    const other = await agent.generateProductViews({ ...input, productDescription: '音箱' })
+    expect(other.image.bytes.equals(a.image.bytes)).toBe(false)
+    const noted = await agent.generateProductViews({ ...input, note: '更亮' })
+    expect(noted.image.bytes.equals(a.image.bytes)).toBe(false)
   })
 })
 

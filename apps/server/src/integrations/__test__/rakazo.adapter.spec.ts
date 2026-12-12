@@ -131,7 +131,7 @@ describe('RakazoReviewerAdapter', () => {
     })
     const adapter = createAdapter()
 
-    const { scorecard } = await adapter.review(reviewInput())
+    const { scorecard } = await adapter.review(reviewInput({ guidance: '逐条说明补充建议' }))
 
     expect(ScorecardSchema.parse(scorecard)).toEqual(scorecard)
     expect(scorecard).toMatchObject({
@@ -149,6 +149,8 @@ describe('RakazoReviewerAdapter', () => {
     const body = calls[0]!.body as { bot: string; input: string }
     expect(body.bot).toBe('KnowFrame 情报校验')
     expect(body.input).toContain('## 资料 1')
+    expect(body.input.split('\n<待审材料>\n')[0]).toContain('逐条说明补充建议')
+    expect(body.input.split('\n<待审材料>\n')[1]).toContain('## 资料 1')
     expect(body.input).toContain('"relevance"')
     expect(body).not.toHaveProperty('callback_url')
   })

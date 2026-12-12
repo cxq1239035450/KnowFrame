@@ -1,11 +1,12 @@
 /**
  * @file Agent mock 适配器
- * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、分镜三个维度与 11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）。用于本地开发与测试。
+ * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本定向修改和完整草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）；企业画像取提示词中的官网生成固定的工业设备企业画像；产品三视图设定图生成一张确定性的横向纯色占位 PNG。用于本地开发与测试。
  */
 import { createHash } from 'crypto'
 import { mkdir, writeFile } from 'fs/promises'
 import { dirname } from 'path'
 import {
+  AspectProminence,
   AssistantActionType,
   detectSocialPlacement,
   IntelSourceType,
@@ -16,7 +17,8 @@ import {
   SocialPlatform,
   SocialVideoSource,
 } from '@knowframe/shared'
-import type { EngineInfo } from '../../integration.types'
+import { encodeSolidPng } from '@utils/image.util'
+import type { EngineInfo, ImageAsset } from '../../integration.types'
 import { planMockToolCalls } from '../../mock-tool-planner'
 import type {
   AgentCapability,
@@ -29,6 +31,8 @@ import type {
   CollectIntelResult,
   DraftVideoScriptInput,
   DraftVideoScriptResult,
+  GenerateProductViewsInput,
+  GenerateProductViewsResult,
   StructuredOutputResult,
   StructuredTaskInput,
 } from '../agent.port'
@@ -153,6 +157,27 @@ export class MockAgentAdapter implements AgentPort {
 
   async draftVideoScript(input: DraftVideoScriptInput): Promise<DraftVideoScriptResult> {
     const digest = digestOf(input.prompt)
+    // 定向任务只模拟被选中的镜头，其他全局字段用 null 指示沿用原稿。
+    for (const field of ['captions', 'visuals'] as const) {
+      const selected = schemaNodeAt(input.outputSchema, ['properties', field, 'properties'])
+      if (!selected) continue
+      const script = field === 'captions'
+      const changes = Object.fromEntries(
+        Object.keys(selected).map(ref => [
+          ref,
+          script
+            ? `模拟字幕 ${ref}（${digest}）`
+            : `模拟运镜 ${ref}：从中景慢推至特写（${digest}）`,
+        ]),
+      )
+      return {
+        draft: script
+          ? { title: null, script: null, publishCopy: null, captions: changes }
+          : { videoPrompt: null, negativePrompt: null, visuals: changes },
+        engine: this.engine.id,
+        durationMs: 0,
+      }
+    }
     // 分段时长由调用方按设定时长规范化，这里只给出相对顺序
     return {
       draft: {
@@ -160,7 +185,12 @@ export class MockAgentAdapter implements AgentPort {
         imageDescription: input.image ? `参考图片（${input.image.extension}）` : '',
         script: `0–1 秒：开场钩子\n1–2 秒：核心卖点\n2–3 秒：行动引导（${digest}）`,
         shots: [
-          { startSec: 0, endSec: 1, visual: '主体特写，镜头缓慢推进', caption: '开场钩子' },
+          {
+            startSec: 0,
+            endSec: 1,
+            visual: '主体特写，镜头缓慢推进',
+            caption: '开场钩子',
+          },
           { startSec: 1, endSec: 2, visual: '展示核心卖点', caption: '核心卖点' },
           { startSec: 2, endSec: 3, visual: '品牌收尾画面', caption: '立即了解' },
         ],
@@ -199,8 +229,17 @@ export class MockAgentAdapter implements AgentPort {
     return { documents, engine: this.engine.id, durationMs: 0 }
   }
 
+  /** 补充维度取自 schema 中 aspect 的 enum（即分析时选择的维度），突出程度按顺序轮换 */
   async analyzeVideo(input: AnalyzeVideoInput): Promise<StructuredOutputResult> {
     const digest = digestOf(input.prompt)
+    const aspectPath = ['properties', 'aspects', 'items', 'properties', 'aspect']
+    const prominences = [AspectProminence.HIGH, AspectProminence.MEDIUM, AspectProminence.LOW]
+    const aspects = schemaEnumAt(input.outputSchema, aspectPath).map((aspect, index) => ({
+      aspect,
+      prominence: prominences[index % prominences.length],
+      summary: `模拟 ${aspect} 维度分析（${digest}）`,
+      points: [`${aspect} 要点一`, `${aspect} 要点二`],
+    }))
     return {
       output: {
         summary: `模拟分析 ${digest}：共查看 ${input.frames.length} 张关键帧`,
@@ -224,6 +263,15 @@ export class MockAgentAdapter implements AgentPort {
           copywriting: '短句口播，先问后答（根据字幕推断）',
           callToAction: '关注账号了解更多',
         },
+        cameraWork: {
+          summary: '以固定机位为主，卖点段落用缓推特写强调产品',
+          shooting: '手机竖屏拍摄，固定机位配合手持特写',
+          techniques: [
+            { name: '固定机位', usage: '开场与结尾的人物镜头，保证口播稳定' },
+            { name: '推镜', usage: '卖点段落从中景推到产品特写，引导视线' },
+          ],
+        },
+        aspects,
         storyboard: {
           shots: [
             {
@@ -412,7 +460,10 @@ export class MockAgentAdapter implements AgentPort {
       return {
         output: {
           reply: '',
-          toolCalls: planned.map(call => ({ name: call.name, arguments: JSON.stringify(call.args) })),
+          toolCalls: planned.map(call => ({
+            name: call.name,
+            arguments: JSON.stringify(call.args),
+          })),
           actions: [],
         },
         engine: this.engine.id,
@@ -439,6 +490,50 @@ export class MockAgentAdapter implements AgentPort {
         actions: section
           ? [{ type: AssistantActionType.NAVIGATE, section, label: '查看相关页面' }]
           : [],
+      },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  /** 一张横向的纯色占位 PNG（模拟三视图设定图），颜色由产品说明与修改意见的哈希决定 */
+  async generateProductViews(
+    input: GenerateProductViewsInput,
+  ): Promise<GenerateProductViewsResult> {
+    const digest = digestOf(`${input.productDescription}|${input.note ?? ''}`)
+    const rgb = [0, 2, 4].map(offset => parseInt(digest.slice(offset, offset + 2), 16)) as [
+      number,
+      number,
+      number,
+    ]
+    const image: ImageAsset = { bytes: encodeSolidPng(192, 64, rgb), extension: 'png' }
+    return { image, engine: this.engine.id, durationMs: 0 }
+  }
+
+  /** 官网取自提示词中的“官网：”一行，依据为官网首页；置信度固定为 low */
+  async profileEnterprise(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    const digest = digestOf(input.prompt)
+    const website = /^官网：(\S+)$/m.exec(input.prompt)?.[1] ?? 'https://example.com/'
+    const host = URL.canParse(website) ? new URL(website).hostname : 'example.com'
+    return {
+      output: {
+        name: `模拟企业（${host}）`,
+        summary: `mock Agent 根据官网生成的企业画像（${digest}）：工业设备制造商`,
+        industry: '工业设备制造',
+        products: [
+          { name: '模拟控制阀', category: '控制阀', description: '用于流量与压力调节' },
+          { name: '模拟闸阀', category: '闸阀', description: '用于管线切断' },
+        ],
+        applications: ['油气', '化工'],
+        targetCustomers: ['工程公司采购', '工厂设备负责人'],
+        sellingPoints: ['按项目要求选型与测试'],
+        markets: ['全球'],
+        keywords: ['control valve', 'gate valve', 'industrial valve', '阀门'],
+        hashtags: ['#valve', '#industrialvalve'],
+        wantedContent: ['工厂生产与质检过程', '产品剖面与工作原理演示'],
+        excludedContent: ['家装水管 DIY'],
+        confidence: PersonaConfidence.LOW,
+        evidence: [{ url: website, note: '模拟依据：官网首页' }],
       },
       engine: this.engine.id,
       durationMs: 0,

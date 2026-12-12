@@ -4,17 +4,18 @@
 
 ## 能力清单
 
-| 能力     | 目录         | 注入 token       | 使用方                                 | 用途                                                                                                      | 当前适配器                          | 后续可接入             |
-| -------- | ------------ | ---------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------- |
-| Agent    | `agent/`     | `AGENT_PORT`     | intel、knowledge、video、home          | 短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答（每项能力可选 agy / codex） | mock、mastra                        | 其他 Agent 框架        |
-| bot 校验 | `reviewer/`  | `REVIEWER_PORT`  | intel、video                           | 校验采集结果、视频分析与视频脚本，生成结构化评分表                                                        | mock、rakazo                        | 其他 bot 平台          |
-| 大模型   | `llm/`       | `LLM_PORT`       | knowledge、home                        | 向量化（入库与检索）；首页助手 `ASSISTANT_DRIVER=llm` 时的原生工具调用对话 `chatWithTools`；`generateText` 当前没有调用方。接入真实向量模型见 `modules/knowledge/README.md` | mock、openai-compatible             | 各类大模型 API         |
-| 采集     | `crawler/`   | `CRAWLER_PORT`   | intel                                  | 网页与平台内容采集                                                                                        | mock、firecrawl                     | 其他爬虫服务、平台 API |
-| 配音     | `tts/`       | `TTS_PORT`       | 无（当前没有调用方，保留）             | 文本转语音                                                                                                | mock                                | TTS 服务               |
-| 视频生成 | `video-gen/` | `VIDEO_GEN_PORT` | 无（当前没有调用方，保留）             | 镜头生成                                                                                                  | mock                                | 视频生成模型           |
-| 存储     | `storage/`   | `STORAGE_PORT`   | video                                  | 媒体与附件存储                                                                                            | mock（进程内存）、local（本地磁盘） | MinIO / S3             |
-| Wiki     | `wiki/`      | `WIKI_PORT`      | knowledge                              | 归档作品发布为 Wiki 页面（当前没有调用方，保留；页面读取接口也暂无调用方）                                | mock、wikijs                        | 其他 Wiki 系统         |
-| 发布     | `publisher/` | `PUBLISHER_PORT` | video                                  | 成片发布到社媒平台（幂等键为队列 jobId）、读取已发布视频的累计数据                                        | mock（模拟上传耗时、确定性失败与随时间增长的数据） | 各平台开放 API         |
+| 能力     | 目录              | 注入 token            | 使用方                                    | 用途                                                                                                                                                                        | 当前适配器                                         | 后续可接入             |
+| -------- | ----------------- | --------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------- |
+| Agent    | `agent/`          | `AGENT_PORT`          | intel、knowledge、video、home、enterprise | 短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答、企业画像生成（每项能力可选 agy / codex）       | mock、mastra                                       | 其他 Agent 框架        |
+| bot 校验 | `reviewer/`       | `REVIEWER_PORT`       | intel、video                              | 校验采集结果、视频分析与视频脚本，生成结构化评分表                                                                                                                          | mock、rakazo                                       | 其他 bot 平台          |
+| 大模型   | `llm/`            | `LLM_PORT`            | knowledge、home                           | 向量化（入库与检索）；首页助手 `ASSISTANT_DRIVER=llm` 时的原生工具调用对话 `chatWithTools`；`generateText` 当前没有调用方。接入真实向量模型见 `modules/knowledge/README.md` | mock、openai-compatible                            | 各类大模型 API         |
+| 采集     | `crawler/`        | `CRAWLER_PORT`        | intel                                     | 网页与平台内容采集                                                                                                                                                          | mock、firecrawl、crawler-hub                       | 其他爬虫服务、平台 API |
+| 配音     | `tts/`            | `TTS_PORT`            | 无（当前没有调用方，保留）                | 文本转语音                                                                                                                                                                  | mock                                               | TTS 服务               |
+| 视频生成 | `video-gen/`      | `VIDEO_GEN_PORT`      | video                                     | 镜头生成                                                                                                                                                                    | mock、comfyui                                               | 视频生成模型           |
+| 存储     | `storage/`        | `STORAGE_PORT`        | video                                     | 媒体与附件存储                                                                                                                                                              | mock（进程内存）、local（本地磁盘）、oss（阿里云私有对象）                | MinIO / S3             |
+| Wiki     | `wiki/`           | `WIKI_PORT`           | knowledge                                 | 归档作品发布为 Wiki 页面（当前没有调用方，保留；页面读取接口也暂无调用方）                                                                                                  | mock、wikijs                                       | 其他 Wiki 系统         |
+| 发布     | `publisher/`      | `PUBLISHER_PORT`      | video                                     | 成片发布到社媒平台（幂等键为队列 jobId）、读取已发布视频的累计数据                                                                                                          | mock（模拟上传耗时、确定性失败与随时间增长的数据） | 各平台开放 API         |
+| 视频下载 | `video-download/` | `VIDEO_DOWNLOAD_PORT` | video                                     | 按视频页链接下载视频文件（按链接分析、爆款内容自动拆解）                                                                                                                    | mock（内置 3 秒两镜头样例视频）、ytdlp             | 平台开放 API、下载服务 |
 
 ## 已接入的真实服务
 
@@ -23,22 +24,27 @@
 - 配置：`AGENT_PROVIDER=mastra`、`MASTRA_API_URL`（必填，`mastra dev` 默认 `http://localhost:4111`）、`MASTRA_API_KEY`（Mastra 开启鉴权时填写，作为 Bearer token 发送）、`MASTRA_AGY_WORKFLOW_ID`（默认 `agy-task`）、`MASTRA_CODEX_WORKFLOW_ID`（默认 `codex-task`）、`MASTRA_ENGINE`、各能力的 `MASTRA_*_ENGINE`、`MASTRA_REQUEST_TIMEOUT_MS`、`MASTRA_POLL_INTERVAL_MS`。
 - 引擎（CLI）按能力选择：`MASTRA_ENGINE=agy|codex`（默认 `agy`）为默认值，下列变量可单独覆盖，留空沿用默认值。`engineOf(能力)` 返回 `{ id: 'agy'|'codex', label: 'Mastra（<workflow> → <cli>）' }`；`engine` 为 `{ id: 'mastra' }`，label 展示默认引擎。
 
-  | 能力                                  | 覆盖变量                          | 调用方式                                                                                                                                                                                                                                                                                                                   |
-  | ------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | 短视频脚本 `video-script`             | `MASTRA_VIDEO_SCRIPT_ENGINE`      | `outputFormat: 'json'` + 调用方给出的 JSON Schema，可带一张参考图片                                                                                                                                                                                                                                                        |
-  | Remotion 画面代码 `video-composition` | `MASTRA_VIDEO_COMPOSITION_ENGINE` | `mode: 'accept-edits'`、`cwd` 为 Remotion 项目目录；运行成功后检查目标文件存在                                                                                                                                                                                                                                             |
-  | 情报采集 `intel-collect`              | `MASTRA_INTEL_ENGINE`             | `mode: 'plan'`（只读）、`webSearch: true`、`outputFormat: 'json'` + `{ documents: [{ url, sourceName, title, content, sourceType, publishedAt }] }`（`maxItems` 条）；逐篇 Zod 校验（url 必须是 http(s)，`publishedAt` 统一转 ISO 8601，无法解析为 null），不合格的丢弃并记录警告，全部不合格时报错，结果截断到 `maxItems` |
-  | 爆款内容采集 `intel-social`           | `MASTRA_INTEL_SOCIAL_ENGINE`      | `mode: 'plan'`（只读）、`webSearch: true`、`outputFormat: 'json'` + 调用方给出的 JSON Schema；返回未经业务校验的对象，由情报模块逐条校验（平台域名、互动数据只接受整数） |
-  | 用户画像推断 `audience-persona`       | `MASTRA_PERSONA_ENGINE`           | `mode: 'plan'`（只读）、`webSearch: true`（可打开给定视频链接查看更多评论）、`outputFormat: 'json'` + 调用方给出的 JSON Schema；返回未经业务校验的对象 |
-  | 爆款规律总结 `intel-social-summary`   | `MASTRA_INTEL_SUMMARY_ENGINE`     | `summarizeSocialTrends`：同用户画像推断（只读、`webSearch: true`、调用方给出的 JSON Schema）；返回未经业务校验的对象，由情报模块规范化 |
-  | 视频分析 `video-analysis`             | `MASTRA_VIDEO_ANALYSIS_ENGINE`    | `mode: 'plan'`、`outputFormat: 'json'` + 调用方给出的 JSON Schema；关键帧写为 `frame-01.<ext>`…，按时间顺序在提示词中列出；返回未经业务校验的对象                                                                                                                                                                          |
-  | 首页助手 `assistant-chat`             | `MASTRA_ASSISTANT_ENGINE`         | `answerAssistant`（首页助手多步工具循环中的一步，幂等键 `<jobId>-step-<步数>`）：`mode: 'plan'`（只读）、不联网、`outputFormat: 'json'` + 调用方给出的 JSON Schema（`{ reply, toolCalls: [{ name, arguments }], actions }`，可调用的工具名在 `toolCalls.items.properties.name.enum` 中，`maxItems: 0` 表示本步不能再调用工具）；Agent 只给出要调用的工具，由后端执行并把结果写入下一步提示词；返回未经业务校验的对象，由首页模块规范化。mock 按问题关键词确定性地选择工具（与 llm mock 共用 `mock-tool-planner.ts`），工具用完后返回确定性的回答与一个跳转建议 |
-| 入库评估 `knowledge-assess`           | `MASTRA_KNOWLEDGE_ASSESS_ENGINE`  | `mode: 'plan'`、`outputFormat: 'json'` + `{ recommendation: accept                                                                                                                                                                                                                                                         | reject, score: 0–100 整数, reasons: 1–10 条, suggestedTitle: string | null }`，Zod 校验（空标题视为 null） |
+  | 能力                                  | 覆盖变量                           | 调用方式                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+  | ------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | 短视频脚本 `video-script`             | `MASTRA_VIDEO_SCRIPT_ENGINE`       | `outputFormat: 'json'` + 调用方给出的 JSON Schema，可带一张参考图片                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+  | Remotion 画面代码 `video-composition` | `MASTRA_VIDEO_COMPOSITION_ENGINE`  | `mode: 'accept-edits'`、`cwd` 为 Remotion 项目目录；运行成功后检查目标文件存在                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+  | 情报采集 `intel-collect`              | `MASTRA_INTEL_ENGINE`              | `mode: 'plan'`（只读）、`webSearch: true`、`outputFormat: 'json'` + `{ documents: [{ url, sourceName, title, content, sourceType, publishedAt }] }`（`maxItems` 条）；逐篇 Zod 校验（url 必须是 http(s)，`publishedAt` 统一转 ISO 8601，无法解析为 null），不合格的丢弃并记录警告，全部不合格时报错，结果截断到 `maxItems`                                                                                                                                                                                                                                     |
+  | 爆款内容采集 `intel-social`           | `MASTRA_INTEL_SOCIAL_ENGINE`       | `mode: 'plan'`（只读）、`webSearch: true`、`outputFormat: 'json'` + 调用方给出的 JSON Schema；返回未经业务校验的对象，由情报模块逐条校验（平台域名、互动数据只接受整数）                                                                                                                                                                                                                                                                                                                                                                                       |
+  | 用户画像推断 `audience-persona`       | `MASTRA_PERSONA_ENGINE`            | `mode: 'plan'`（只读）、`webSearch: true`（可打开给定视频链接查看更多评论）、`outputFormat: 'json'` + 调用方给出的 JSON Schema；返回未经业务校验的对象                                                                                                                                                                                                                                                                                                                                                                                                         |
+  | 爆款规律总结 `intel-social-summary`   | `MASTRA_INTEL_SUMMARY_ENGINE`      | `summarizeSocialTrends`：同用户画像推断（只读、`webSearch: true`、调用方给出的 JSON Schema）；返回未经业务校验的对象，由情报模块规范化                                                                                                                                                                                                                                                                                                                                                                                                                         |
+  | 视频分析 `video-analysis`             | `MASTRA_VIDEO_ANALYSIS_ENGINE`     | `mode: 'plan'`、`outputFormat: 'json'` + 调用方给出的 JSON Schema；关键帧写为 `frame-01.<ext>`…，按时间顺序在提示词中列出；返回未经业务校验的对象                                                                                                                                                                                                                                                                                                                                                                                                              |
+  | 首页助手 `assistant-chat`             | `MASTRA_ASSISTANT_ENGINE`          | `answerAssistant`（首页助手多步工具循环中的一步，幂等键 `<jobId>-step-<步数>`）：`mode: 'plan'`（只读）、不联网、`outputFormat: 'json'` + 调用方给出的 JSON Schema（`{ reply, toolCalls: [{ name, arguments }], actions }`，可调用的工具名在 `toolCalls.items.properties.name.enum` 中，`maxItems: 0` 表示本步不能再调用工具）；Agent 只给出要调用的工具，由后端执行并把结果写入下一步提示词；返回未经业务校验的对象，由首页模块规范化。mock 按问题关键词确定性地选择工具（与 llm mock 共用 `mock-tool-planner.ts`），工具用完后返回确定性的回答与一个跳转建议 |
+  | 企业画像 `enterprise-profile`         | `MASTRA_ENTERPRISE_PROFILE_ENGINE` | `profileEnterprise`：`mode: 'plan'`（只读）、`webSearch: true`（阅读企业官网的产品与应用页面）、`outputFormat: 'json'` + 调用方给出的 JSON Schema；返回未经业务校验的对象，由企业画像模块规范化（依据只保留官网同域链接）。mock 从提示词的“官网：”一行取官网，返回确定性的阀门企业画像（置信度 low）                                                                                                                                                                                                                                                           |
+  | 产品三视图 `product-views`          | `MASTRA_PRODUCT_VIEW_ENGINE`       | `generateProductViews`：`mode: 'accept-edits'`、`cwd` 为本次调用的临时工作目录，提示词给出产品说明（标题、用户文案、参考图片描述）并要求生成一张“三视图设定图”（同一张横向画布上从左到右画出正面、侧面、背面），可附用户产品照片与当前设定图（有修改意见时在其基础上调整），并要求把图片另存为工作目录中的 `sheet.png`；`outputFormat: 'json'` + `{ image: string | null }`（生成图片的本机路径）。agy 生图会写到自己的会话目录（`~/.gemini/antigravity-cli/brain/`），适配器先读工作目录中的另存副本与回复的路径，只读取 realpath 位于本次工作目录或 agy 信封中 `conversation_id` 对应的真实会话子目录内、不超过 20 MB、文件头为 PNG/JPEG/WebP 的图片。拒绝共享根目录、其他会话及跨会话链接。codex 和缺少有效会话编号的 agy 只能使用本次工作目录；agy 最终回复不是 JSON（常见于反复重画后只回复进度说明）时，按信封中的 `conversation_id` 到该会话目录顶层取修改时间最新的图片补回，都没有时才报错。超时 `PRODUCT_VIEW_TIMEOUT_MS`（默认 1200000）。mock 返回一张确定性的纯色 PNG（颜色由产品说明与修改意见的哈希决定） |
+
+| 入库评估 `knowledge-assess` | `MASTRA_KNOWLEDGE_ASSESS_ENGINE` | `mode: 'plan'`、`outputFormat: 'json'` + `{ recommendation: accept                                                                                                                                                                                                                                                         | reject, score: 0–100 整数, reasons: 1–10 条, suggestedTitle: string | null }`，Zod 校验（空标题视为 null） |
 
 - 两个 workflow 的输入相同：`{ task, timeoutMs(≤1800000), outputFormat?, mode?: plan|accept-edits|auto, cwd?, addDirs?(≤10), jsonSchema?, webSearch? }`，`codex-task` 另有 `images?`（绝对路径，≤10，对应 `codex exec -i`）；输出均为 `{ output, engine, durationMs }`。
+- 联网提示词共用 `agent/agent-web-tools.ts` 的 `CRAWLER_HUB_TOOLS_HINT`：hub 的 MCP 工具注册在 Mastra 侧的 codex / agy 上，KnowFrame 不直接连接 MCP，提示词写成“有就优先用、没有就用自带工具”。
 - 图片（参考图片、关键帧）写入 `<系统临时目录>/knowframe-agent/<幂等键>/`，路径附在提示词中，调用结束后删除。agy 通过 `addDirs` 授权读取该目录；codex 额外通过 `images` 附带图片（超过 10 张时均匀抽取，提示词中仍列出全部路径）。因此 Mastra 必须与 KnowFrame 运行在同一台机器上。
+- agy 只能从命令行参数（`--print`）接收提示词，而 Windows 整条命令行最长 32767 个字符，超长会以 `spawn ENAMETOOLONG` 失败（首页助手多步工具循环的后续步骤最容易触发）。因此提示词超过 `AGY_INLINE_TASK_MAX_CHARS`（8000 字符）时，适配器把完整提示词写入 `<系统临时目录>/knowframe-agent-task/<幂等键>/task.md`，`task` 只传读取该文件的说明并通过 `addDirs` 授权该目录，调用结束后删除。codex 通过 stdin 接收提示词，不受影响。
 - `outputFormat: 'json'` 的结果解析：
-  - agy 输出 JSON 信封 `{ status?, response?, structured_output? }`：`status` 存在时必须为 `SUCCESS`；优先使用 `structured_output`，否则把 `response` 当作 JSON 解析（允许外层包裹 json 代码块）。
+  - agy 输出 JSON 信封 `{ status?, response?, structured_output?, denied_actions? }`：`status` 存在时必须为 `SUCCESS`；优先使用 `structured_output`，否则把 `response` 当作 JSON 解析（允许外层包裹 json 代码块）。都没有时报不可重试错误，并列出 `denied_actions` 中被拒绝的操作：`mode: 'plan'` 下 agy 想用终端命令（如 Bash 运行 curl）抓网页会被拒绝，常见结果是空回复，联网任务的提示词因此要求只用联网搜索与网页读取工具。
   - codex 输出最后一条消息本身（JSON 文本，没有信封，允许外层包裹 json 代码块）。
   - codex 按 OpenAI 严格结构化输出规则校验 JSON Schema：每个对象都要 `additionalProperties: false` 且 `required` 列出全部属性。适配器内置的 schema 已满足；调用方传入的 `outputSchema`（脚本、视频分析、爆款内容、用户画像、爆款规律总结）需自行满足。
 - 幂等运行协议（runId 即调用方的幂等键；运行属于能力当前引擎对应的 workflow）：
@@ -68,11 +74,27 @@
 - 日志只记录任务 id、状态、结论、分数与耗时，不输出 API Key 与 bot 回复全文。
 - 只读检查：`RakazoReviewerAdapter.listBots()` 调用 `GET /models`，返回当前 key 可用的 bot（`{ id, name }`）。
 
+### yt-dlp（视频下载）
+
+- 配置：`VIDEO_DOWNLOAD_PROVIDER=ytdlp`、`YTDLP_PATH`（默认 `yt-dlp`，Windows 可用 `winget install yt-dlp.yt-dlp` 安装）、`YTDLP_COOKIES_FILE`（可选，Netscape 格式；抖音等平台需要登录态时填写）。音视频合并使用 `FFMPEG_PATH`（配置为路径时以 `--ffmpeg-location` 传入，为命令名时由 yt-dlp 在 PATH 中查找）。下载超时由业务模块传入（`VIDEO_DOWNLOAD_TIMEOUT_MS`）。
+- 接口的 `simulated`：mock 为 `true`（任何链接都返回同一段样例视频），yt-dlp 为 `false`；业务模块据此标记分析记录，切换到真实下载后重新下载。mock 下载与真实 Agent（`AGENT_PROVIDER` 不是 mock）一起使用时启动告警。
+- 每次下载在 `<系统临时目录>/knowframe-download-<jobKey>-<随机串>/` 中执行，参数以数组传入、不经过 shell：`--no-playlist`、画面不超过 1080p、合并为 MP4、`--max-filesize` 为调用方给出的上限，输出为 `video.<ext>`；读回文件后删除目录。连接被重置等瞬时网络错误在总超时内自动重跑，默认最多 2 次。超时时结束整个进程树（Windows 用 `taskkill /T`）。
+- 错误：不支持的链接、视频不存在或私密、需要登录或 cookies、超过大小上限（yt-dlp 跳过下载但正常退出，按输出判断）、找不到 yt-dlp 视为不可重试；其他失败（网络等）与超时视为可重试。错误消息附 yt-dlp 输出中的 ERROR 行。
+- mock：任何链接都返回内置的 3 秒竖屏 MP4（1.5 秒处切换镜头），域名以 `.invalid` 结尾时报“视频不存在”。
+
 ### 本地磁盘（存储）
 
 - 配置：`STORAGE_PROVIDER=local`、`STORAGE_LOCAL_DIR`（默认 `storage`，相对 `apps/server` 或绝对路径）。
 - key 以 `/` 分隔映射为根目录下的子目录（如 `video-studio/renders/<id>/attempt-1.mp4`）；绝对路径、`..`、`.`、空段、反斜杠、冒号等越出或可能越出根目录的 key 一律拒绝（不可重试）。
 - 写入先落 `<文件>.tmp-<随机串>` 再重命名，读取不存在的 key 返回 `null`。仅适用于单机部署，多实例部署需改用对象存储。
+- 流式能力：`stat` 返回文件大小，`getStream` 以 `fs` 读取流按闭区间字节范围读取，`putFile` 把本地文件（如上传临时文件）复制到 key（同样先写临时文件再重命名，源文件保留，源文件不存在时不可重试）。local 与 mock 不支持签名链接，媒体接口改为流式返回。
+
+### 存储接口与媒体播放
+
+- `StoragePort` 同时提供 Buffer 读写（`put` / `get`，只给抽帧、合成、发布等确实需要完整字节的调用方）与流式能力：`stat(key)`、`getStream(key, range?)`、`putFile({ key, filePath, contentType })`，以及可选的 `createReadUrl(key)`（返回 `null` 表示该对象不能通过链接访问）。
+- 媒体接口（成片、分析视频、镜头素材、参考图片）先用 `stat` 确认存在与大小；存储能签名时 302 跳转到短期 GET 链接（有效期 `OSS_SIGNED_URL_TTL_SEC`，默认 900 秒，响应 `Cache-Control: no-store`），否则按 Range 流式写出（200 / 206 / 416，HEAD 只写头），不把整个对象读入内存，客户端中断时销毁读取流。
+- 上传视频（成片、视频分析）由 multer 写入 `<系统临时目录>/knowframe-uploads/`（上限沿用 `VIDEO_MAX_UPLOAD_BYTES`），流式计算 sha256 后经 `putFile` 写入存储；请求结束后无论成功失败都由 `UploadCleanupInterceptor` 删除临时文件。
+- mock 存储只在单个进程内存中：`NODE_ENV=production` 或 `API_RUN_WORKERS=false`（API 与 worker 分进程）时启动校验直接失败。worker 进程使用同一套校验，共用同一份 `.env` 时同样拒绝；若给 worker 单独配置环境且未设 `API_RUN_WORKERS=false`，校验无法发现分进程，仍需自行保证使用 local（共享目录）或 oss。
 
 ### Firecrawl（采集）
 
@@ -81,6 +103,15 @@
 - 网络错误、超时、HTTP 408/429/5xx 视为可重试；其他 4xx、`success: false`、返回格式不符视为不可重试。
 - 自部署实例的搜索依赖 SearXNG：Firecrawl 服务端未配置 `SEARXNG_ENDPOINT` 时会退回 DuckDuckGo，经常返回空结果（`data: {}`）。适配器会记录“Firecrawl 搜索无结果”警告日志，遇到时先检查 Firecrawl 服务端配置。
 
+### intel-crawler-hub（采集）
+
+- 配置：`CRAWLER_PROVIDER=crawler-hub`、`CRAWLER_HUB_URL`、`CRAWLER_HUB_API_KEY`（均必填，以 `X-API-Key` 发送）、`CRAWLER_HUB_TIMEOUT_MS`（单个关键词搜索 + 抓取正文的总超时，默认 120000）、`CRAWLER_HUB_MAX_CONTENT_CHARS`（默认 20000）。所有请求带 `X-Client-Name: knowframe`，便于在 hub 面板按调用方筛选。
+- hub 本身没有搜索能力。每个关键词（逐个串行，hub 的 Firecrawl 并发池与其他系统共用）分两步：
+  1. `POST /api/raw/firecrawl/v2/search` 透传到 hub 的 Firecrawl，查询词与 Firecrawl 适配器相同（关键词 + 来源类型后缀），只取链接、标题、摘要与元数据；无结果时记录“crawler-hub 搜索无结果”警告并跳过抓取。
+  2. 把搜索到的链接作为一个批次提交 `POST /api/firecrawl/tasks`（`mode: 'scrape'`、markdown、只取正文、hub 内部最多重试 1 次），同步等待最多 60 秒；未完成时按 `GET /api/batches/{id}?include_results=true&wait=` 轮询，剩余时间不足时 `DELETE /api/batches/{id}` 取消剩余任务（尽力而为），只用已完成的结果。
+- 映射：正文优先用 scrape 结果，抓取失败或未完成的链接退回搜索摘要，两者都为空的结果丢弃；标题、站点名、发布时间先取 scrape 元数据再取搜索元数据，与 Firecrawl 适配器共用 `crawl-metadata.ts`。
+- 错误：网络错误、超时、HTTP 408/429/5xx、响应不是合法 JSON 视为可重试；其他 4xx（401 检查 `CRAWLER_HUB_API_KEY`）、搜索 `success: false`、返回格式不符视为不可重试。日志与错误中不输出 API Key。
+- 搜索结果取决于 hub 侧 Firecrawl 配置的搜索后端（SearXNG / Serper）。未配置时透传搜索恒返回 `data: {}`，crawler 模式采集不到资料；Agent 采集（`INTEL_COLLECTOR=agent`）不受影响。
 ### Wiki.js（Wiki）
 
 - 配置：`WIKI_PROVIDER=wikijs`、`WIKIJS_API_URL`、`WIKIJS_API_KEY`（均必填）、`WIKIJS_LOCALE`、`WIKIJS_TIMEOUT_MS`；发布行为由 `WIKI_ARCHIVE_PATH_PREFIX`、`WIKI_PUBLISH_ENABLED` 控制。
@@ -108,3 +139,29 @@
 3. 在 `configs/env.config.ts` 的 provider 可选值中加入服务名，在 `<能力>.module.ts` 的 switch 中注册，并在 `.env.example` 中补充所需变量。
 4. 编写适配器测试（mock 外部 HTTP）。
 5. 更新本文件的能力清单。
+
+## ComfyUI 视频生成（已接入）
+
+video-gen 现由 video 模块调用，通过 prepare / submit / findSubmission / getStatus / getResult 分离输入快照、付费提交、核对与下载。VIDEO_GEN_PROVIDER=comfyui 选择直连适配器，默认仍为 mock；不经 Mastra 转发。
+
+当前工作流 happywan-t2v-v2：HappyWan Preview Text To Video → PreviewAny（结果 URL），另由 PreviewAny 输出厂商 task id。历史 v1 保留恢复能力。画质（480P/720P/1080P）与模型（happywan/happywan-prime）由调用方按任务传入，未传时画质取 COMFYUI_VIDEO_RESOLUTION（默认 720P）、模型取 happywan；两者写入持久化请求快照，恢复时使用快照（旧快照缺省按 720P、happywan）。适配器通过 defaults 暴露默认规格。音轨由请求快照的 `audio` 决定：为 true 时三种工作流均开启 HappyWan 原生声音，未传或 false 时关闭且快照中不写该字段（旧快照哈希不变）；mock 遵循相同规则。时长 2–45 秒。节点与映射固定在 happywan-workflow.ts，运行时不读取可变 userdata 模板。修改节点需保留旧版本恢复能力并发布新版本。
+
+配置：COMFYUI_API_URL（不含凭据的 HTTP(S) 地址）；COMFYUI_REQUEST_TIMEOUT_MS 默认 120000；COMFYUI_POLL_INTERVAL_MS 默认 5000；COMFYUI_GENERATION_TIMEOUT_MS 默认 3900000；COMFYUI_MAX_VIDEO_BYTES 默认 209715200。真实生成要求持久化 storage 和本机 ffmpeg / ffprobe（video 模块 `compose/` 合成成片）。百炼生成凭据保留在 ComfyUI 插件端；长期 Bucket 由 KnowFrame 后端配置；ComfyUI 临时 Bucket 在插件端配置，凭据不写入工作流、任务或日志。
+
+POST /prompt 不重试，使用 extra_data.knowframe_request_id 关联持久化请求键。恢复时查队列和最近 200 条历史；未找到不代表未执行。GET /history/{promptId} 校验状态及节点 3 的 text 结果链接；v2 由 KnowFrame 下载，链接过期时查询原任务刷新。历史 v1 校验 images 文件并从配置实例 /view 下载；若已输出 task_id、仅保存节点失败，则查询原任务结果。恢复下载仅允许 HTTPS 的 dashscope-<字母数字>.oss-accelerate.aliyuncs.com MP4 地址，不跟随重定向，不记录签名链接；两条路径均限制体积并校验 MP4 文件头。HTTP 400 拒绝提交标为明确失败，网络与不完整提交响应标为未知。厂商错误正文与堆栈不会透传业务页面。
+
+图生视频工作流 `happywan-i2v-v1`：输入快照带 `firstFrame { key, sha256, extension }` 时选择 HappyWan Preview Frame To Video，首帧图（人工上传的首帧图）在付费提交前通过 `POST /upload/image` 上传到 ComfyUI，并按 sha256 校验上传内容，由 LoadImage（节点 5）读取；首帧图读取或上传失败抛 `VideoGenAssetError`（尚未付费提交，镜头退回 pending 可安全重试）。首帧进入 `inputHash`，更换首帧图会生成新素材，相同首帧与规格的素材继续复用。`validateRequest` 要求 i2v 快照与首帧一致。没有首帧与参考图时仍使用文生视频 `happywan-t2v-v2`。
+
+参考图生视频工作流 `happywan-r2v-v1`：输入快照带 `references: [{ key, sha256, extension }]`（1–50 张，与首帧互斥）时选择 HappyWan Preview Reference To Video（`reference_task_type: 'reference'`），全部参考图在付费提交前按顺序通过 `POST /upload/image` 上传并校验 sha256，由 LoadImage 节点 10、11… 读取，依次接到节点的动态输入 `image_01`、`image_02`…（提示词中称为 图1、图2…，编号与图片顺序一致）。任一参考图缺失、数量不符或哈希不一致抛 `VideoGenAssetError`（不可重试，镜头退回 pending）。参考图进入 `inputHash`，增删或换图会生成新素材。`validateRequest` 要求 r2v 快照必须带参考图。
+
+mock 只返回确定性任务和文件头供离线测试，付费素材入口在 mock 下不启用。
+
+## KnowFrame 统一 OSS 存储
+
+`STORAGE_PROVIDER=oss` 选择官方 SDK 的 V4 签名适配器，统一保存所有视频模块媒体。KnowFrame 的 `OSS_*` 仅配置独立长期 Bucket 及其 RAM 凭据；ComfyUI 插件需要的临时 OSS 使用另一 Bucket，在插件端配置；建议使用独立 RAM 用户隔离权限，当前用户提供的两套配置仍共用 RAM 凭据。配置、迁移、回退与验收见 [storage/README.md](./storage/README.md)。所有媒体 URL 与数据库对象 key 保持不变，配置不完整时启动校验失败，默认仍为 mock。媒体接口在 OSS 下 302 跳转到短期签名链接，由浏览器直接按 Range 读取 OSS；上传使用 SDK 按文件路径流式上传；`stat` 使用 GetObjectMeta（HeadObject 可能因 gzip 丢失真实大小），`getStream` 使用带 Range 头的流式 GET。
+
+新任务使用 `happywan-t2v-v2`，节点 3 改为仅输出厂商结果 URL 的 PreviewAny；ComfyUI 不下载保存视频。KnowFrame 从受限百炼下载域名获取内容并交存储层保存；临时链接过期只查询原 task id。以上 v1 保存节点说明仅适用于历史任务恢复，旧素材在 v2 下继续复用，升级本身不触发付费重做。
+
+视频生成前审核复用 AgentPort.analyzeVideo 核对产品原图、三视图、首帧与补充参考图。视觉证据以文字交给 ReviewerPort，视频脚本审核按素材、剧本和运镜三个维度返回分析、分段编号和补充建议。审核过程不提交 ComfyUI 生成。
+
+剧本和运镜优化复用 `AgentPort.draftVideoScript`，分别约束剧本文字和分镜画面的输出。模拟适配器按所选镜头返回确定性的字幕或画面，保留全局字段。

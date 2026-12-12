@@ -188,7 +188,11 @@ export class OpenAiCompatibleLlmAdapter implements LlmPort {
     return vectors.map(item => normalize(item.embedding))
   }
 
-  private async post(path: string, body: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+  private async post(
+    path: string,
+    body: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<unknown> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (this.options.apiKey) headers.Authorization = `Bearer ${this.options.apiKey}`
     const timeout = Math.max(1, Math.min(timeoutMs, this.options.requestTimeoutMs))

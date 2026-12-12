@@ -190,6 +190,7 @@ function buildReviewPrompt(input: ReviewInput): string {
     '',
     '评分维度（每项 0–10 的整数）：',
     ...input.dimensions.map(d => `- ${d.key}（${d.label}）：${d.description}`),
+    ...(input.guidance ? ['', input.guidance] : []),
     '',
     '评分规则：',
     '- score：总分，0–100 的整数，综合各维度给出。',

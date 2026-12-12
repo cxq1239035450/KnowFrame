@@ -191,7 +191,8 @@ describe('MockLlmAdapter.chatWithTools', () => {
   const tools = ['list_social_videos', 'create_video_script', 'list_knowledge_candidates'].map(
     name => ({ name, description: name, parameters: { type: 'object' } }),
   )
-  const question = '帮我查一下最近播放量最高的 3 条 YouTube Shorts 爆款，参考它们创建一条 20 秒的英文脚本'
+  const question =
+    '帮我查一下最近播放量最高的 3 条 YouTube Shorts 爆款，参考它们创建一条 20 秒的英文脚本'
 
   it('先查询、再写入、最后总结，结果确定', async () => {
     const llm = new MockLlmAdapter()
