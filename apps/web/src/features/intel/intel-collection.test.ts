@@ -1,6 +1,6 @@
 /**
  * @file 采集批次展示配置与请求构造测试
- * @description 覆盖状态标签、采集方式展示、轮询判断、评分表校验对象，以及热点资讯与爆款内容的手动采集请求构造（行业采集配置关联、市场与语言、关键词 / Hashtag / 版位校验）。
+ * @description 覆盖状态标签、采集方式展示（不含引擎名）、轮询判断、评分表校验对象、采集成功但没有内容时的原因说明，以及热点资讯与爆款内容的手动采集请求构造（行业采集配置与企业画像关联、市场与语言、自动拆解的补充维度与检索策略、关键词 / Hashtag / 版位校验）。
  */
 import {
   ALL_SOCIAL_PLACEMENTS,
@@ -16,6 +16,7 @@ import {
   COLLECTION_STATUS_META,
   type CollectionFormValues,
   formatCollector,
+  getEmptyCollectionHint,
   getReviewSubject,
   getTrendSummaryView,
   isCollectionActive,
@@ -32,6 +33,7 @@ const REVIEW: BotReview = {
 }
 
 const TOPIC_ID = '6f1c1d36-9f43-4a8e-9a53-0b1d5c7a1e01'
+const PROFILE_ID = '0b6b2a52-3dc9-4f0e-a935-e3bdce7aa4b2'
 
 describe('展示', () => {
   it('每个状态都有标签', () => {
@@ -40,9 +42,9 @@ describe('展示', () => {
     )
   })
 
-  it('有引擎时附带引擎名', () => {
-    expect(formatCollector({ collector: 'agent', engine: 'agy' })).toBe('Agent · agy')
-    expect(formatCollector({ collector: 'crawler', engine: null })).toBe('爬虫')
+  it('采集方式只展示角色，不展示引擎名', () => {
+    expect(formatCollector({ collector: 'agent' })).toBe('Agent 采集')
+    expect(formatCollector({ collector: 'crawler' })).toBe('爬虫采集')
   })
 })
 
@@ -127,6 +129,7 @@ describe('buildCollectionRequest', () => {
       value: {
         keywords: ['短剧'],
         topicId: null,
+        profileId: null,
         market: 'global',
         language: null,
       },
@@ -138,11 +141,13 @@ describe('buildCollectionRequest', () => {
       ...BASE,
       keywords: ['a'],
       topicId: TOPIC_ID,
+      profileId: PROFILE_ID,
       market: 'us',
       language: 'en',
     })
     expect(result.ok && result.value).toMatchObject({
       topicId: TOPIC_ID,
+      profileId: PROFILE_ID,
       market: 'us',
       language: 'en',
     })
@@ -167,6 +172,8 @@ describe('buildSocialCollectionRequest', () => {
     placements: [...ALL_SOCIAL_PLACEMENTS],
     market: 'global',
     language: 'any',
+    analysisAspects: ['pacing'],
+    searchStrategies: ['exclude-seen', 'rotate-angles'],
   }
 
   it('规范化关键词与 Hashtag，版位按枚举顺序', () => {
@@ -174,6 +181,7 @@ describe('buildSocialCollectionRequest', () => {
       buildSocialCollectionRequest({
         ...BASE,
         topicId: TOPIC_ID,
+        profileId: PROFILE_ID,
         keywords: ['护肤', '护肤'],
         hashtags: ['skincare'],
         placements: ['tiktok-feed', 'youtube-shorts'],
@@ -184,18 +192,42 @@ describe('buildSocialCollectionRequest', () => {
       ok: true,
       value: {
         topicId: TOPIC_ID,
+        profileId: PROFILE_ID,
         keywords: ['护肤'],
         hashtags: ['#skincare'],
         placements: ['youtube-shorts', 'tiktok-feed'],
         market: 'us',
         language: 'en',
+        analysisAspects: ['pacing'],
+        searchStrategies: ['exclude-seen', 'rotate-angles'],
       },
     })
   })
 
+  it('补充维度可以一个都不选', () => {
+    const result = buildSocialCollectionRequest({ ...BASE, keywords: ['a'], analysisAspects: [] })
+    expect(result.ok && result.value.analysisAspects).toEqual([])
+  })
+
+  it('检索策略可以一个都不选，按固定顺序提交', () => {
+    const none = buildSocialCollectionRequest({ ...BASE, keywords: ['a'], searchStrategies: [] })
+    expect(none.ok && none.value.searchStrategies).toEqual([])
+    const picked = buildSocialCollectionRequest({
+      ...BASE,
+      keywords: ['a'],
+      searchStrategies: ['profile-terms', 'exclude-seen'],
+    })
+    expect(picked.ok && picked.value.searchStrategies).toEqual(['exclude-seen', 'profile-terms'])
+  })
+
   it('只填 Hashtag 也可以采集', () => {
     const result = buildSocialCollectionRequest({ ...BASE, hashtags: ['#a'] })
-    expect(result.ok && result.value).toMatchObject({ topicId: null, keywords: [], language: null })
+    expect(result.ok && result.value).toMatchObject({
+      topicId: null,
+      profileId: null,
+      keywords: [],
+      language: null,
+    })
   })
 
   it('校验关键词或 Hashtag、无效 Hashtag 与版位', () => {
@@ -215,5 +247,22 @@ describe('buildSocialCollectionRequest', () => {
       ok: false,
       error: '采集参数不合法',
     })
+  })
+})
+
+describe('getEmptyCollectionHint', () => {
+  it('采集成功但没有内容时说明原因，其他情况为 null', () => {
+    expect(getEmptyCollectionHint({ kind: 'social', status: 'completed', itemCount: 0 })).toEqual({
+      reason: 'Agent 未搜到符合版位要求的内容',
+      advice: expect.stringContaining('检索策略'),
+    })
+    expect(
+      getEmptyCollectionHint({ kind: 'news', status: 'completed', itemCount: 0 })?.reason,
+    ).toBe('没有采集到符合要求的资料')
+    expect(getEmptyCollectionHint({ kind: 'social', status: 'completed', itemCount: 3 })).toBeNull()
+    expect(
+      getEmptyCollectionHint({ kind: 'social', status: 'collecting', itemCount: 0 }),
+    ).toBeNull()
+    expect(getEmptyCollectionHint({ kind: 'social', status: 'failed', itemCount: 0 })).toBeNull()
   })
 })

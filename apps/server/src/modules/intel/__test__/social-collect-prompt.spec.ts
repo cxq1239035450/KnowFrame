@@ -1,6 +1,6 @@
 /**
  * @file 爆款内容采集提示词测试
- * @description 验证提示词列出行业采集配置（名称、关键词、Hashtag、市场、语言）、版位与链接形态、逐版位的搜索示例与搜索次数、发布时间放宽要求、Shorts 可用 watch 链接（仅要求 Shorts 时说明）、不轻易返回空列表、条数上限、参考时间、内容标签数量与防编造要求，JSON Schema 把 placement 限定为本次版位、内容标签有数量下限且满足严格结构化输出规则，以及输出确定。
+ * @description 验证提示词列出行业采集配置（名称、关键词、Hashtag、市场、语言）、版位与链接形态、逐版位的搜索示例与搜索次数、打开内容页面优先用 crawler-hub 工具、发布时间放宽要求、Shorts 可用 watch 链接（仅要求 Shorts 时说明）、不轻易返回空列表、按检索策略附上已采集链接 / 搜索角度 / 画像扩充搜索词（未启用时不出现）、条数上限、参考时间、内容标签数量与防编造要求，JSON Schema 把 placement 限定为本次版位、内容标签有数量下限且满足严格结构化输出规则，以及输出确定。
  */
 import {
   OutputLanguage,
@@ -9,6 +9,7 @@ import {
   SOCIAL_CONTENT_TAGS_MIN,
   SocialPlacement,
 } from '@knowframe/shared'
+import { CRAWLER_HUB_TOOLS_HINT } from '@integrations/agent/agent-web-tools'
 import { buildSocialCollectPrompt, socialVideosJsonSchema } from '../social/social-collect-prompt'
 
 const input = {
@@ -45,6 +46,8 @@ describe('buildSocialCollectPrompt', () => {
       '不得编造',
       '搜索结果中直接给出的内容链接',
       'dataSource：成功打开内容页面',
+      CRAWLER_HUB_TOOLS_HINT,
+      'engine 设为 firecrawl',
     ]) {
       expect(prompt).toContain(text)
     }
@@ -70,6 +73,45 @@ describe('buildSocialCollectPrompt', () => {
   it('未要求 YouTube Shorts 时不说明 watch 链接', () => {
     const prompt = buildSocialCollectPrompt({ ...input, placements: [SocialPlacement.TIKTOK_FEED] })
     expect(prompt).not.toContain('YouTube Shorts 在搜索结果中')
+  })
+
+  it('按检索策略附上已采集链接、本批次搜索角度与画像扩充搜索词', () => {
+    const prompt = buildSocialCollectPrompt({
+      ...input,
+      excludedUrls: ['https://www.tiktok.com/@a/video/1', 'https://www.youtube.com/shorts/x'],
+      searchAngles: [
+        '测评与开箱（review、unboxing、hands on）',
+        '原理科普（explained、how it works、guide）',
+      ],
+      profileTerms: ['控制阀', '油气'],
+    })
+    for (const text of [
+      '## 已采集过的内容',
+      '下面 2 条内容此前已经采集过，不要再返回',
+      '- https://www.tiktok.com/@a/video/1',
+      '- https://www.youtube.com/shorts/x',
+      '本批次优先从下面这些角度组织搜索词',
+      '测评与开箱（review、unboxing、hands on）；原理科普（explained、how it works、guide）',
+      '画像扩充搜索词：控制阀、油气',
+      'Hashtag 正文（去掉 #）、画像扩充搜索词分别与该版位的站内限定组合',
+    ]) {
+      expect(prompt).toContain(text)
+    }
+    expect(prompt).not.toContain('如加上 review、unboxing')
+  })
+
+  it('未启用检索策略时不出现对应内容', () => {
+    const prompt = buildSocialCollectPrompt({
+      ...input,
+      excludedUrls: [],
+      searchAngles: [],
+      profileTerms: [],
+    })
+    expect(prompt).not.toContain('已采集过的内容')
+    expect(prompt).not.toContain('本批次优先从下面这些角度')
+    expect(prompt).not.toContain('画像扩充搜索词')
+    expect(prompt).toContain('如加上 review、unboxing')
+    expect(prompt).toBe(buildSocialCollectPrompt(input))
   })
 })
 

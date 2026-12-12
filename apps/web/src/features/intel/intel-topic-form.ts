@@ -1,9 +1,11 @@
 /**
  * @file 行业采集配置表单转换与校验
- * @description 行业采集配置与编辑表单之间的转换（语言 null 对应“不限”）、把表单转换为新增 / 修改请求体并给出中文校验提示（至少一个关键词或 Hashtag、Hashtag 规范化、至少一个版位），以及选中某个配置后预填手动采集表单的检索参数；纯函数。
+ * @description 行业采集配置与编辑表单之间的转换（语言 null 对应“不限”）、把表单转换为新增 / 修改请求体并给出中文校验提示（至少一个关键词或 Hashtag、Hashtag 规范化、至少一个版位；自动拆解的补充维度与检索策略可以一个都不选），以及选中某个配置后预填手动采集表单的检索参数、补充维度与检索策略；纯函数。
  */
 import {
   ALL_SOCIAL_PLACEMENTS,
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  ALL_VIDEO_ANALYSIS_ASPECTS,
   type CreateIntelTopicRequest,
   CreateIntelTopicRequestSchema,
   INTEL_TOPIC_MAX_HASHTAGS,
@@ -12,8 +14,10 @@ import {
   type OutputLanguage,
   PublishMarket,
   type SocialPlacement,
+  type SocialSearchStrategy,
   type UpdateIntelTopicRequest,
   UpdateIntelTopicRequestSchema,
+  type VideoAnalysisAspect,
 } from '@knowframe/shared'
 import type { z } from 'zod'
 import { buildSearchTerms } from './search-terms'
@@ -32,6 +36,10 @@ export interface IntelTopicFormValues {
   market: PublishMarket
   language: LanguageChoice
   enabled: boolean
+  /** 新采集到的爆款内容自动拆解时分析的补充维度 */
+  analysisAspects: VideoAnalysisAspect[]
+  /** 爆款内容采集默认使用的检索策略 */
+  searchStrategies: SocialSearchStrategy[]
 }
 
 export const EMPTY_INTEL_TOPIC_FORM: IntelTopicFormValues = {
@@ -42,6 +50,8 @@ export const EMPTY_INTEL_TOPIC_FORM: IntelTopicFormValues = {
   market: PublishMarket.GLOBAL,
   language: ANY_LANGUAGE,
   enabled: true,
+  analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
+  searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
 }
 
 export function toIntelTopicFormValues(topic: IntelTopic): IntelTopicFormValues {
@@ -53,16 +63,20 @@ export function toIntelTopicFormValues(topic: IntelTopic): IntelTopicFormValues 
     market: topic.market,
     language: toLanguageChoice(topic.language),
     enabled: topic.enabled,
+    analysisAspects: [...topic.analysisAspects],
+    searchStrategies: [...topic.searchStrategies],
   }
 }
 
-/** 选中行业采集配置后预填到手动采集表单的检索参数，用户仍可修改 */
+/** 选中行业采集配置后预填到手动采集表单的检索参数、补充维度与检索策略，用户仍可修改 */
 export interface TopicSearchPrefill {
   keywords: string[]
   hashtags: string[]
   placements: SocialPlacement[]
   market: PublishMarket
   language: LanguageChoice
+  analysisAspects: VideoAnalysisAspect[]
+  searchStrategies: SocialSearchStrategy[]
 }
 
 export function toTopicSearchPrefill(topic: IntelTopic): TopicSearchPrefill {
@@ -72,6 +86,8 @@ export function toTopicSearchPrefill(topic: IntelTopic): TopicSearchPrefill {
     placements: [...topic.placements],
     market: topic.market,
     language: toLanguageChoice(topic.language),
+    analysisAspects: [...topic.analysisAspects],
+    searchStrategies: [...topic.searchStrategies],
   }
 }
 
@@ -106,6 +122,12 @@ function normalizeTopicForm(values: IntelTopicFormValues): TopicRequestResult<No
       market: values.market,
       language: fromLanguageChoice(values.language),
       enabled: values.enabled,
+      analysisAspects: ALL_VIDEO_ANALYSIS_ASPECTS.filter(aspect =>
+        values.analysisAspects.includes(aspect),
+      ),
+      searchStrategies: ALL_SOCIAL_SEARCH_STRATEGIES.filter(strategy =>
+        values.searchStrategies.includes(strategy),
+      ),
     },
   }
 }

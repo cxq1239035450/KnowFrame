@@ -2,6 +2,7 @@
  * @file 采集执行服务测试
  * @description 验证 Agent 与爬虫两种采集方式：新资料带批次 id 保存、批次在提交后才下发校验、没有新资料时直接完成、不直接写入知识库、重试时不重复采集；爆款内容批次交给爆款内容采集服务，有内容时同时下发校验与爆款规律总结，没有内容时直接完成。
  */
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import {
   BotReviewStatus,
   IntelCollectionStatus,
@@ -31,6 +32,34 @@ import {
   trendSummaryServiceOf,
 } from './intel.fixtures'
 
+const enterpriseProfiles: {
+  resolveContentForPrompt: jest.Mock
+  resolveContentOrNull: jest.Mock
+} = {
+  resolveContentForPrompt: jest.fn(async () => null),
+  resolveContentOrNull: jest.fn(async () => null),
+}
+
+const PROFILE_ID = '00000000-0000-4000-8000-000000000001'
+
+/** 最小可用的企业画像内容，验证画像要点进入采集提示词 */
+const profileContent = () => ({
+  name: 'DQSV',
+  summary: '工业阀门制造商',
+  industry: '工业阀门制造',
+  products: [{ name: '单座控制阀', category: '控制阀', description: '' }],
+  applications: ['油气'],
+  targetCustomers: ['EPC 采购'],
+  sellingPoints: ['按项目选型'],
+  markets: ['全球'],
+  keywords: ['control valve'],
+  hashtags: ['#valve'],
+  wantedContent: ['工厂生产与测试'],
+  excludedContent: ['家装水管 DIY'],
+  confidence: 'high',
+  evidence: [],
+})
+
 describe('IntelCollectService', () => {
   let collections: InMemoryRepository<IntelCollectionEntity>
   let items: InMemoryRepository<IntelItemEntity>
@@ -48,6 +77,8 @@ describe('IntelCollectService', () => {
   })
 
   beforeEach(() => {
+    enterpriseProfiles.resolveContentForPrompt.mockReset().mockResolvedValue(null)
+    enterpriseProfiles.resolveContentOrNull.mockReset().mockResolvedValue(null)
     collections = new InMemoryRepository<IntelCollectionEntity>()
     items = new InMemoryRepository<IntelItemEntity>({}, ['contentHash'])
     queue = new FakeQueue()
@@ -65,9 +96,12 @@ describe('IntelCollectService', () => {
         topics as never,
         videos as never,
         collections as never,
+        new EventEmitter2(),
         socialConfig() as never,
+        enterpriseProfiles as never,
       ),
       trendSummaryServiceOf({ collections, queue, videos, topics, agent }),
+      enterpriseProfiles as never,
     )
   })
 
@@ -153,6 +187,22 @@ describe('IntelCollectService', () => {
     )
     await service.collect(jobOf(collection))
     expect(items.all().map(item => item.sourceType)).toEqual([IntelSourceType.COMPETITOR])
+  })
+
+  it('热点资讯采集结合批次指定的企业画像：提示词带画像要点', async () => {
+    enterpriseProfiles.resolveContentOrNull.mockResolvedValue(profileContent())
+    const collection = collections.seed(collectionRow({ profileId: PROFILE_ID }))
+    const collect = jest.spyOn(agent, 'collectIntel')
+
+    await service.collect(jobOf(collection))
+
+    expect(enterpriseProfiles.resolveContentOrNull).toHaveBeenCalledWith(PROFILE_ID)
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.stringContaining('<企业画像>') }),
+    )
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.stringContaining('企业：DQSV（工业阀门制造）') }),
+    )
   })
 
   it('爬虫采集：按批次的来源类型调用 crawler，并以 CRAWLER_PROVIDER 记录引擎', async () => {

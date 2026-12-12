@@ -1,6 +1,6 @@
 /**
  * @file 用户画像服务
- * @description 分版位用户画像的生成、查询与重新生成。画像按行业采集配置 × 版位 × 市场 × 语言分版本保存：爆款内容批次校验通过后为批次中每个有内容的版位创建一个版本（同一批次重复执行复用已创建的版本），手动重新生成创建新版本；创建后按 <画像 id>-persona 投递推断任务。推断任务只处理 generating 的画像：取该槽位（配置为空时不限配置，语言为空时不限语言）下播放量高的内容交给 Agent 推断（幂等键同 jobId），规范化后条件保存为 completed，再提交为入库候选（来源 audience-persona，条目类型 persona，元数据带槽位键 slotKey、版位、市场、语言与版本，知识库按槽位追加版本），记录候选 id 并累加批次的候选数；已完成但尚未提交候选时重试只补做提交。重试耗尽后由处理器调用 markFailed。
+ * @description 分版位用户画像的生成、查询与重新生成。画像按行业采集配置 × 版位 × 市场 × 语言分版本保存：爆款内容批次校验通过后为批次中每个有内容的版位创建一个版本（同一批次重复执行复用已创建的版本），手动重新生成创建新版本；创建后按 <画像 id>-persona 投递推断任务。推断任务只处理 generating 的画像：取该槽位（配置为空时不限配置，语言为空时不限语言）下播放量高的内容交给 Agent 推断（幂等键同 jobId），规范化后条件保存为 completed，再提交为入库候选（归属来源批次所属工作空间，原企业不存在时跳过提交；来源 audience-persona，条目类型 persona，元数据带槽位键 slotKey、版位、市场、语言与版本，知识库按槽位追加版本），记录候选 id 并累加批次的候选数；已完成但尚未提交候选时重试只补做提交。重试耗尽后由处理器调用 markFailed。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Inject, Injectable, Logger } from '@nestjs/common'
@@ -17,13 +17,16 @@ import {
   type CreateAudiencePersonaRequest,
   KnowledgeCandidateSource,
   KnowledgeEntryKind,
+  KNOWLEDGE_PROFILE_REQUIRED_HINT,
   type PageResult,
   SOCIAL_PLACEMENT_PLATFORM,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import type { Env } from '@configs/env.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { KnowledgeCandidateService } from '@modules/knowledge/candidates/knowledge-candidate.service'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { toErrorMessage } from '@utils/queue-job.util'
@@ -97,6 +100,7 @@ export class AudiencePersonaService {
     @Inject(AGENT_PORT) private readonly agent: AgentPort,
     private readonly candidates: KnowledgeCandidateService,
     config: ConfigService<Env, true>,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {
     this.maxVideos = config.get('INTEL_PERSONA_MAX_VIDEOS', { infer: true })
     this.timeoutMs = config.get('INTEL_PERSONA_TIMEOUT_MS', { infer: true })
@@ -296,11 +300,9 @@ export class AudiencePersonaService {
   }
 
   private async enqueue(personaId: string): Promise<void> {
-    await this.intelQueue.add(
-      JobName.INTEL_PERSONA,
-      { personaId },
-      { jobId: personaJobId(personaId) },
-    )
+    await this.intelQueue.add(JobName.INTEL_PERSONA, workspaceJob({ personaId }), {
+      jobId: personaJobId(personaId),
+    })
   }
 
   /** 新建下一个版本；版本号冲突（并发创建）时重新取版本号，同一批次已创建时直接复用 */
@@ -382,6 +384,17 @@ export class AudiencePersonaService {
         ? this.collectionRepository.findOne({ where: { id: persona.collectionId } })
         : Promise.resolve(null),
     ])
+    const profileId = await this.enterpriseProfiles.resolveKnowledgeOwner(
+      collection?.profileId ?? null,
+    )
+    if (!profileId) {
+      this.logger.warn({
+        msg: '没有企业画像，跳过用户画像入库提交',
+        personaId: persona.id,
+        reason: KNOWLEDGE_PROFILE_REQUIRED_HINT,
+      })
+      return { personaId: persona.id, candidateId: null, skipped: false }
+    }
     const topicName = topicNameOf(names, persona.topicId)
     const sourceKey = sourceKeyOfPersona(persona.id)
     const knowledge = {
@@ -406,6 +419,7 @@ export class AudiencePersonaService {
         }),
         sourceUrl: null,
         category: PERSONA_KNOWLEDGE_CATEGORY,
+        profileId,
         metadata: {
           slotKey: personaSlotKey(persona),
           placement: persona.placement,

@@ -1,6 +1,6 @@
 /**
  * @file 采集批次校验服务测试
- * @description 验证 bot 校验保存评分表、把新资料连同评分表提交为入库候选并完成批次；过期轮次跳过；提交失败后重试不重复校验；最终失败时区分校验失败与提交失败。爆款内容批次不提交内容，而是为每个有内容的版位（沿用批次的配置、市场与语言）创建画像并投递推断任务，重试复用已创建的画像。
+ * @description 验证 bot 校验保存评分表、把新资料连同评分表提交为入库候选（沿用来源批次的企业，原企业不可用时跳过提交，批次照常完成、候选数为 0）并完成批次；过期轮次跳过；提交失败后重试不重复校验；最终失败时区分校验失败与提交失败。爆款内容批次不提交内容，而是为每个有内容的版位（沿用批次的配置、市场与语言）创建画像并投递推断任务，重试复用已创建的画像。
  */
 import {
   AudiencePersonaStatus,
@@ -28,6 +28,8 @@ import {
   personaRow,
   socialCollectionRow,
   socialConfig,
+  fakeEnterpriseOwner,
+  OWNER_PROFILE_ID,
   topicRow,
   videoRow,
 } from './intel.fixtures'
@@ -41,6 +43,7 @@ describe('IntelReviewService', () => {
   let queue: FakeQueue
   let reviewer: MockReviewerAdapter
   let candidates: { submit: jest.Mock }
+  let enterpriseProfiles: { resolveKnowledgeOwner: jest.Mock }
   let service: IntelReviewService
 
   const reviewing = (overrides: Partial<IntelCollectionEntity> = {}): IntelCollectionEntity => {
@@ -69,6 +72,7 @@ describe('IntelReviewService', () => {
     ])
     queue = new FakeQueue()
     reviewer = new MockReviewerAdapter()
+    enterpriseProfiles = fakeEnterpriseOwner()
     candidates = {
       submit: jest.fn(async (inputs: SubmitKnowledgeCandidateInput[]) => ({
         created: inputs.length,
@@ -93,7 +97,9 @@ describe('IntelReviewService', () => {
         new MockAgentAdapter(),
         candidates as never,
         config as never,
+        enterpriseProfiles as never,
       ),
+      enterpriseProfiles as never,
     )
   })
 
@@ -226,12 +232,35 @@ describe('IntelReviewService', () => {
       title: '资料 1',
       category: 'industry',
       sourceUrl: 'https://example.com/1',
+      profileId: OWNER_PROFILE_ID,
       scorecard: saved.reviewScorecard,
       metadata: {
         contentHash: 'hash-1',
         collectionId: collection.id,
         provenance: expect.objectContaining({ sourceUrl: 'https://example.com/1' }),
       },
+    })
+  })
+
+  it('候选归属批次指定的企业画像', async () => {
+    const profileId = '00000000-0000-4000-8000-0000000000e2'
+    const collection = reviewing({ profileId })
+    await service.review({ collectionId: collection.id, attempt: 1 })
+    expect(enterpriseProfiles.resolveKnowledgeOwner).toHaveBeenCalledWith(profileId)
+    const inputs = candidates.submit.mock.calls[0]![0] as SubmitKnowledgeCandidateInput[]
+    expect(inputs.map(input => input.profileId)).toEqual([profileId, profileId])
+  })
+
+  it('还没有企业画像时跳过入库提交，批次照常完成且候选数为 0', async () => {
+    enterpriseProfiles.resolveKnowledgeOwner.mockResolvedValue(null)
+    const collection = reviewing()
+    const result = await service.review({ collectionId: collection.id, attempt: 1 })
+    expect(candidates.submit).not.toHaveBeenCalled()
+    expect(result).toEqual({ collectionId: collection.id, candidateCount: 0, skipped: false })
+    expect(collections.rows.get(collection.id)).toMatchObject({
+      status: IntelCollectionStatus.COMPLETED,
+      reviewStatus: BotReviewStatus.COMPLETED,
+      candidateCount: 0,
     })
   })
 

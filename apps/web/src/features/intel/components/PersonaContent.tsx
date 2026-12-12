@@ -102,8 +102,7 @@ function ProfileView({ profile }: { profile: AudiencePersonaProfile }): React.JS
 export function PersonaContent({ persona }: { persona: AudiencePersona }): React.JSX.Element {
   const footer = (
     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-      依据 {persona.videoCount} 条爆款内容
-      {persona.engine ? ` · ${persona.engine}` : ''} · 更新于 {formatDateTime(persona.updatedAt)}
+      依据 {persona.videoCount} 条爆款内容 · 更新于 {formatDateTime(persona.updatedAt)}
     </Typography.Text>
   )
 

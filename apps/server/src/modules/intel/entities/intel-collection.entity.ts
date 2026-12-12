@@ -1,9 +1,10 @@
 /**
  * @file 采集批次实体
- * @description 记录一次采集（热点资讯或爆款内容；手动或每日定时触发）关联的行业采集配置、关键词、Hashtag、来源类型、版位、市场与语言、采集方式与引擎、处理结果，bot 校验状态、评分表、提交入库审批的候选数与生成的用户画像数，以及爆款规律总结的状态与结果；review_attempt、summary_attempt 分别用于生成幂等的校验与总结 jobId，并让过期的任务被跳过；schedule_key（<日期>-<配置 id>-<类型>）唯一，保证每日定时采集同一天同一配置只创建一次。
+ * @description 记录一次采集（热点资讯或爆款内容；手动或每日定时触发）关联的行业采集配置、关键词、Hashtag、来源类型、版位、市场与语言、新内容自动拆解的补充维度、爆款内容检索策略、采集方式与引擎、处理结果，bot 校验状态、评分表、提交入库审批的候选数与生成的用户画像数，以及爆款规律总结的状态与结果；review_attempt、summary_attempt 分别用于生成幂等的校验与总结 jobId，并让过期的任务被跳过；schedule_key（<日期>-<配置 id>-<类型>）在企业内唯一，保证每日定时采集同一天同一配置只创建一次。
  */
 import {
   Column,
+  ForeignKey,
   CreateDateColumn,
   Entity,
   Index,
@@ -21,11 +22,14 @@ import type {
   PublishMarket,
   Scorecard,
   SocialPlacement,
+  SocialSearchStrategy,
   SocialTrendSummary,
   TrendSummaryStatus,
+  VideoAnalysisAspect,
 } from '@knowframe/shared'
 
 @Entity('intel_collections')
+@Index(['profileId', 'scheduleKey'], { unique: true })
 export class IntelCollectionEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string
@@ -46,7 +50,6 @@ export class IntelCollectionEntity {
   })
   trigger: IntelTrigger
 
-  @Index({ unique: true })
   @Column({
     type: 'varchar',
     length: 64,
@@ -59,6 +62,14 @@ export class IntelCollectionEntity {
   @Column({ type: 'uuid', nullable: true, comment: '关联的行业采集配置 id，未关联为空' })
   topicId: string | null
 
+  @ForeignKey('enterprise_profiles', { onDelete: 'RESTRICT' })
+  @Column({
+    type: 'uuid',
+    nullable: true,
+    comment: '所属企业工作空间 ID，采集与入库沿用此归属',
+  })
+  profileId: string | null
+
   @Column({ type: 'jsonb', comment: '检索关键词' })
   keywords: string[]
 
@@ -70,6 +81,20 @@ export class IntelCollectionEntity {
 
   @Column({ type: 'jsonb', default: [], comment: '爆款内容覆盖的版位（热点资讯为空）' })
   placements: SocialPlacement[]
+
+  @Column({
+    type: 'jsonb',
+    default: [],
+    comment: '爆款内容新内容自动拆解时分析的补充维度（热点资讯为空）',
+  })
+  analysisAspects: VideoAnalysisAspect[]
+
+  @Column({
+    type: 'jsonb',
+    default: [],
+    comment: '爆款内容采集使用的检索策略（热点资讯为空），见 SocialSearchStrategy',
+  })
+  searchStrategies: SocialSearchStrategy[]
 
   @Column({ type: 'varchar', length: 16, default: 'global', comment: '目标市场，见 PublishMarket' })
   market: PublishMarket

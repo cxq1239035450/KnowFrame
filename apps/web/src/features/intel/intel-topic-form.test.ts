@@ -1,8 +1,13 @@
 /**
  * @file 行业采集配置表单转换与校验测试
- * @description 覆盖配置与表单之间的转换（语言“不限”）、新增与修改请求体构造（名称、关键词 / Hashtag 至少一个、Hashtag 规范化与无效提示、版位顺序与至少一个），以及手动采集表单的预填参数。
+ * @description 覆盖配置与表单之间的转换（语言“不限”、补充维度）、新增与修改请求体构造（名称、关键词 / Hashtag 至少一个、Hashtag 规范化与无效提示、版位顺序与至少一个、补充维度与检索策略的顺序与可以为空），以及手动采集表单的预填参数。
  */
-import { ALL_SOCIAL_PLACEMENTS, type IntelTopic } from '@knowframe/shared'
+import {
+  ALL_SOCIAL_PLACEMENTS,
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  ALL_VIDEO_ANALYSIS_ASPECTS,
+  type IntelTopic,
+} from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
   buildCreateIntelTopicRequest,
@@ -21,17 +26,21 @@ const TOPIC: IntelTopic = {
   market: 'us',
   language: null,
   enabled: false,
+  analysisAspects: ['virality'],
+  searchStrategies: ['rotate-angles'],
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
 
 describe('表单转换', () => {
-  it('新增表单默认全部版位、全球通用、语言不限、启用', () => {
+  it('新增表单默认全部版位、全球通用、语言不限、启用、全部补充维度', () => {
     expect(EMPTY_INTEL_TOPIC_FORM).toMatchObject({
       placements: [...ALL_SOCIAL_PLACEMENTS],
       market: 'global',
       language: 'any',
       enabled: true,
+      analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
+      searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
     })
   })
 
@@ -44,6 +53,8 @@ describe('表单转换', () => {
       market: 'us',
       language: 'any',
       enabled: false,
+      analysisAspects: ['virality'],
+      searchStrategies: ['rotate-angles'],
     })
   })
 
@@ -54,6 +65,8 @@ describe('表单转换', () => {
       placements: ['tiktok-feed', 'youtube-shorts'],
       market: 'us',
       language: 'en',
+      analysisAspects: ['virality'],
+      searchStrategies: ['rotate-angles'],
     })
   })
 })
@@ -68,6 +81,7 @@ describe('buildCreateIntelTopicRequest', () => {
         hashtags: ['SkinCare', '#skincare'],
         placements: ['tiktok-feed', 'youtube-shorts'],
         language: 'en',
+        analysisAspects: ['virality', 'audiovisual'],
       }),
     ).toEqual({
       ok: true,
@@ -79,10 +93,34 @@ describe('buildCreateIntelTopicRequest', () => {
         market: 'global',
         language: 'en',
         enabled: true,
+        analysisAspects: ['audiovisual', 'virality'],
+        searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
       },
     })
   })
 
+  it('补充维度可以一个都不选', () => {
+    const result = buildCreateIntelTopicRequest({
+      ...EMPTY_INTEL_TOPIC_FORM,
+      name: 'a',
+      keywords: ['a'],
+      analysisAspects: [],
+    })
+    expect(result.ok && result.value.analysisAspects).toEqual([])
+  })
+
+  it('检索策略默认全部，按固定顺序提交，可以一个都不选', () => {
+    const base = { ...EMPTY_INTEL_TOPIC_FORM, name: 'a', keywords: ['a'] }
+    const all = buildCreateIntelTopicRequest(base)
+    expect(all.ok && all.value.searchStrategies).toEqual([...ALL_SOCIAL_SEARCH_STRATEGIES])
+    const picked = buildCreateIntelTopicRequest({
+      ...base,
+      searchStrategies: ['profile-terms', 'exclude-seen'],
+    })
+    expect(picked.ok && picked.value.searchStrategies).toEqual(['exclude-seen', 'profile-terms'])
+    const none = buildCreateIntelTopicRequest({ ...base, searchStrategies: [] })
+    expect(none.ok && none.value.searchStrategies).toEqual([])
+  })
   it('“不限”语言提交为 null', () => {
     const result = buildCreateIntelTopicRequest({
       ...EMPTY_INTEL_TOPIC_FORM,
@@ -127,6 +165,8 @@ describe('buildUpdateIntelTopicRequest', () => {
         market: 'us',
         language: null,
         enabled: false,
+        analysisAspects: ['virality'],
+        searchStrategies: ['rotate-angles'],
       },
     })
   })

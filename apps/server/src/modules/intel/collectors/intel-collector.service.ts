@@ -19,6 +19,8 @@ export interface CollectRequest {
   collector: IntelCollector
   keywords: string[]
   sourceTypes: IntelSourceType[]
+  /** 企业画像要点（buildEnterpriseProfileDigest），结合画像优化 Agent 结果；不结合为 null */
+  profileDigest?: string | null
 }
 
 export interface CollectOutcome {
@@ -59,6 +61,7 @@ export class IntelCollectorService {
         keywords: request.keywords,
         sourceTypes: request.sourceTypes,
         maxItems: this.maxItems,
+        profileDigest: request.profileDigest,
       }),
       maxItems: this.maxItems,
       timeoutMs: this.timeoutMs,

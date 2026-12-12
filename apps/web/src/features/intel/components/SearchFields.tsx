@@ -1,9 +1,15 @@
 /**
  * @file 采集参数表单项
- * @description 行业采集配置与手动采集表单共用的表单项：关键词与 Hashtag（回车、逗号或空格分隔，Hashtag 输入后即规范化为 #正文，无效时提示）、按平台分组的版位复选框（默认全部）、目标市场与内容语言（含“不限”）；必须放在 antd Form 内使用。
+ * @description 行业采集配置与手动采集表单共用的表单项：关键词与 Hashtag（回车、逗号或空格分隔，Hashtag 输入后即规范化为 #正文，无效时提示）、按平台分组的版位复选框（默认全部）、目标市场与内容语言（含“不限”）、爆款内容检索策略；必须放在 antd Form 内使用。
  */
-import { normalizeHashtag, type SocialPlacement } from '@knowframe/shared'
-import { Checkbox, Flex, Form, Select, Typography } from 'antd'
+import {
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  normalizeHashtag,
+  SOCIAL_SEARCH_STRATEGY_META,
+  type SocialPlacement,
+  type SocialSearchStrategy,
+} from '@knowframe/shared'
+import { Checkbox, Flex, Form, Select, Tooltip, Typography } from 'antd'
 import { validateHashtags } from '../search-terms'
 import { LANGUAGE_CHOICE_OPTIONS, MARKET_OPTIONS, PLACEMENT_GROUPS } from '../social-labels'
 
@@ -141,6 +147,23 @@ export function LanguageField(): React.JSX.Element {
   return (
     <Form.Item name="language" label="内容语言" rules={[{ required: true }]}>
       <Select options={LANGUAGE_CHOICE_OPTIONS} style={{ minWidth: 140 }} />
+    </Form.Item>
+  )
+}
+
+/** 爆款内容检索策略：每项悬停显示说明，可以一个都不选 */
+export function SearchStrategiesField({ extra }: { extra?: React.ReactNode }): React.JSX.Element {
+  return (
+    <Form.Item name="searchStrategies" label="检索策略" extra={extra}>
+      <Checkbox.Group<SocialSearchStrategy>>
+        <Flex gap={16} wrap>
+          {ALL_SOCIAL_SEARCH_STRATEGIES.map(strategy => (
+            <Tooltip key={strategy} title={SOCIAL_SEARCH_STRATEGY_META[strategy].description}>
+              <Checkbox value={strategy}>{SOCIAL_SEARCH_STRATEGY_META[strategy].label}</Checkbox>
+            </Tooltip>
+          ))}
+        </Flex>
+      </Checkbox.Group>
     </Form.Item>
   )
 }

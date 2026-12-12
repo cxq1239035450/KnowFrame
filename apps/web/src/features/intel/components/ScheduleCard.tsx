@@ -1,6 +1,6 @@
 /**
  * @file 每日定时采集状态卡片
- * @description 展示每日定时采集是否开启、执行时间（每天固定时刻显示为中文）与时区、下次与上次执行时间、参与的启用中行业采集配置数；定时规则由服务端环境变量 INTEL_SCHEDULE_* 配置，页面只读。
+ * @description 展示每日定时采集是否开启、执行时间（每天固定时刻显示为中文）与时区、下次与上次执行时间、参与的启用中行业采集配置数；定时规则由管理员配置，页面只读，不向运营人员展示配置方式。
  */
 import { Alert, Badge, Card, Descriptions, Skeleton, Typography } from 'antd'
 import { formatDateTime } from '@/lib/format'
@@ -45,8 +45,7 @@ export function ScheduleCard(): React.JSX.Element {
     <Card size="small" title="每日定时采集">
       {body()}
       <Typography.Text type="secondary">
-        每天按启用中的行业采集配置采集热点资讯与爆款内容；开关与时间通过服务端环境变量
-        INTEL_SCHEDULE_* 配置。
+        每天按启用中的行业采集配置采集热点资讯与爆款内容；定时规则由管理员配置。
       </Typography.Text>
     </Card>
   )

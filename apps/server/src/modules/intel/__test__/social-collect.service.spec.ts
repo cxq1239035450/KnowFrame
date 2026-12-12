@@ -1,7 +1,8 @@
 /**
  * @file 爆款内容采集服务测试
- * @description 验证按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）调用 Agent（幂等键 <批次 id>-social），写入新内容（记录配置、版位、市场与语言）并记录批次的内容 id，已采集过的内容只合并非空的新数据（页面核对的数据依据不被搜索摘录降级），重试时上一次写入的内容仍计入本批次，没有内容时直接完成，以及结果不合格、没有版位或没有关键词时判定为不可重试。
+ * @description 验证按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）调用 Agent（幂等键 <批次 id>-social），写入新内容（记录配置、版位、市场与语言）并记录批次的内容 id，已采集过的内容只合并非空的新数据（页面核对的数据依据不被搜索摘录降级），重试时上一次写入的内容仍计入本批次，按检索策略在提示词中附上同一配置这些版位上批次创建前首次采集的链接、轮换的搜索角度与画像扩充搜索词（全部关闭时不附），推进了批次状态且有首次采集到的内容时发布 intel.social.collected 事件（带新内容 id 与补充维度），没有内容时直接完成，以及结果不合格、没有版位或没有关键词时判定为不可重试。
  */
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { UnrecoverableError } from 'bullmq'
 import {
   BotReviewStatus,
@@ -15,11 +16,41 @@ import { InMemoryRepository } from '@utils/__test__/in-memory.fakes'
 import type { IntelCollectionEntity } from '../entities/intel-collection.entity'
 import type { IntelSocialVideoEntity } from '../entities/intel-social-video.entity'
 import type { IntelTopicEntity } from '../entities/intel-topic.entity'
+import { IntelEvent, type IntelSocialCollectedEvent } from '../intel.events'
 import { SocialCollectService, socialVideoMergePatch } from '../social/social-collect.service'
 import type { NormalizedSocialVideo } from '../social/social-normalize'
 import { socialCollectionRow, socialConfig, topicRow, videoRow } from './intel.fixtures'
 
 const CREATED_AT = new Date('2026-02-01T00:00:00.000Z')
+
+const enterpriseProfiles: {
+  resolveContentForPrompt: jest.Mock
+  resolveContentOrNull: jest.Mock
+} = {
+  resolveContentForPrompt: jest.fn(async () => null),
+  resolveContentOrNull: jest.fn(async () => null),
+}
+
+const PROFILE_ID = '00000000-0000-4000-8000-000000000001'
+
+/** 最小可用的企业画像内容，验证画像要点进入提示词与排除过滤 */
+const profileContent = (overrides: Record<string, unknown> = {}) => ({
+  name: 'DQSV',
+  summary: '工业阀门制造商',
+  industry: '工业阀门制造',
+  products: [{ name: '单座控制阀', category: '控制阀', description: '' }],
+  applications: ['油气'],
+  targetCustomers: ['EPC 采购'],
+  sellingPoints: ['按项目选型'],
+  markets: ['全球'],
+  keywords: ['control valve'],
+  hashtags: ['#valve'],
+  wantedContent: ['工厂生产与测试'],
+  excludedContent: ['家装水管 DIY'],
+  confidence: 'high',
+  evidence: [],
+  ...overrides,
+})
 
 describe('SocialCollectService', () => {
   let agent: MockAgentAdapter
@@ -27,8 +58,16 @@ describe('SocialCollectService', () => {
   let videos: InMemoryRepository<IntelSocialVideoEntity>
   let collections: InMemoryRepository<IntelCollectionEntity>
   let service: SocialCollectService
+  let collected: IntelSocialCollectedEvent[]
 
   beforeEach(() => {
+    enterpriseProfiles.resolveContentForPrompt.mockReset().mockResolvedValue(null)
+    enterpriseProfiles.resolveContentOrNull.mockReset().mockResolvedValue(null)
+    collected = []
+    const events = new EventEmitter2()
+    events.on(IntelEvent.SOCIAL_COLLECTED, (event: IntelSocialCollectedEvent) =>
+      collected.push(event),
+    )
     agent = new MockAgentAdapter()
     topics = new InMemoryRepository<IntelTopicEntity>()
     videos = new InMemoryRepository<IntelSocialVideoEntity>({}, ['urlKey'])
@@ -38,7 +77,9 @@ describe('SocialCollectService', () => {
       topics as never,
       videos as never,
       collections as never,
+      events,
       socialConfig({ INTEL_SOCIAL_MAX_VIDEOS: 5 }) as never,
+      enterpriseProfiles as never,
     )
   })
 
@@ -86,21 +127,117 @@ describe('SocialCollectService', () => {
         .map(video => video.id)
         .sort(),
     )
+    expect(collected).toHaveLength(1)
+    expect(collected[0]).toMatchObject({
+      collectionId: collection.id,
+      analysisAspects: collection.analysisAspects,
+    })
+    expect(collected[0]!.newVideoIds.sort()).toEqual([...saved.videoIds].sort())
+  })
+
+  it('结合企业画像：提示词带画像要点，命中“不想要的内容”的内容被确定性丢弃', async () => {
+    // mock Agent 为每个版位生成一条内容，描述中带版位名；排除 tiktok-feed 后只剩 youtube-shorts
+    enterpriseProfiles.resolveContentOrNull.mockResolvedValue(
+      profileContent({ excludedContent: ['tiktok-feed'] }),
+    )
+    const collection = collections.seed(socialCollectionRow(null, { profileId: PROFILE_ID }))
+    const collect = jest.spyOn(agent, 'collectSocialVideos')
+
+    const saved = await service.run(collection)
+
+    expect(enterpriseProfiles.resolveContentOrNull).toHaveBeenCalledWith(PROFILE_ID)
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.stringContaining('<企业画像>') }),
+    )
+    expect(videos.all().map(video => video.placement)).toEqual([SocialPlacement.YOUTUBE_SHORTS])
+    expect(saved).toMatchObject({ itemCount: 1, newItemCount: 1 })
+  })
+
+  it('检索策略：排除同一配置在这些版位上、批次创建前首次采集的内容，轮换搜索角度，用画像扩充搜索词', async () => {
+    enterpriseProfiles.resolveContentOrNull.mockResolvedValue(profileContent())
+    const topic = topics.seed(topicRow('户外储能'))
+    const before = new Date('2026-01-15T00:00:00.000Z')
+    videos.seed(videoRow(topic.id, 1, { firstSeenAt: before }))
+    videos.seed(
+      videoRow(topic.id, 2, {
+        placement: SocialPlacement.YOUTUBE_SHORTS,
+        url: 'https://www.youtube.com/shorts/seen2',
+        firstSeenAt: before,
+      }),
+    )
+    // 其他配置、未要求的版位、批次创建之后首次采集的内容不排除
+    videos.seed(videoRow('other-topic', 3, { firstSeenAt: before }))
+    videos.seed(
+      videoRow(topic.id, 4, {
+        placement: SocialPlacement.INSTAGRAM_REELS,
+        url: 'https://www.instagram.com/reel/seen4',
+        firstSeenAt: before,
+      }),
+    )
+    videos.seed(videoRow(topic.id, 5, { firstSeenAt: new Date('2026-02-02T00:00:00.000Z') }))
+    const collection = collections.seed(socialCollectionRow(topic.id, { createdAt: CREATED_AT }))
+    const collect = jest.spyOn(agent, 'collectSocialVideos')
+
+    await service.run(collection)
+
+    const prompt = (collect.mock.calls[0]![0] as { prompt: string }).prompt
+    expect(prompt).toContain('下面 2 条内容此前已经采集过')
+    expect(prompt).toContain('- https://www.tiktok.com/@brand/video/1')
+    expect(prompt).toContain('- https://www.youtube.com/shorts/seen2')
+    for (const url of [
+      'https://www.tiktok.com/@brand/video/3',
+      'https://www.instagram.com/reel/seen4',
+      'https://www.tiktok.com/@brand/video/5',
+    ]) {
+      expect(prompt).not.toContain(url)
+    }
+    expect(prompt).toContain('本批次优先从下面这些角度组织搜索词')
+    expect(prompt).toContain('画像扩充搜索词：单座控制阀、控制阀、油气、control valve、valve')
+  })
+
+  it('检索策略全部关闭时提示词不带已采集链接、搜索角度与画像扩充搜索词', async () => {
+    enterpriseProfiles.resolveContentOrNull.mockResolvedValue(profileContent())
+    const topic = topics.seed(topicRow('户外储能'))
+    videos.seed(videoRow(topic.id, 1, { firstSeenAt: new Date('2026-01-15T00:00:00.000Z') }))
+    const collection = collections.seed(
+      socialCollectionRow(topic.id, { createdAt: CREATED_AT, searchStrategies: [] }),
+    )
+    const collect = jest.spyOn(agent, 'collectSocialVideos')
+
+    await service.run(collection)
+
+    const prompt = (collect.mock.calls[0]![0] as { prompt: string }).prompt
+    expect(prompt).toContain('<企业画像>')
+    expect(prompt).not.toContain('已采集过的内容')
+    expect(prompt).not.toContain('本批次优先从下面这些角度')
+    expect(prompt).not.toContain('画像扩充搜索词')
   })
 
   it('已采集过的内容计入批次但不算新内容，并合并新数据；重试时已写入的内容仍算新内容', async () => {
-    const first = collections.seed(socialCollectionRow(null, { createdAt: CREATED_AT }))
+    // 关闭检索策略：轮换角度会让不同批次的提示词不同，mock Agent 就不会返回同样的内容
+    const scope = { createdAt: CREATED_AT, searchStrategies: [] }
+    const first = collections.seed(socialCollectionRow(null, scope))
     await service.run(first)
     // 同样的采集要求与参考时间得到同样的内容
-    const second = collections.seed(socialCollectionRow(null, { createdAt: CREATED_AT }))
+    const second = collections.seed(socialCollectionRow(null, scope))
     const again = await service.run(second)
     expect(again).toMatchObject({ itemCount: 2, newItemCount: 0 })
+    // 再次采集到的内容已经发起过拆解，不再发布事件
+    expect(collected.map(event => event.collectionId)).toEqual([first.id])
     expect(videos.all()).toHaveLength(2)
     expect(videos.all().every(video => video.lastCollectionId === second.id)).toBe(true)
 
     collections.rows.get(first.id)!.status = IntelCollectionStatus.COLLECTING
     const retried = await service.run(collections.rows.get(first.id)!)
     expect(retried.newItemCount).toBe(2)
+    expect(collected.map(event => event.collectionId)).toEqual([first.id, first.id])
+  })
+
+  it('批次已不在采集中（过期的重复执行）时不发布事件', async () => {
+    const collection = collections.seed(socialCollectionRow(null))
+    collections.rows.get(collection.id)!.status = IntelCollectionStatus.FAILED
+    await service.run(collection)
+    expect(collected).toEqual([])
   })
 
   it('Agent 没有返回内容时直接完成批次', async () => {
@@ -112,6 +249,7 @@ describe('SocialCollectService', () => {
     const saved = await service.run(collection)
     expect(saved).toMatchObject({ status: IntelCollectionStatus.COMPLETED, itemCount: 0 })
     expect(saved.reviewAttempt).toBe(0)
+    expect(collected).toEqual([])
   })
 
   it('结果全部不合格、没有版位或没有关键词时抛出不可重试错误', async () => {

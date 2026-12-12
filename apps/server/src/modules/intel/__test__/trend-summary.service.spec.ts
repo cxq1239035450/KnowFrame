@@ -1,6 +1,6 @@
 /**
  * @file 爆款规律总结服务测试
- * @description 验证总结任务取批次全部内容（播放量高的在前）交给 Agent（幂等键 <批次 id>-summary-<轮次>）、写入服务端统计的高频内容标签并保存为 completed、提交为 trend 类型的入库候选（来源 intel-social-summary，幂等键带轮次，元数据带行业、版位、市场、语言、采集时间与批次评分表）并累加批次候选数；已完成但未提交时重试只补做提交；过期轮次或不在生成中时跳过；没有内容或结果不可用判定为不可重试；最终失败只标记当前轮次。
+ * @description 验证总结任务取批次全部内容（播放量高的在前）交给 Agent（幂等键 <批次 id>-summary-<轮次>）、写入服务端统计的高频内容标签并保存为 completed、提交为 trend 类型的入库候选（沿用来源批次的企业，原企业不可用时跳过提交；来源 intel-social-summary，幂等键带轮次，元数据带行业、版位、市场、语言、采集时间与批次评分表）并累加批次候选数；已完成但未提交时重试只补做提交；过期轮次或不在生成中时跳过；没有内容或结果不可用判定为不可重试；最终失败只标记当前轮次。
  */
 import { UnrecoverableError } from 'bullmq'
 import {
@@ -18,8 +18,10 @@ import type { IntelTopicEntity } from '../entities/intel-topic.entity'
 import type { TrendSummaryService } from '../summaries/trend-summary.service'
 import {
   fakeCandidates,
+  fakeEnterpriseOwner,
   socialCollectionRow,
   topicRow,
+  OWNER_PROFILE_ID,
   trendSummaryServiceOf,
   videoRow,
 } from './intel.fixtures'
@@ -108,6 +110,7 @@ describe('TrendSummaryService', () => {
         sourceKey: `intel-social-summary:${collection.id}-1`,
         kind: KnowledgeEntryKind.TREND,
         category: 'trend',
+        profileId: OWNER_PROFILE_ID,
         metadata: expect.objectContaining({
           topicId: topic.id,
           topicName: '阀门',
@@ -138,6 +141,27 @@ describe('TrendSummaryService', () => {
     expect(summarize).not.toHaveBeenCalled()
     expect(result.candidateId).toBe('cand-1')
     expect(candidates.submit).toHaveBeenCalledTimes(2)
+  })
+
+  it('还没有企业画像时保存总结，但跳过入库提交', async () => {
+    service = trendSummaryServiceOf({
+      collections,
+      queue,
+      videos,
+      topics,
+      agent,
+      candidates,
+      enterpriseProfiles: fakeEnterpriseOwner(null),
+    })
+    const collection = seedBatch()
+    const result = await service.run({ collectionId: collection.id, attempt: 1 })
+    expect(result).toEqual({ collectionId: collection.id, candidateId: null, skipped: false })
+    expect(candidates.submit).not.toHaveBeenCalled()
+    expect(collections.rows.get(collection.id)).toMatchObject({
+      summaryStatus: TrendSummaryStatus.COMPLETED,
+      summaryCandidateId: null,
+      candidateCount: 0,
+    })
   })
 
   it('过期轮次或不在生成中时跳过', async () => {

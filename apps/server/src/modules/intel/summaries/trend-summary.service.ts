@@ -1,6 +1,6 @@
 /**
  * @file 爆款规律总结服务
- * @description 执行 intel 队列中的爆款规律总结任务：爆款内容批次采集到内容后（不等 bot 校验）按 <批次 id>-summary-<summaryAttempt> 投递。任务只处理 summaryAttempt 与任务一致且生成中的批次：取批次中的全部内容（播放量高的在前）交给 Agent 总结（幂等键同 jobId），规范化并写入服务端统计的高频内容标签后条件保存为 completed，再提交为入库候选（来源 intel-social-summary，条目类型 trend，幂等键 intel-social-summary:<批次 id>-<summaryAttempt>，元数据带行业、版位、市场、语言与采集时间），记录候选 id 并累加批次的候选数；已完成但尚未提交候选时重试只补做提交。重试耗尽后由处理器调用 markFailed。
+ * @description 执行 intel 队列中的爆款规律总结任务：爆款内容批次采集到内容后（不等 bot 校验）按 <批次 id>-summary-<summaryAttempt> 投递。任务只处理 summaryAttempt 与任务一致且生成中的批次：取批次中的全部内容（播放量高的在前）交给 Agent 总结（幂等键同 jobId），规范化并写入服务端统计的高频内容标签后条件保存为 completed，再提交为入库候选（归属批次所属工作空间，原企业不存在时跳过提交；来源 intel-social-summary，条目类型 trend，幂等键 intel-social-summary:<批次 id>-<summaryAttempt>，元数据带行业、版位、市场、语言与采集时间），记录候选 id 并累加批次的候选数；已完成但尚未提交候选时重试只补做提交。重试耗尽后由处理器调用 markFailed。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Inject, Injectable, Logger } from '@nestjs/common'
@@ -12,12 +12,15 @@ import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialE
 import {
   KnowledgeCandidateSource,
   KnowledgeEntryKind,
+  KNOWLEDGE_PROFILE_REQUIRED_HINT,
   type SocialTrendSummary,
   TrendSummaryStatus,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import type { Env } from '@configs/env.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { KnowledgeCandidateService } from '@modules/knowledge/candidates/knowledge-candidate.service'
 import { toErrorMessage } from '@utils/queue-job.util'
 import { IntelCollectionEntity } from '../entities/intel-collection.entity'
@@ -56,17 +59,16 @@ export class TrendSummaryService {
     @Inject(AGENT_PORT) private readonly agent: AgentPort,
     private readonly candidates: KnowledgeCandidateService,
     config: ConfigService<Env, true>,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {
     this.timeoutMs = config.get('INTEL_SUMMARY_TIMEOUT_MS', { infer: true })
   }
 
   /** 按 jobId 去重，重复投递同一轮总结不会重复执行 */
   async enqueue(collectionId: string, attempt: number): Promise<void> {
-    await this.intelQueue.add(
-      JobName.INTEL_SUMMARY,
-      { collectionId, attempt },
-      { jobId: summaryJobId(collectionId, attempt) },
-    )
+    await this.intelQueue.add(JobName.INTEL_SUMMARY, workspaceJob({ collectionId, attempt }), {
+      jobId: summaryJobId(collectionId, attempt),
+    })
   }
 
   async run(data: IntelSummaryJobData): Promise<IntelSummaryJobResult> {
@@ -201,6 +203,15 @@ export class TrendSummaryService {
           select: { id: true, name: true },
         })
       : null
+    const profileId = await this.enterpriseProfiles.resolveKnowledgeOwner(collection.profileId)
+    if (!profileId) {
+      this.logger.warn({
+        msg: '没有企业画像，跳过爆款规律总结入库提交',
+        collectionId: collection.id,
+        reason: KNOWLEDGE_PROFILE_REQUIRED_HINT,
+      })
+      return { collectionId: collection.id, candidateId: null, skipped: false }
+    }
     const topicName = topic?.name ?? null
     const attempt = collection.summaryAttempt
     const sourceKey = sourceKeyOfTrendSummary(collection.id, attempt)
@@ -225,6 +236,7 @@ export class TrendSummaryService {
         }),
         sourceUrl: null,
         category: TREND_KNOWLEDGE_CATEGORY,
+        profileId,
         metadata: {
           topicId: collection.topicId,
           topicName,

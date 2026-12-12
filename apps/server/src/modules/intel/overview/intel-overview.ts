@@ -73,7 +73,7 @@ export interface IntelAssistantSnapshot {
   retryableCollections: AssistantRetryableCollectionSnapshot[]
 }
 
-const KIND_LABELS: Record<IntelCollectionKind, string> = {
+export const COLLECTION_KIND_LABELS: Record<IntelCollectionKind, string> = {
   [IntelCollectionKind.NEWS]: '热点资讯采集',
   [IntelCollectionKind.SOCIAL]: '爆款内容采集',
 }
@@ -96,7 +96,7 @@ function toActivity(collection: RecentIntelCollection): DashboardActivity {
   return {
     id: `intel-collection-${collection.id}`,
     section: AppSection.INTEL,
-    title: `${collection.trigger === IntelTrigger.SCHEDULE ? '定时' : ''}${KIND_LABELS[collection.kind]}`,
+    title: `${collection.trigger === IntelTrigger.SCHEDULE ? '定时' : ''}${COLLECTION_KIND_LABELS[collection.kind]}`,
     description: `${terms.length > 0 ? terms.join('、') : '未填写关键词'} · ${status}`,
     occurredAt: collection.createdAt.toISOString(),
   }
@@ -119,7 +119,8 @@ export function buildRetryableCollectionReason(input: {
   ) {
     return null
   }
-  const reviewable = input.kind === IntelCollectionKind.SOCIAL ? input.itemCount : input.newItemCount
+  const reviewable =
+    input.kind === IntelCollectionKind.SOCIAL ? input.itemCount : input.newItemCount
   if (reviewable === 0) return null
   if (input.reviewFailed) return `Bot 校验失败：${input.reviewError ?? '未知原因'}`
   if (input.error) return input.error

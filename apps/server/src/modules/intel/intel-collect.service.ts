@@ -1,6 +1,6 @@
 /**
  * @file 采集执行服务
- * @description 执行 intel 队列中的采集任务：热点资讯批次走 采集 → 管线处理 → 保存新资料（记录批次 id、关联的行业采集配置、市场与语言）→ 条件更新批次（有新资料进入 bot 校验，没有新资料直接完成）；爆款内容批次交给 SocialCollectService。随后下发校验任务（爆款内容批次同时下发爆款规律总结任务）。不直接写入知识库，资料经校验与人工审批后才入库。整个过程幂等，可被队列安全重试：已离开采集中的批次不再重新采集，只补发校验任务。
+ * @description 执行 intel 队列中的采集任务：热点资讯批次走 采集（结合批次所属工作空间已完成的企业画像优化 Agent 结果）→ 管线处理 → 保存新资料（记录批次 id、关联的行业采集配置、市场与语言）→ 条件更新批次（有新资料进入 bot 校验，没有新资料直接完成）；爆款内容批次交给 SocialCollectService。随后下发校验任务（爆款内容批次同时下发爆款规律总结任务）。不直接写入知识库，资料经校验与人工审批后才入库。整个过程幂等，可被队列安全重试：已离开采集中的批次不再重新采集，只补发校验任务。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Injectable, Logger } from '@nestjs/common'
@@ -9,11 +9,14 @@ import type { Queue } from 'bullmq'
 import { In, Repository } from 'typeorm'
 import {
   BotReviewStatus,
+  buildEnterpriseProfileDigest,
   IntelCollectionKind,
   IntelCollectionStatus,
   TrendSummaryStatus,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import { JobName, QueueName } from '@enums/queue.enum'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { toErrorMessage } from '@utils/queue-job.util'
 import { IntelCollectorService } from './collectors/intel-collector.service'
 import { IntelCollectionEntity } from './entities/intel-collection.entity'
@@ -42,6 +45,7 @@ export class IntelCollectService {
     private readonly intelQueue: Queue<IntelReviewJobData>,
     private readonly socialCollect: SocialCollectService,
     private readonly trendSummary: TrendSummaryService,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {}
 
   async collect(job: IntelCollectJobData): Promise<IntelCollectJobResult> {
@@ -70,7 +74,7 @@ export class IntelCollectService {
     ) {
       await this.intelQueue.add(
         JobName.INTEL_REVIEW,
-        { collectionId: collection.id, attempt: collection.reviewAttempt },
+        workspaceJob({ collectionId: collection.id, attempt: collection.reviewAttempt }),
         { jobId: reviewJobId(collection.id, collection.reviewAttempt) },
       )
     }
@@ -105,11 +109,13 @@ export class IntelCollectService {
   }
 
   private async runCollect(collection: IntelCollectionEntity): Promise<IntelCollectionEntity> {
+    const profile = await this.enterpriseProfiles.resolveContentOrNull(collection.profileId)
     const { documents, engine } = await this.collector.collect({
       collectionId: collection.id,
       collector: collection.collector,
       keywords: collection.keywords,
       sourceTypes: collection.sourceTypes,
+      profileDigest: profile ? buildEnterpriseProfileDigest(profile) : null,
     })
     const items = runIntelPipeline(documents, new Date().toISOString())
     await this.saveNew(collection, items)

@@ -1,6 +1,6 @@
 /**
  * @file 用户画像服务测试
- * @description 验证推断任务取该槽位（配置 × 版位 × 市场 × 语言）播放量高的内容交给 Agent（幂等键 <画像 id>-persona）、保存画像并提交为 persona 类型的入库候选（元数据带槽位键、版位、市场、语言与版本，标记为推断、附批次评分表）、累加批次候选数；批次按版位创建画像且重复执行复用；已完成但未提交时重试只补做提交；非 generating 跳过；结果不可用判定为不可重试；最终失败标记 failed；重新生成的 404 / 409 与版本递增；列表默认只返回每个槽位的最新版本。
+ * @description 验证推断任务取该槽位（配置 × 版位 × 市场 × 语言）播放量高的内容交给 Agent（幂等键 <画像 id>-persona）、保存画像并提交为 persona 类型的入库候选（沿用批次或当前工作空间的企业，原企业不可用时跳过提交；元数据带槽位键、版位、市场、语言与版本，标记为推断、附批次评分表）、累加批次候选数；批次按版位创建画像且重复执行复用；已完成但未提交时重试只补做提交；非 generating 跳过；结果不可用判定为不可重试；最终失败标记 failed；重新生成的 404 / 409 与版本递增；列表默认只返回每个槽位的最新版本。
  */
 import { UnrecoverableError } from 'bullmq'
 import {
@@ -26,7 +26,15 @@ import type { IntelSocialVideoEntity } from '../entities/intel-social-video.enti
 import type { IntelTopicEntity } from '../entities/intel-topic.entity'
 import { AudiencePersonaService } from '../personas/audience-persona.service'
 import type { PersonaSlot } from '../personas/persona-knowledge'
-import { personaRow, socialCollectionRow, socialConfig, topicRow, videoRow } from './intel.fixtures'
+import {
+  fakeEnterpriseOwner,
+  OWNER_PROFILE_ID,
+  personaRow,
+  socialCollectionRow,
+  socialConfig,
+  topicRow,
+  videoRow,
+} from './intel.fixtures'
 
 describe('AudiencePersonaService', () => {
   let personas: InMemoryRepository<IntelAudiencePersonaEntity>
@@ -36,6 +44,7 @@ describe('AudiencePersonaService', () => {
   let queue: FakeQueue
   let agent: MockAgentAdapter
   let candidates: { submit: jest.Mock }
+  let enterpriseProfiles: { resolveKnowledgeOwner: jest.Mock }
   let service: AudiencePersonaService
   let topic: IntelTopicEntity
 
@@ -61,6 +70,7 @@ describe('AudiencePersonaService', () => {
     collections = new InMemoryRepository<IntelCollectionEntity>()
     queue = new FakeQueue()
     agent = new MockAgentAdapter()
+    enterpriseProfiles = fakeEnterpriseOwner()
     candidates = {
       submit: jest.fn(async (inputs: SubmitKnowledgeCandidateInput[]) => ({
         created: inputs.length,
@@ -76,6 +86,7 @@ describe('AudiencePersonaService', () => {
       agent,
       candidates as never,
       socialConfig({ INTEL_PERSONA_MAX_VIDEOS: 2 }) as never,
+      enterpriseProfiles as never,
     )
     topic = topics.seed(topicRow('户外储能'))
   })
@@ -134,6 +145,7 @@ describe('AudiencePersonaService', () => {
         kind: KnowledgeEntryKind.PERSONA,
         title: '户外储能 · TikTok 信息流 · 美国 · English 用户画像 v1',
         category: 'persona',
+        profileId: OWNER_PROFILE_ID,
         scorecard: scorecard.scorecard,
         metadata: expect.objectContaining({
           slotKey: `persona:${topic.id}:tiktok-feed:us:en`,
@@ -150,6 +162,24 @@ describe('AudiencePersonaService', () => {
         }),
       })
       expect(input!.content).toContain('不是平台统计数据')
+    })
+
+    it('还没有企业画像时画像照常完成，但跳过入库提交', async () => {
+      enterpriseProfiles.resolveKnowledgeOwner.mockResolvedValue(null)
+      videos.seed(videoRow(topic.id, 1))
+      const collection = collections.seed(socialCollectionRow(topic.id))
+      const persona = personas.seed(personaRow(topic.id, { collectionId: collection.id }))
+      await expect(service.run({ personaId: persona.id })).resolves.toEqual({
+        personaId: persona.id,
+        candidateId: null,
+        skipped: false,
+      })
+      expect(candidates.submit).not.toHaveBeenCalled()
+      expect(personas.rows.get(persona.id)).toMatchObject({
+        status: AudiencePersonaStatus.COMPLETED,
+        candidateId: null,
+      })
+      expect(collections.rows.get(collection.id)!.candidateCount).toBe(0)
     })
 
     it('通用画像不限配置取内容', async () => {

@@ -1,6 +1,6 @@
 /**
  * @file 爆款内容实体
- * @description 保存 Agent 按版位采集到的社媒爆款内容：关联的行业采集配置、平台与版位、市场与语言、链接、账号、时长、开场钩子、原帖 Hashtag 与中文内容标签、可选的播放与互动数据（页面上拿不到的为空，不允许估算）、评论样本与爆款原因、数据依据（打开页面核对或搜索结果摘录），以及首次与最近一次采集到它的批次和时间。url_key（平台 + 归一化链接的 sha256）唯一，同一内容再次采集到时只更新数据。
+ * @description 保存 Agent 按版位采集到的社媒爆款内容：关联的行业采集配置、平台与版位、市场与语言、链接、账号、时长、开场钩子、原帖 Hashtag 与中文内容标签、可选的播放与互动数据（页面上拿不到的为空，不允许估算）、评论样本与爆款原因、数据依据（打开页面核对或搜索结果摘录），以及首次与最近一次采集到它的批次和时间。url_key（平台 + 归一化链接的 sha256）在企业内唯一，同一内容再次采集到时只更新数据。
  */
 import {
   Column,
@@ -25,9 +25,12 @@ const BIGINT_TO_NUMBER: ValueTransformer = {
   from: (value: string | null) => (value === null ? null : Number(value)),
 }
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('intel_social_videos')
+@Index(['workspaceId', 'urlKey'], { unique: true })
 @Index(['placement', 'market'])
-export class IntelSocialVideoEntity {
+export class IntelSocialVideoEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 
@@ -59,7 +62,6 @@ export class IntelSocialVideoEntity {
   @Column({ type: 'text', comment: '内容链接（已去掉跟踪参数）' })
   url: string
 
-  @Index({ unique: true })
   @Column({ type: 'varchar', length: 64, comment: '平台 + 归一化链接的 sha256，用于去重' })
   urlKey: string
 

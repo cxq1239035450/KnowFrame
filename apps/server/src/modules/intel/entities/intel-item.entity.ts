@@ -1,12 +1,15 @@
 /**
  * @file 情报资料实体
- * @description 保存清洗后的情报资料及溯源信息（含目标市场、语言与关联的行业采集配置），记录首次采集到它的采集批次；content_hash 唯一，用于跨批次去重。
+ * @description 保存清洗后的情报资料及溯源信息（含目标市场、语言与关联的行业采集配置），记录首次采集到它的采集批次；content_hash 在企业内唯一，用于跨批次去重。
  */
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm'
 import type { IntelSourceType, OutputLanguage, PublishMarket } from '@knowframe/shared'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('intel_items')
-export class IntelItemEntity {
+@Index(['workspaceId', 'contentHash'], { unique: true })
+export class IntelItemEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 
@@ -35,7 +38,6 @@ export class IntelItemEntity {
   @Column({ type: 'text', comment: '清洗后的正文' })
   content: string
 
-  @Index({ unique: true })
   @Column({ type: 'varchar', length: 64, comment: '归一化正文的 sha256，用于去重' })
   contentHash: string
 

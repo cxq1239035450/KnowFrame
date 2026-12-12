@@ -2,16 +2,17 @@
  * @file 情报模块类型
  * @description 定义 intel 队列中采集、bot 校验、用户画像推断、爆款规律总结与每日定时采集任务的数据结构及确定性 jobId。
  */
+import type { WorkspaceJobData } from '@common/workspace/workspace-job'
 import type { IntelSourceType } from '@knowframe/shared'
 
-export interface IntelCollectJobData {
+export interface IntelCollectJobData extends WorkspaceJobData {
   collectionId: string
   keywords: string[]
   sourceTypes: IntelSourceType[]
 }
 
 /** attempt 与采集批次的 reviewAttempt 一致时才写回校验结果 */
-export interface IntelReviewJobData {
+export interface IntelReviewJobData extends WorkspaceJobData {
   collectionId: string
   attempt: number
 }
@@ -39,7 +40,7 @@ export function reviewJobId(collectionId: string, attempt: number): string {
 }
 
 /** 每个画像版本只推断一次，重复投递按 jobId 去重 */
-export interface IntelPersonaJobData {
+export interface IntelPersonaJobData extends WorkspaceJobData {
   personaId: string
 }
 
@@ -55,7 +56,7 @@ export function personaJobId(personaId: string): string {
 }
 
 /** attempt 与采集批次的 summaryAttempt 一致时才写回总结 */
-export interface IntelSummaryJobData {
+export interface IntelSummaryJobData extends WorkspaceJobData {
   collectionId: string
   attempt: number
 }
@@ -71,7 +72,7 @@ export function summaryJobId(collectionId: string, attempt: number): string {
   return `${collectionId}-summary-${attempt}`
 }
 
-/** 定时任务由 BullMQ job scheduler 产生，日期取任务创建时间 */
+/** 定时任务由 BullMQ job scheduler 产生，日期取 cron 计划触发时刻 */
 export type IntelScheduleJobData = Record<string, never>
 
 export interface IntelScheduleJobResult {

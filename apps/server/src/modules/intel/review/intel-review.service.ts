@@ -1,6 +1,6 @@
 /**
  * @file 采集批次校验服务
- * @description 执行 intel 队列中的 bot 校验任务：只处理状态为 reviewing 且 reviewAttempt 与任务一致的批次；把本批次材料交给 bot 生成评分表并条件保存。热点资讯批次随后把每篇新资料连同评分表提交为入库候选（由知识库模块评估与审批），记录候选数；爆款内容批次不提交内容本身，而是为批次中每个有内容的版位（按批次的行业采集配置、市场与语言）创建用户画像版本并投递推断任务（画像完成后再提交入库审批），记录画像数。最后把批次标记为 completed。评分表已保存但后续步骤失败时，重试只补做后续步骤。重试耗尽后由处理器调用 markFailed。
+ * @description 执行 intel 队列中的 bot 校验任务：只处理状态为 reviewing 且 reviewAttempt 与任务一致的批次；把本批次材料交给 bot 生成评分表并条件保存。热点资讯批次随后把每篇新资料连同评分表提交为入库候选（归属批次所属工作空间，原企业不存在时跳过提交、候选数为 0；由知识库模块评估与审批），记录候选数；爆款内容批次不提交内容本身，而是为批次中每个有内容的版位（按批次的行业采集配置、市场与语言）创建用户画像版本并投递推断任务（画像完成后再提交入库审批），记录画像数。最后把批次标记为 completed。评分表已保存但后续步骤失败时，重试只补做后续步骤。重试耗尽后由处理器调用 markFailed。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
@@ -13,12 +13,14 @@ import {
   IntelCollectionStatus,
   KnowledgeCandidateSource,
   KnowledgeEntryKind,
+  KNOWLEDGE_PROFILE_REQUIRED_HINT,
   SCORECARD_DIMENSIONS,
   type Scorecard,
   ScorecardSubject,
 } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { REVIEWER_PORT, type ReviewerPort } from '@integrations/reviewer/reviewer.port'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import {
   KnowledgeCandidateService,
   type SubmitKnowledgeCandidateInput,
@@ -38,6 +40,7 @@ import { buildSocialReviewMaterial } from './social-review-material'
 export function toCandidateInput(
   item: IntelItemEntity,
   scorecard: Scorecard,
+  profileId: string,
 ): SubmitKnowledgeCandidateInput {
   return {
     source: KnowledgeCandidateSource.INTEL,
@@ -48,6 +51,7 @@ export function toCandidateInput(
     content: item.content,
     sourceUrl: item.sourceUrl,
     category: item.sourceType,
+    profileId,
     metadata: {
       provenance: toIntelItemView(item).provenance,
       contentHash: item.contentHash,
@@ -75,6 +79,7 @@ export class IntelReviewService {
     @InjectRepository(IntelTopicEntity)
     private readonly topicRepository: Repository<IntelTopicEntity>,
     private readonly personas: AudiencePersonaService,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {
     this.timeoutMs = config.get('RAKAZO_REVIEW_TIMEOUT_MS', { infer: true })
   }
@@ -113,11 +118,26 @@ export class IntelReviewService {
     })
     if (!scorecard) return skip
 
-    const submitted = await this.candidates.submit(
-      items.map(item => toCandidateInput(item, scorecard)),
-    )
+    const profileId = await this.enterpriseProfiles.resolveKnowledgeOwner(collection.profileId)
+    let candidateIds = new Map<string, string>()
+    let created = 0
+    if (profileId) {
+      const submitted = await this.candidates.submit(
+        items.map(item => toCandidateInput(item, scorecard, profileId)),
+      )
+      candidateIds = submitted.candidateIds
+      created = submitted.created
+    } else {
+      // 没有企业画像时内容无处归属：批次照常完成，候选数为 0，界面提示先创建企业画像
+      this.logger.warn({
+        msg: '没有企业画像，跳过入库提交',
+        collectionId: collection.id,
+        itemCount: items.length,
+        reason: KNOWLEDGE_PROFILE_REQUIRED_HINT,
+      })
+    }
     const candidateCount = items.filter(item =>
-      submitted.candidateIds.has(sourceKeyOfIntel(item.contentHash)),
+      candidateIds.has(sourceKeyOfIntel(item.contentHash)),
     ).length
     const update = await this.collectionRepository.update(
       {
@@ -135,7 +155,8 @@ export class IntelReviewService {
       verdict: scorecard.verdict,
       score: scorecard.score,
       candidateCount,
-      created: submitted.created,
+      created,
+      profileId,
       applied: Boolean(update.affected),
     })
     return { collectionId: collection.id, candidateCount, skipped: !update.affected }

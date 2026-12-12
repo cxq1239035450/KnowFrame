@@ -1,9 +1,9 @@
 /**
  * @file 热点资讯表格
- * @description 分页展示热点资讯（按关键词采集的情报资料）及其溯源信息（来源、采集时间、发布时间），可按来源类型筛选、展开查看正文。
+ * @description 分页展示热点资讯（按关键词采集的情报资料）及其溯源信息（来源、采集时间、发布时间），可按关键词（标题与正文）搜索、按来源类型筛选、展开查看正文；标题过长时省略，悬停显示完整标题。
  */
 import type { IntelItem, IntelSourceType } from '@knowframe/shared'
-import { Alert, Flex, Select, Table, Tag, Typography } from 'antd'
+import { Alert, Flex, Input, Select, Table, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState } from 'react'
 import { formatDateTime } from '@/lib/format'
@@ -14,7 +14,16 @@ import { INTEL_SOURCE_META, INTEL_SOURCE_OPTIONS } from '../intel-source'
 const PAGE_SIZE = 20
 
 const COLUMNS: ColumnsType<IntelItem> = [
-  { title: '标题', dataIndex: 'title', ellipsis: true },
+  {
+    title: '标题',
+    dataIndex: 'title',
+    ellipsis: { showTitle: false },
+    render: (title: string) => (
+      <Tooltip title={title} placement="topLeft">
+        <span>{title}</span>
+      </Tooltip>
+    ),
+  },
   {
     title: '来源类型',
     dataIndex: ['provenance', 'sourceType'],
@@ -46,15 +55,32 @@ const COLUMNS: ColumnsType<IntelItem> = [
 export function IntelTable(): React.JSX.Element {
   const [page, setPage] = useState(1)
   const [sourceType, setSourceType] = useState<IntelSourceType>()
-  const { data, isFetching, error } = useIntelList({ page, pageSize: PAGE_SIZE, sourceType })
+  const [keyword, setKeyword] = useState<string>()
+  const { data, isFetching, error } = useIntelList({
+    page,
+    pageSize: PAGE_SIZE,
+    sourceType,
+    keyword,
+  })
 
   return (
     <Flex vertical gap={16}>
-      <Flex gap={8} align="center">
-        <span>来源类型</span>
+      <Flex gap={8} align="center" wrap>
+        <Input.Search
+          allowClear
+          aria-label="搜索热点资讯"
+          placeholder="搜索标题或正文"
+          maxLength={100}
+          style={{ width: 280 }}
+          onSearch={value => {
+            setKeyword(value.trim() || undefined)
+            setPage(1)
+          }}
+        />
         <Select
           allowClear
-          placeholder="全部"
+          aria-label="来源类型"
+          placeholder="全部来源类型"
           style={{ width: 160 }}
           options={INTEL_SOURCE_OPTIONS}
           value={sourceType}
@@ -67,9 +93,10 @@ export function IntelTable(): React.JSX.Element {
       {error && <Alert type="error" showIcon title={getErrorMessage(error)} />}
       <Table
         rowKey="id"
+        scroll={{ x: 980 }}
         columns={COLUMNS}
         dataSource={data?.items}
-        loading={isFetching}
+        loading={isFetching && !data}
         expandable={{
           expandedRowRender: item => (
             <Typography.Paragraph className="pre-wrap">{item.content}</Typography.Paragraph>
@@ -83,7 +110,9 @@ export function IntelTable(): React.JSX.Element {
           showSizeChanger: false,
         }}
         locale={{
-          emptyText: '暂无热点资讯，创建任务、在“采集批次”中手动采集或每日定时采集后会出现在这里',
+          emptyText: keyword
+            ? `没有包含“${keyword}”的热点资讯，换个关键词试试`
+            : '暂无热点资讯，创建任务、在“采集批次”中手动采集或每日定时采集后会出现在这里',
         }}
       />
     </Flex>

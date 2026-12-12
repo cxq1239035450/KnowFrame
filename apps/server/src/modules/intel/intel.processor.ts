@@ -1,10 +1,11 @@
 /**
  * @file 情报队列处理器
- * @description 消费 intel 队列，按任务名分派采集、bot 校验、用户画像推断、爆款规律总结与每日定时采集；不可重试的外部错误直接判定失败。最终失败时：采集任务把批次标记为 failed；校验任务记录校验失败；画像任务把画像标记为 failed；总结任务把批次的总结标记为 failed；定时采集只记录日志（当天已创建的批次不受影响，下一次定时照常运行）。只在 worker 中注册。
+ * @description 消费 intel 队列，按任务名分派采集、bot 校验、用户画像推断、爆款规律总结与每日定时采集（日期取 cron 计划触发时刻，而不是延迟任务的创建时间）；不可重试的外部错误直接判定失败。最终失败时：采集任务把批次标记为 failed；校验任务记录校验失败；画像任务把画像标记为 failed；总结任务把批次的总结标记为 failed；定时采集只记录日志（当天已创建的批次不受影响，下一次定时照常运行）。只在 worker 中注册。
  */
-import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq'
+import { Processor } from '@nestjs/bullmq'
 import { Logger } from '@nestjs/common'
 import { type Job, UnrecoverableError } from 'bullmq'
+import { WorkspaceWorkerHost } from '@common/workspace/workspace-worker'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { isFinalFailure, toQueueError } from '@utils/queue-error.util'
 import { IntelCollectService } from './intel-collect.service'
@@ -54,8 +55,19 @@ const isSummaryJob = (job: IntelJob): job is Job<IntelSummaryJobData> =>
 const isScheduleJob = (job: IntelJob): job is Job<IntelScheduleJobData> =>
   job.name === JobName.INTEL_SCHEDULE
 
+/**
+ * 定时任务的计划触发时刻。BullMQ 的 job scheduler 提前创建下一轮延迟任务，job.timestamp 是创建时间
+ * （上一轮执行或应用启动时），会落在前一天；opts.prevMillis 才是 cron 计划时刻。重试时该值不变，
+ * 跨零点的重试仍归入同一天。
+ */
+export function scheduledFireTime(job: Pick<Job, 'timestamp' | 'opts'>): Date {
+  const planned = job.opts.prevMillis
+  if (typeof planned === 'number' && planned > 0) return new Date(planned)
+  return new Date(job.timestamp + (job.opts.delay ?? 0))
+}
+
 @Processor(QueueName.INTEL)
-export class IntelProcessor extends WorkerHost {
+export class IntelProcessor extends WorkspaceWorkerHost<IntelJob, IntelJobResult> {
   private readonly logger = new Logger(IntelProcessor.name)
 
   constructor(
@@ -68,7 +80,12 @@ export class IntelProcessor extends WorkerHost {
     super()
   }
 
-  async process(job: IntelJob): Promise<IntelJobResult> {
+  /** 只有全局定时器不携带企业，定时服务逐个进入企业后才读写业务数据。 */
+  protected override isGlobalJob(job: IntelJob): boolean {
+    return isScheduleJob(job)
+  }
+
+  protected async handle(job: IntelJob): Promise<IntelJobResult> {
     try {
       if (isCollectJob(job)) {
         // 采集批次上线前投递的旧任务没有批次可记录，直接判定失败
@@ -78,17 +95,15 @@ export class IntelProcessor extends WorkerHost {
       if (isReviewJob(job)) return await this.reviewService.review(job.data)
       if (isPersonaJob(job)) return await this.personaService.run(job.data)
       if (isSummaryJob(job)) return await this.summaryService.run(job.data)
-      // 按任务创建时间而不是执行时间取日期，跨零点的重试仍归入同一天
-      if (isScheduleJob(job)) return await this.scheduleService.run(new Date(job.timestamp))
+      if (isScheduleJob(job)) return await this.scheduleService.run(scheduledFireTime(job))
     } catch (error) {
       throw toQueueError(error)
     }
     throw new UnrecoverableError(`未知的 intel 任务：${job.name}`)
   }
 
-  @OnWorkerEvent('failed')
-  async onFailed(job: IntelJob | undefined, error: Error): Promise<void> {
-    if (!job || !isFinalFailure(job, error)) return
+  protected override async handleFailure(job: IntelJob, error: Error): Promise<void> {
+    if (!isFinalFailure(job, error)) return
     this.logger.error({
       msg: 'intel 任务重试耗尽',
       job: job.name,

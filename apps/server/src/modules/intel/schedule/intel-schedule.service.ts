@@ -1,6 +1,6 @@
 /**
  * @file 每日定时采集服务
- * @description 启动时按 INTEL_SCHEDULE_ENABLED 注册或移除 intel 队列的每日定时任务（cron + 时区）；定时任务触发时为每个启用中的行业采集配置创建当天的热点资讯批次（只采集行业动态，关键词为配置的关键词，没有关键词时用 Hashtag 正文）与爆款内容批次（配置的关键词、Hashtag 与版位），批次沿用配置的市场与语言，schedule_key 为 <日期>-<配置 id>-news / <日期>-<配置 id>-social，日期按配置时区计算，重复触发或重试复用当天已有的批次。没有启用中的配置时跳过。并提供定时采集的状态查询。
+ * @description 维护全局每日触发器，按企业隔离启用中的行业配置与采集状态。热点资讯和爆款内容按配置时区日期、配置编号、类型幂等派发，单个企业失败不阻塞其余企业。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
@@ -16,8 +16,12 @@ import {
   type OutputLanguage,
   type PublishMarket,
   type SocialPlacement,
+  type SocialSearchStrategy,
+  type VideoAnalysisAspect,
 } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
+import { runInWorkspace } from '@common/workspace/workspace-context'
+import { WorkspaceDirectoryService } from '@common/workspace/workspace-directory'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { toErrorMessage } from '@utils/queue-job.util'
 import {
@@ -49,6 +53,8 @@ export interface ScheduleTopic {
   keywords: string[]
   hashtags: string[]
   placements: SocialPlacement[]
+  analysisAspects: VideoAnalysisAspect[]
+  searchStrategies: SocialSearchStrategy[]
   market: PublishMarket
   language: OutputLanguage | null
 }
@@ -57,9 +63,11 @@ export interface ScheduleTopic {
 export function buildScheduledCollections(
   dateKey: string,
   topic: ScheduleTopic,
+  profileId: string | null = null,
 ): ScheduledCollectionInput[] {
   const scope = {
     topicId: topic.id,
+    profileId,
     market: topic.market,
     language: topic.language,
   }
@@ -76,6 +84,8 @@ export function buildScheduledCollections(
       hashtags: [],
       sourceTypes: NEWS_SOURCE_TYPES,
       placements: [],
+      analysisAspects: [],
+      searchStrategies: [],
     })
   }
   if (topic.placements.length > 0 && topic.keywords.length + topic.hashtags.length > 0) {
@@ -87,6 +97,8 @@ export function buildScheduledCollections(
       hashtags: topic.hashtags,
       sourceTypes: [],
       placements: topic.placements,
+      analysisAspects: topic.analysisAspects,
+      searchStrategies: topic.searchStrategies,
     })
   }
   return inputs
@@ -108,6 +120,7 @@ export class IntelScheduleService implements OnApplicationBootstrap {
     @InjectRepository(IntelCollectionEntity)
     private readonly collectionRepository: Repository<IntelCollectionEntity>,
     config: ConfigService<Env, true>,
+    private readonly workspaces: WorkspaceDirectoryService,
   ) {
     this.enabled = config.get('INTEL_SCHEDULE_ENABLED', { infer: true })
     this.cron = config.get('INTEL_SCHEDULE_CRON', { infer: true })
@@ -127,17 +140,37 @@ export class IntelScheduleService implements OnApplicationBootstrap {
     this.logger.log({ msg: '已启用每日定时采集', cron: this.cron, timezone: this.timeZone })
   }
 
-  /** 各批次分别创建，一个失败不影响其他批次；有失败时抛出交给队列重试，重试复用已创建的批次 */
+  /** 全局调度只枚举空间。配置读取和批次创建必须在同一企业内，单个企业失败仍继续其他企业。 */
   async run(firedAt: Date): Promise<IntelScheduleJobResult> {
     const dateKey = dateKeyInTimeZone(firedAt, this.timeZone)
+    const collectionIds: string[] = []
+    let firstError: unknown = null
+    for (const id of await this.workspaces.listIds()) {
+      try {
+        collectionIds.push(...(await runInWorkspace(id, () => this.dispatch(dateKey, id))))
+      } catch (error) {
+        this.logger.error({
+          msg: '工作空间定时采集失败',
+          workspaceId: id,
+          dateKey,
+          reason: toErrorMessage(error),
+        })
+        firstError ??= error
+      }
+    }
+    if (firstError) throw firstError
+    return { dateKey, collectionIds }
+  }
+
+  private async dispatch(dateKey: string, profileId: string): Promise<string[]> {
     const topics = await this.topicRepository.find({
       where: { enabled: true },
       order: { createdAt: 'ASC', id: 'ASC' },
     })
-    const inputs = topics.flatMap(topic => buildScheduledCollections(dateKey, topic))
+    const inputs = topics.flatMap(topic => buildScheduledCollections(dateKey, topic, profileId))
     if (inputs.length === 0) {
       this.logger.warn({ msg: '没有启用中的行业采集配置，跳过每日定时采集', dateKey })
-      return { dateKey, collectionIds: [] }
+      return []
     }
 
     const collectionIds: string[] = []
@@ -155,8 +188,8 @@ export class IntelScheduleService implements OnApplicationBootstrap {
       }
     }
     if (firstError) throw firstError
-    this.logger.log({ msg: '每日定时采集已下发', dateKey, collectionIds })
-    return { dateKey, collectionIds }
+    this.logger.log({ msg: '每日定时采集已下发', dateKey, profileId, collectionIds })
+    return collectionIds
   }
 
   async getStatus(): Promise<IntelSchedule> {

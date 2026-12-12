@@ -1,8 +1,10 @@
 /**
  * @file 采集批次服务测试
- * @description 验证手动采集的批次创建（热点资讯只采集行业动态）和 jobId、下发失败标记 failed，手动发起爆款内容采集原样使用关键词、Hashtag、版位、市场与语言并校验关联的行业采集配置，每日定时采集按 schedule_key 复用批次，按类型与配置过滤列表并展示配置名称，重新校验的允许条件与轮次推进，以及重新生成爆款规律总结的允许条件、轮次推进、执行中判断与下发失败处理。
+ * @description 验证手动采集的批次创建（热点资讯只采集行业动态）和 jobId、下发失败标记 failed，手动发起爆款内容采集原样使用关键词、Hashtag、版位、市场与语言并校验关联的行业采集配置、自动拆解的补充维度与检索策略（请求 > 配置 > 全部），每日定时采集按 schedule_key 复用批次，按类型与配置过滤列表并展示配置名称，重新校验的允许条件与轮次推进，以及重新生成爆款规律总结的允许条件、轮次推进、执行中判断与下发失败处理。
  */
 import {
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  ALL_VIDEO_ANALYSIS_ASPECTS,
   BotReviewStatus,
   ErrorCode,
   IntelCollectionKind,
@@ -13,8 +15,12 @@ import {
   OutputLanguage,
   PublishMarket,
   SocialPlacement,
+  SocialSearchStrategy,
   TrendSummaryStatus,
+  VideoAnalysisAspect,
 } from '@knowframe/shared'
+import { runInWorkspace } from '@common/workspace/workspace-context'
+import { BusinessException } from '@exceptions/business.exception'
 import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
 import { MockCrawlerAdapter } from '@integrations/crawler/adapters/mock.adapter'
 import { FakeQueue, InMemoryRepository } from '@utils/__test__/in-memory.fakes'
@@ -30,6 +36,16 @@ import {
   trendSummaryServiceOf,
 } from './intel.fixtures'
 
+const enterpriseProfiles: {
+  resolveContentForPrompt: jest.Mock
+  resolveContentOrNull: jest.Mock
+} = {
+  resolveContentForPrompt: jest.fn(async () => null),
+  resolveContentOrNull: jest.fn(async () => null),
+}
+
+const PROFILE_ID = '00000000-0000-4000-8000-000000000001'
+
 describe('IntelCollectionService', () => {
   let collections: InMemoryRepository<IntelCollectionEntity>
   let topics: InMemoryRepository<IntelTopicEntity>
@@ -41,6 +57,8 @@ describe('IntelCollectionService', () => {
   }
 
   beforeEach(() => {
+    enterpriseProfiles.resolveContentForPrompt.mockReset().mockResolvedValue(null)
+    enterpriseProfiles.resolveContentOrNull.mockReset().mockResolvedValue(null)
     collections = new InMemoryRepository<IntelCollectionEntity>()
     topics = new InMemoryRepository<IntelTopicEntity>()
     queue = new FakeQueue()
@@ -54,13 +72,60 @@ describe('IntelCollectionService', () => {
       ),
       topics as never,
       trendSummaryServiceOf({ collections, queue, topics }),
+      enterpriseProfiles as never,
     )
+  })
+
+  it('指定的企业画像必须已生成完成，并记录到批次', async () => {
+    const view = await service.create({
+      keywords: ['阀门'],
+      topicId: null,
+      profileId: PROFILE_ID,
+      market: PublishMarket.GLOBAL,
+      language: null,
+    })
+    expect(enterpriseProfiles.resolveContentForPrompt).toHaveBeenCalledWith(PROFILE_ID)
+    expect(view.profileId).toBe(PROFILE_ID)
+
+    enterpriseProfiles.resolveContentForPrompt.mockRejectedValueOnce(
+      BusinessException.invalidState('企业画像还没有生成成功'),
+    )
+    await expect(
+      service.create({
+        keywords: ['阀门'],
+        topicId: null,
+        profileId: PROFILE_ID,
+        market: PublishMarket.GLOBAL,
+        language: null,
+      }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.INVALID_STATE })
+    expect(collections.all()).toHaveLength(1)
+  })
+
+  it('未显式指定画像的批次归属当前企业，请求其他企业时不落库或投递', async () => {
+    const request = {
+      keywords: ['阀门'],
+      topicId: null,
+      profileId: null,
+      market: PublishMarket.GLOBAL,
+      language: null,
+    }
+    await runInWorkspace(PROFILE_ID, async () => {
+      const batch = await service.create(request)
+      expect(batch.profileId).toBe(PROFILE_ID)
+      await expectConflict(
+        service.create({ ...request, profileId: '00000000-0000-4000-8000-000000000002' }),
+      )
+      expect(collections.all()).toHaveLength(1)
+      expect(queue.jobs).toHaveLength(1)
+    })
   })
 
   it('手动采集只采集行业动态，以批次 id 作为 jobId，返回批次视图', async () => {
     const view = await service.create({
       keywords: ['手表'],
       topicId: null,
+      profileId: null,
       market: PublishMarket.GLOBAL,
       language: null,
     })
@@ -95,6 +160,7 @@ describe('IntelCollectionService', () => {
       service.create({
         keywords: ['手表'],
         topicId: null,
+        profileId: null,
         market: PublishMarket.GLOBAL,
         language: null,
       }),
@@ -117,11 +183,14 @@ describe('IntelCollectionService', () => {
 
   describe('createSocial', () => {
     const request = {
+      profileId: null,
       keywords: ['户外电源'],
       hashtags: ['#camping'],
       placements: [SocialPlacement.TIKTOK_FEED],
       market: PublishMarket.US,
       language: OutputLanguage.EN,
+      analysisAspects: null,
+      searchStrategies: null,
     }
 
     it('原样使用请求的采集范围创建爆款内容批次，固定由 Agent 采集，展示配置名称', async () => {
@@ -149,6 +218,47 @@ describe('IntelCollectionService', () => {
       })
     })
 
+    it('自动拆解的补充维度：请求指定时原样使用，否则取配置的取值，没有配置时全部分析', async () => {
+      const topic = topics.seed(
+        topicRow('户外储能', { analysisAspects: [VideoAnalysisAspect.VIRALITY] }),
+      )
+      const inherited = await service.createSocial({ ...request, topicId: topic.id })
+      expect(inherited.analysisAspects).toEqual([VideoAnalysisAspect.VIRALITY])
+      const explicit = await service.createSocial({
+        ...request,
+        topicId: topic.id,
+        analysisAspects: [],
+      })
+      expect(explicit.analysisAspects).toEqual([])
+      const standalone = await service.createSocial({ ...request, topicId: null })
+      expect(standalone.analysisAspects).toEqual([...ALL_VIDEO_ANALYSIS_ASPECTS])
+      const news = await service.create({
+        keywords: ['手表'],
+        topicId: topic.id,
+        profileId: null,
+        market: PublishMarket.GLOBAL,
+        language: null,
+      })
+      expect(news.analysisAspects).toEqual([])
+      expect(news.searchStrategies).toEqual([])
+    })
+
+    it('检索策略：请求指定时原样使用，否则取配置的取值，没有配置时全部启用', async () => {
+      const topic = topics.seed(
+        topicRow('户外储能', { searchStrategies: [SocialSearchStrategy.EXCLUDE_SEEN] }),
+      )
+      const inherited = await service.createSocial({ ...request, topicId: topic.id })
+      expect(inherited.searchStrategies).toEqual([SocialSearchStrategy.EXCLUDE_SEEN])
+      const explicit = await service.createSocial({
+        ...request,
+        topicId: topic.id,
+        searchStrategies: [],
+      })
+      expect(explicit.searchStrategies).toEqual([])
+      const standalone = await service.createSocial({ ...request, topicId: null })
+      expect(standalone.searchStrategies).toEqual([...ALL_SOCIAL_SEARCH_STRATEGIES])
+    })
+
     it('不关联配置时也可以按关键词采集', async () => {
       const view = await service.createSocial({ ...request, topicId: null })
       expect(view).toMatchObject({ topicId: null, topicName: null })
@@ -168,10 +278,13 @@ describe('IntelCollectionService', () => {
       scheduleKey: '2026-01-01-t1-news',
       kind: IntelCollectionKind.NEWS,
       topicId: 't1',
+      profileId: null,
       keywords: ['Acme'],
       hashtags: [],
       sourceTypes: [IntelSourceType.INDUSTRY],
       placements: [],
+      analysisAspects: [],
+      searchStrategies: [],
       market: PublishMarket.US,
       language: null,
     }

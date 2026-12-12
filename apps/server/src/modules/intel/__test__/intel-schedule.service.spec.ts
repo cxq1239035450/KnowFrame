@@ -1,6 +1,6 @@
 /**
  * @file 每日定时采集服务测试
- * @description 验证按配置时区计算日期键、为每个启用中的行业采集配置组织当天的热点资讯与爆款内容批次（schedule_key 含配置 id，没有关键词时用 Hashtag 正文，没有版位时不建爆款内容批次，沿用配置的市场与语言）、重复运行复用当天已有的批次、没有启用中的配置时跳过、一个批次失败不影响另一个，启动时按开关注册或移除定时任务，以及状态查询。
+ * @description 验证按配置时区计算日期键、为每个启用中的行业采集配置组织当天的热点资讯与爆款内容批次（schedule_key 含配置 id，没有关键词时用 Hashtag 正文，没有版位时不建爆款内容批次，沿用配置的市场与语言，爆款内容批次沿用配置的自动拆解补充维度与检索策略）、重复运行复用当天已有的批次、没有启用中的配置时跳过、一个批次失败不影响另一个，启动时按开关注册或移除定时任务，以及状态查询。
  */
 import {
   INTEL_MAX_KEYWORDS,
@@ -10,9 +10,12 @@ import {
   OutputLanguage,
   PublishMarket,
   SocialPlacement,
+  SocialSearchStrategy,
+  VideoAnalysisAspect,
 } from '@knowframe/shared'
 import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
 import { MockCrawlerAdapter } from '@integrations/crawler/adapters/mock.adapter'
+import { currentWorkspaceId } from '@common/workspace/workspace-context'
 import { FakeQueue, InMemoryRepository } from '@utils/__test__/in-memory.fakes'
 import { IntelCollectionService } from '../collections/intel-collection.service'
 import { IntelCollectorService } from '../collectors/intel-collector.service'
@@ -47,6 +50,8 @@ describe('buildScheduledCollections', () => {
     keywords: Array.from({ length: INTEL_MAX_KEYWORDS + 2 }, (_, i) => `关键词${i}`),
     hashtags: ['#camping'],
     placements: [SocialPlacement.TIKTOK_FEED],
+    analysisAspects: [VideoAnalysisAspect.PACING],
+    searchStrategies: [SocialSearchStrategy.ROTATE_ANGLES],
     market: PublishMarket.US,
     language: OutputLanguage.EN,
   }
@@ -59,6 +64,8 @@ describe('buildScheduledCollections', () => {
       topicId: 't1',
       hashtags: [],
       placements: [],
+      analysisAspects: [],
+      searchStrategies: [],
       market: PublishMarket.US,
       language: OutputLanguage.EN,
     })
@@ -69,6 +76,8 @@ describe('buildScheduledCollections', () => {
       hashtags: ['#camping'],
       sourceTypes: [],
       placements: [SocialPlacement.TIKTOK_FEED],
+      analysisAspects: [VideoAnalysisAspect.PACING],
+      searchStrategies: [SocialSearchStrategy.ROTATE_ANGLES],
     })
   })
 
@@ -83,19 +92,25 @@ describe('buildScheduledCollections', () => {
   })
 })
 
+const WORKSPACE_ID = '00000000-0000-4000-8000-000000000001'
+
 describe('IntelScheduleService', () => {
   let collections: InMemoryRepository<IntelCollectionEntity>
   let topics: InMemoryRepository<IntelTopicEntity>
   let queue: ScheduleQueue
   let collectionService: IntelCollectionService
 
-  const serviceWith = (overrides: Record<string, unknown> = {}): IntelScheduleService =>
+  const serviceWith = (
+    overrides: Record<string, unknown> = {},
+    ids = [WORKSPACE_ID],
+  ): IntelScheduleService =>
     new IntelScheduleService(
       queue as never,
       collectionService,
       topics as never,
       collections as never,
       socialConfig(overrides) as never,
+      { listIds: async () => ids } as never,
     )
 
   beforeEach(() => {
@@ -112,6 +127,7 @@ describe('IntelScheduleService', () => {
       ),
       topics as never,
       trendSummaryServiceOf({ collections, queue: queue as never, topics }),
+      { resolveContentForPrompt: jest.fn(), resolveContentOrNull: jest.fn() } as never,
     )
   })
 
@@ -151,6 +167,27 @@ describe('IntelScheduleService', () => {
     const result = await serviceWith().run(new Date('2026-01-01T00:00:00.000Z'))
     expect(result.collectionIds).toEqual([])
     expect(collections.all()).toHaveLength(0)
+  })
+
+  it('逐企业读取采集配置，单个空间失败时仍把其他空间的任务投递给原企业', async () => {
+    const second = '00000000-0000-4000-8000-000000000002'
+    topics.seed(topicRow('户外储能'))
+    const find = topics.find.bind(topics)
+    const visits: (string | undefined)[] = []
+    jest.spyOn(topics, 'find').mockImplementation(async options => {
+      visits.push(currentWorkspaceId())
+      if (currentWorkspaceId() === WORKSPACE_ID) throw new Error('first unavailable')
+      return find(options)
+    })
+    const service = serviceWith({}, [WORKSPACE_ID, second])
+    await expect(service.run(new Date())).rejects.toThrow('first unavailable')
+    expect(visits).toEqual([WORKSPACE_ID, second])
+    expect(collections.all().map(row => row.profileId)).toEqual([second, second])
+    expect(queue.jobs.map(item => item.data)).toEqual([
+      expect.objectContaining({ workspaceId: second }),
+      expect.objectContaining({ workspaceId: second }),
+    ])
+    expect(currentWorkspaceId()).toBeUndefined()
   })
 
   it('一个批次下发失败不影响另一个，随后抛出交给队列重试', async () => {

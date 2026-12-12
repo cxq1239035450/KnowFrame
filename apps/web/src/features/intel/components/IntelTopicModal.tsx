@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置编辑弹窗
- * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）与启用状态；提交前在前端校验（至少一个关键词或 Hashtag），服务端错误（如名称重复 409）显示在弹窗内。
+ * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）、启用状态、新采集内容自动拆解的补充维度（默认全部）与爆款内容检索策略（默认全部）；提交前在前端校验（至少一个关键词或 Hashtag），服务端错误（如名称重复 409）显示在弹窗内。
  */
 import {
   INTEL_TOPIC_MAX_HASHTAGS,
@@ -9,6 +9,10 @@ import {
   type IntelTopic,
 } from '@knowframe/shared'
 import { Alert, App, Col, Form, Input, Modal, Row, Switch } from 'antd'
+import {
+  ANALYSIS_ASPECTS_HINT,
+  AnalysisAspectsCheckbox,
+} from '@/components/video-analysis/AnalysisAspectsCheckbox'
 import { getErrorMessage } from '@/lib/request'
 import { useCreateIntelTopic, useUpdateIntelTopic } from '../api/intel-social.api'
 import {
@@ -24,6 +28,7 @@ import {
   LanguageField,
   MarketField,
   PlacementsField,
+  SearchStrategiesField,
 } from './SearchFields'
 
 interface IntelTopicModalProps {
@@ -130,6 +135,14 @@ export function IntelTopicModal({ topic, onClose }: IntelTopicModalProps): React
             </Form.Item>
           </Col>
         </Row>
+        <Form.Item
+          name="analysisAspects"
+          label="自动拆解的补充维度"
+          extra={`新采集到的爆款内容自动拆解视频；${ANALYSIS_ASPECTS_HINT}`}
+        >
+          <AnalysisAspectsCheckbox />
+        </Form.Item>
+        <SearchStrategiesField extra="爆款内容采集默认使用的检索策略，减少与以往批次重复、扩大搜索范围；手动采集时可以改选" />
       </Form>
     </Modal>
   )

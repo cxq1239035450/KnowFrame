@@ -3,6 +3,8 @@
  * @description 构造采集批次、情报资料、行业采集配置、爆款内容与受众画像实体的测试样例，采集器使用的配置替身、入库审批服务替身与爆款规律总结服务的组装函数，供情报模块的单元测试共用。
  */
 import {
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  ALL_VIDEO_ANALYSIS_ASPECTS,
   AudiencePersonaStatus,
   BotReviewStatus,
   IntelCollectionKind,
@@ -66,10 +68,13 @@ export function collectionRow(
     trigger: IntelTrigger.MANUAL,
     scheduleKey: null,
     topicId: null,
+    profileId: null,
     keywords: ['手表'],
     hashtags: [],
     sourceTypes: [IntelSourceType.INDUSTRY],
     placements: [],
+    analysisAspects: [],
+    searchStrategies: [],
     market: PublishMarket.GLOBAL,
     language: null,
     videoIds: [],
@@ -105,6 +110,17 @@ export function fakeCandidates(): { submit: jest.Mock } {
   }
 }
 
+export const OWNER_PROFILE_ID = '00000000-0000-4000-8000-0000000000e1'
+
+/** 企业画像查询替身，以 fallback 模拟当前工作空间，传 null 模拟原企业不可用 */
+export function fakeEnterpriseOwner(fallback: string | null = OWNER_PROFILE_ID): {
+  resolveKnowledgeOwner: jest.Mock
+} {
+  return {
+    resolveKnowledgeOwner: jest.fn(async (profileId: string | null) => profileId ?? fallback),
+  }
+}
+
 export interface TrendSummaryDeps {
   collections: InMemoryRepository<IntelCollectionEntity>
   queue: FakeQueue
@@ -112,6 +128,7 @@ export interface TrendSummaryDeps {
   topics?: InMemoryRepository<IntelTopicEntity>
   agent?: MockAgentAdapter
   candidates?: { submit: jest.Mock }
+  enterpriseProfiles?: { resolveKnowledgeOwner: jest.Mock }
 }
 
 /** 用内存仓储与 mock Agent 组装爆款规律总结服务 */
@@ -124,6 +141,7 @@ export function trendSummaryServiceOf(deps: TrendSummaryDeps): TrendSummaryServi
     deps.agent ?? new MockAgentAdapter(),
     (deps.candidates ?? fakeCandidates()) as never,
     socialConfig() as never,
+    (deps.enterpriseProfiles ?? fakeEnterpriseOwner()) as never,
   )
 }
 
@@ -140,6 +158,8 @@ export function socialCollectionRow(
     hashtags: ['#camping'],
     sourceTypes: [],
     placements: [SocialPlacement.TIKTOK_FEED, SocialPlacement.YOUTUBE_SHORTS],
+    analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
+    searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
     market: PublishMarket.US,
     language: OutputLanguage.EN,
     ...overrides,
@@ -178,6 +198,8 @@ export function topicRow(
     market: PublishMarket.US,
     language: OutputLanguage.EN,
     enabled: true,
+    analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
+    searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
     ...overrides,
   }
 }

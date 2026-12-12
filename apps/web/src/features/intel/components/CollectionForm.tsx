@@ -1,6 +1,6 @@
 /**
  * @file 热点资讯采集表单
- * @description 可选关联一个行业采集配置（选中后预填关键词、市场与语言，仍可修改），填写关键词（最多 10 个）、目标市场与内容语言，发起一次热点资讯采集批次（只采集行业动态）；创建成功后通知上层打开该批次。
+ * @description 可选关联一个行业采集配置（选中后预填关键词、市场与语言，仍可修改），使用当前企业画像，填写关键词（最多 10 个）、目标市场与内容语言，发起一次热点资讯采集批次（只采集行业动态）；创建成功后通知上层打开该批次。
  */
 import {
   INTEL_MAX_KEYWORDS,
@@ -9,6 +9,8 @@ import {
   PublishMarket,
 } from '@knowframe/shared'
 import { App, Button, Col, Form, Row } from 'antd'
+import { WorkspaceProfileField } from '@/components/WorkspaceProfileField'
+import { useWorkspaceReady } from '@/lib/workspace-context'
 import { getErrorMessage } from '@/lib/request'
 import { useCreateIntelCollection } from '../api/intel.api'
 import { buildCollectionRequest, type CollectionFormValues } from '../intel-collection'
@@ -30,6 +32,7 @@ export function CollectionForm({
 }): React.JSX.Element {
   const [form] = Form.useForm<CollectionFormValues>()
   const { message } = App.useApp()
+  const ready = useWorkspaceReady()
   const create = useCreateIntelCollection()
 
   const handleTopicChange = (topic: IntelTopic | undefined): void => {
@@ -71,15 +74,23 @@ export function CollectionForm({
         <Col xs={24} md={16}>
           <KeywordsField max={INTEL_MAX_KEYWORDS} required />
         </Col>
+        <Col xs={24} md={8}>
+          <WorkspaceProfileField />
+        </Col>
         <Col xs={12} md={6}>
           <MarketField />
         </Col>
         <Col xs={12} md={6}>
           <LanguageField />
         </Col>
-        <Col xs={24} md={12}>
+        <Col xs={24} md={4}>
           <Form.Item label=" ">
-            <Button type="primary" htmlType="submit" loading={create.isPending}>
+            <Button
+              type="primary"
+              htmlType="submit"
+              loading={create.isPending}
+              disabled={!ready || create.isPending}
+            >
               开始采集
             </Button>
           </Form.Item>

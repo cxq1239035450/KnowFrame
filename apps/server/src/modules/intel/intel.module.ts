@@ -1,6 +1,6 @@
 /**
  * @file 情报模块
- * @description ① 情报中心：按采集批次采集热点资讯（行业动态，Agent 或爬虫），清洗、去重、溯源标注后保存，由 bot 校验生成评分表，再把新资料提交为知识库的入库候选（经 Agent 评估与人工审批后才入库）；维护行业采集配置（关键词、Hashtag、版位、市场与语言），由 Agent 按版位采集各社媒平台的爆款内容，采集后总结批次的爆款规律、校验后推断分版位用户画像，均提交入库审批；可按启用中的配置每日定时采集。对外导出采集执行服务、校验服务、用户画像服务、爆款规律总结服务与首页概览服务，以及供首页对话工具调用的情报资料、采集批次、爆款内容与行业采集配置服务。
+ * @description ① 情报中心：按采集批次采集热点资讯（行业动态，Agent 或爬虫），清洗、去重、溯源标注后保存，由 bot 校验生成评分表，再把新资料提交为知识库的入库候选（经 Agent 评估与人工审批后才入库）；维护行业采集配置（关键词、Hashtag、版位、市场与语言），可由企业画像生成配置建议并创建配置；由 Agent 按版位采集各社媒平台的爆款内容，采集后总结批次的爆款规律、校验后推断分版位用户画像，均提交入库审批；可按启用中的配置每日定时采集。对外导出采集执行服务、校验服务、用户画像服务、爆款规律总结服务与首页概览服务，以及供首页对话工具调用的情报资料、采集批次、爆款内容与行业采集配置服务。
  */
 import { BullModule } from '@nestjs/bullmq'
 import { Module } from '@nestjs/common'
@@ -9,6 +9,7 @@ import { QueueName } from '@enums/queue.enum'
 import { AgentModule } from '@integrations/agent/agent.module'
 import { CrawlerModule } from '@integrations/crawler/crawler.module'
 import { ReviewerModule } from '@integrations/reviewer/reviewer.module'
+import { EnterpriseModule } from '@modules/enterprise/enterprise.module'
 import { KnowledgeModule } from '@modules/knowledge/knowledge.module'
 import { IntelCollectionService } from './collections/intel-collection.service'
 import { IntelCollectorService } from './collectors/intel-collector.service'
@@ -47,6 +48,7 @@ import { IntelTopicService } from './topics/intel-topic.service'
     AgentModule,
     CrawlerModule,
     ReviewerModule,
+    EnterpriseModule,
     KnowledgeModule,
   ],
   controllers: [

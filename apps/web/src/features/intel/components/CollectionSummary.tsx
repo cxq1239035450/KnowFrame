@@ -1,8 +1,8 @@
 /**
  * @file 采集批次参数与统计
- * @description 按批次类型展示采集参数：关联的行业采集配置、关键词，热点资讯为来源类型，爆款内容为 Hashtag 与版位；以及目标市场与内容语言、采集方式、触发方式、资料或内容数（新增数）、入库候选数（爆款内容为提交审批的画像与总结数）、生成的画像数与时间。
+ * @description 按批次类型展示采集参数：关联的行业采集配置、关键词，热点资讯为来源类型，爆款内容为 Hashtag、版位与检索策略；以及目标市场与内容语言、采集方式、触发方式、资料或内容数（新增数）、入库候选数（爆款内容为提交审批的画像与总结数）、生成的画像数与时间。
  */
-import type { IntelCollection } from '@knowframe/shared'
+import { type IntelCollection, SOCIAL_SEARCH_STRATEGY_META } from '@knowframe/shared'
 import { Descriptions, Tag } from 'antd'
 import { formatDateTime } from '@/lib/format'
 import { formatCollector } from '../intel-collection'
@@ -38,6 +38,17 @@ export function CollectionSummary({
           </Descriptions.Item>
           <Descriptions.Item label="版位" span={2}>
             <PlacementTags placements={collection.placements} />
+          </Descriptions.Item>
+          <Descriptions.Item label="检索策略" span={2}>
+            {collection.searchStrategies.length > 0 ? (
+              <ValueTags
+                values={collection.searchStrategies.map(
+                  strategy => SOCIAL_SEARCH_STRATEGY_META[strategy].label,
+                )}
+              />
+            ) : (
+              '未启用'
+            )}
           </Descriptions.Item>
         </>
       ) : (

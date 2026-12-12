@@ -1,6 +1,6 @@
 /**
  * @file 爆款内容详情抽屉
- * @description 展示一条爆款内容的版位、行业采集配置、市场与语言、发布账号、数据依据、发布时间（含相对时间）与时长、采集时间、播放与互动数据（拿不到的显示“—”）、开场钩子、全部内容标签与原帖 Hashtag、描述、Agent 对爆款原因的判断与评论样本，并提供原内容链接。
+ * @description 两个标签页：内容详情与视频拆解。内容详情展示一条爆款内容的版位、行业采集配置、市场与语言、发布账号、数据依据、发布时间（含相对时间）与时长、采集时间、播放与互动数据（拿不到的显示“—”）、开场钩子、全部内容标签与原帖 Hashtag、描述、Agent 对爆款原因的判断与评论样本，并提供原内容链接；视频拆解展示剧本、运镜、产品与补充维度的分析结果，没有时可手动发起。
  */
 import { LinkOutlined, RobotOutlined } from '@ant-design/icons'
 import type { SocialVideo } from '@knowframe/shared'
@@ -16,6 +16,7 @@ import {
   Row,
   Spin,
   Statistic,
+  Tabs,
   Tag,
   Typography,
 } from 'antd'
@@ -25,6 +26,7 @@ import { useSocialVideo } from '../api/intel-social.api'
 import { formatTopicName } from '../social-labels'
 import { formatDuration, formatRelativeTime, METRIC_FIELDS } from '../social-video'
 import { MarketLanguageTags, PlacementTag, ValueTags, VideoSourceTag } from './SocialTags'
+import { SocialVideoBreakdown } from './SocialVideoBreakdown'
 
 function TextCard({ title, text }: { title: React.ReactNode; text: string }): React.JSX.Element {
   return (
@@ -39,9 +41,6 @@ function TextCard({ title, text }: { title: React.ReactNode; text: string }): Re
 function VideoDetail({ video }: { video: SocialVideo }): React.JSX.Element {
   return (
     <Flex vertical gap={16}>
-      <Typography.Title level={5} style={{ margin: 0 }}>
-        {video.title || '（无标题）'}
-      </Typography.Title>
       <Descriptions size="small" column={2}>
         <Descriptions.Item label="版位">
           <PlacementTag placement={video.placement} />
@@ -141,7 +140,23 @@ export function SocialVideoDrawer({ videoId, onClose }: SocialVideoDrawerProps):
         />
       )
     }
-    return <VideoDetail video={video} />
+    return (
+      <Flex vertical>
+        <Typography.Title level={5} style={{ margin: 0 }}>
+          {video.title || '（无标题）'}
+        </Typography.Title>
+        <Tabs
+          items={[
+            { key: 'detail', label: '内容详情', children: <VideoDetail video={video} /> },
+            {
+              key: 'breakdown',
+              label: '视频拆解',
+              children: <SocialVideoBreakdown video={video} />,
+            },
+          ]}
+        />
+      </Flex>
+    )
   }
 
   return (

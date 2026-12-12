@@ -1,18 +1,20 @@
 /**
  * @file 情报中心概览服务
- * @description 为首页看板与首页助手统计情报中心数据：采集批次、情报资料、爆款内容与启用的行业配置数量，采集 / 校验 / 总结 / 画像失败数与 Bot 评分表健康度，最近的采集批次、近 7 天趋势，以及供首页助手建议采集或重新校验的只读上下文快照。由 IntelModule 导出给首页模块。
+ * @description 为首页看板与首页助手统计情报中心数据：采集批次、情报资料、爆款内容与启用的行业配置数量，采集 / 校验 / 总结 / 画像失败数与 Bot 评分表健康度，最近的采集批次、近 7 天趋势，供首页助手建议采集或重新校验的只读上下文快照，以及顶部通知铃铛的采集 / 总结 / 画像任务动态。由 IntelModule 导出给首页模块。
  */
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { IsNull, Not, Repository } from 'typeorm'
+import { In, IsNull, MoreThanOrEqual, Not, Repository } from 'typeorm'
 import {
   AudiencePersonaStatus,
   BotReviewStatus,
   type DashboardOverview,
   IntelCollectionStatus,
+  type TaskActivityGroup,
   TrendSummaryStatus,
 } from '@knowframe/shared'
 import { countByDay, type DayRange } from '@utils/day-range.util'
+import { groupTaskActivities } from '@utils/task-activity.util'
 import { IntelAudiencePersonaEntity } from '../entities/intel-audience-persona.entity'
 import { IntelCollectionEntity } from '../entities/intel-collection.entity'
 import { IntelItemEntity } from '../entities/intel-item.entity'
@@ -23,6 +25,7 @@ import {
   type IntelAssistantSnapshot,
   toIntelOverview,
 } from './intel-overview'
+import { collectionTask, personaTask, trendSummaryTask } from './intel-task-activities'
 
 const SNAPSHOT_TOPIC_LIMIT = 10
 const SNAPSHOT_COLLECTION_SCAN_LIMIT = 30
@@ -143,5 +146,81 @@ export class IntelOverviewService {
       })),
       retryableCollections,
     }
+  }
+  /** 只读：运行中与 since 之后结束的采集、爆款规律总结与画像推断，供顶部通知铃铛 */
+  async taskActivities(since: Date, limit: number): Promise<TaskActivityGroup> {
+    const select = {
+      id: true,
+      kind: true,
+      status: true,
+      keywords: true,
+      hashtags: true,
+      itemCount: true,
+      newItemCount: true,
+      error: true,
+      summaryStatus: true,
+      summaryAttempt: true,
+      summaryError: true,
+      createdAt: true,
+      updatedAt: true,
+    } as const
+    const personaSelect = {
+      id: true,
+      placement: true,
+      market: true,
+      language: true,
+      status: true,
+      error: true,
+      createdAt: true,
+      updatedAt: true,
+    } as const
+    const recent = MoreThanOrEqual(since)
+    const order = { updatedAt: 'DESC', id: 'DESC' } as const
+    const [collections, summaries, personas] = await Promise.all([
+      this.collectionRepository.find({
+        select,
+        where: [
+          { status: In([IntelCollectionStatus.COLLECTING, IntelCollectionStatus.REVIEWING]) },
+          {
+            status: In([IntelCollectionStatus.COMPLETED, IntelCollectionStatus.FAILED]),
+            updatedAt: recent,
+          },
+        ],
+        order,
+        take: limit * 2,
+      }),
+      this.collectionRepository.find({
+        select,
+        where: [
+          { summaryStatus: TrendSummaryStatus.GENERATING },
+          {
+            summaryStatus: In([TrendSummaryStatus.COMPLETED, TrendSummaryStatus.FAILED]),
+            updatedAt: recent,
+          },
+        ],
+        order,
+        take: limit * 2,
+      }),
+      this.personaRepository.find({
+        select: personaSelect,
+        where: [
+          { status: AudiencePersonaStatus.GENERATING },
+          {
+            status: In([AudiencePersonaStatus.COMPLETED, AudiencePersonaStatus.FAILED]),
+            updatedAt: recent,
+          },
+        ],
+        order,
+        take: limit * 2,
+      }),
+    ])
+    return groupTaskActivities(
+      [
+        ...collections.map(collectionTask),
+        ...summaries.flatMap(row => trendSummaryTask(row) ?? []),
+        ...personas.map(personaTask),
+      ],
+      limit,
+    )
   }
 }

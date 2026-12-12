@@ -1,7 +1,8 @@
 /**
  * @file Agent 采集提示词测试
- * @description 验证采集提示词包含关键词、要求的来源类型、条数上限与防编造的质量标准，且输出确定。
+ * @description 验证采集提示词包含关键词、要求的来源类型、条数上限、先搜索再打开原文核对（优先 crawler-hub 工具）与防编造的质量标准，且输出确定。
  */
+import { CRAWLER_HUB_TOOLS_HINT } from '@integrations/agent/agent-web-tools'
 import { IntelSourceType } from '@knowframe/shared'
 import { buildIntelCollectPrompt } from '../collectors/intel-collect-prompt'
 
@@ -29,6 +30,12 @@ describe('buildIntelCollectPrompt', () => {
     ]) {
       expect(prompt).toContain(rule)
     }
+  })
+
+  it('先搜索再打开原文核对，打开网页优先用 crawler-hub 工具', () => {
+    const prompt = buildIntelCollectPrompt(input)
+    expect(prompt).toContain('再逐篇打开原文核对')
+    expect(prompt).toContain(CRAWLER_HUB_TOOLS_HINT)
   })
 
   it('同一输入生成相同的提示词', () => {

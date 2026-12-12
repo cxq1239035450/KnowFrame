@@ -1,6 +1,6 @@
 /**
  * @file 采集批次服务
- * @description 采集批次的创建与下发（手动或每日定时触发；热点资讯或爆款内容）、查询与重新校验。先落库批次再按确定性 jobId 投递采集任务，投递失败时把批次标记为 failed；定时采集按 schedule_key 复用当天已有的批次。热点资讯批次只采集行业动态。手动发起采集时请求中的关键词、Hashtag、版位、市场与语言原样使用，关联的行业采集配置必须存在。重新校验只允许校验失败、提交入库审批（或生成画像）失败或校验中断（队列中已无当前轮次任务）的批次，先条件推进 reviewAttempt 再投递校验任务；重新生成爆款规律总结只允许已采集到内容且当前一轮不在执行的爆款内容批次，先条件推进 summaryAttempt 再投递总结任务。
+ * @description 采集批次的创建与下发（手动或每日定时触发；热点资讯或爆款内容）、查询与重新校验。创建时固定当前企业并保存批次，再按确定性 jobId 投递采集任务，投递失败时把批次标记为 failed；定时采集在企业内按 schedule_key 复用当天已有的批次。热点资讯批次只采集行业动态。手动发起采集时请求中的关键词、Hashtag、版位、市场与语言原样使用，关联的行业采集配置必须存在；爆款内容批次记录新内容自动拆解的补充维度与检索策略（请求未指定时取配置的取值）。重新校验只允许校验失败、提交入库审批（或生成画像）失败或校验中断（队列中已无当前轮次任务）的批次，先条件推进 reviewAttempt 再投递校验任务；重新生成爆款规律总结只允许已采集到内容且当前一轮不在执行的爆款内容批次，先条件推进 summaryAttempt 再投递总结任务。
  */
 import { randomUUID } from 'crypto'
 import { InjectQueue } from '@nestjs/bullmq'
@@ -9,6 +9,8 @@ import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
 import { Repository } from 'typeorm'
 import {
+  ALL_SOCIAL_SEARCH_STRATEGIES,
+  ALL_VIDEO_ANALYSIS_ASPECTS,
   BotReviewStatus,
   type CreateIntelCollectionRequest,
   type CreateSocialCollectionRequest,
@@ -23,10 +25,15 @@ import {
   type PageResult,
   type PublishMarket,
   type SocialPlacement,
+  type SocialSearchStrategy,
   TrendSummaryStatus,
+  type VideoAnalysisAspect,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
+import { workspaceProfileId } from '@common/workspace/workspace-owner'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { isUniqueViolation } from '@utils/db-error.util'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { isLiveJobState, toErrorMessage } from '@utils/queue-job.util'
@@ -47,13 +54,18 @@ import { loadTopicNames, topicNameOf } from '../topics/topic-names'
 /** 热点资讯批次的来源类型：只采集行业动态；竞品与参考类型仅保留用于展示历史资料 */
 export const NEWS_SOURCE_TYPES: IntelSourceType[] = [IntelSourceType.INDUSTRY]
 
-/** 批次的采集范围：关联的行业采集配置、关键词、Hashtag、来源类型、版位、市场与语言 */
+/** 批次的采集范围：关联的行业采集配置、结合的企业画像、关键词、Hashtag、来源类型、版位、新内容自动拆解的补充维度、检索策略、市场与语言 */
 export interface CollectionScope {
   topicId: string | null
+  /** 结合的企业画像；创建批次时用当前工作空间补齐 */
+  profileId: string | null
   keywords: string[]
   hashtags: string[]
   sourceTypes: IntelSourceType[]
   placements: SocialPlacement[]
+  analysisAspects: VideoAnalysisAspect[]
+  /** 爆款内容采集使用的检索策略；热点资讯为空 */
+  searchStrategies: SocialSearchStrategy[]
   market: PublishMarket
   language: OutputLanguage | null
 }
@@ -84,18 +96,23 @@ export class IntelCollectionService {
     @InjectRepository(IntelTopicEntity)
     private readonly topicRepository: Repository<IntelTopicEntity>,
     private readonly trendSummary: TrendSummaryService,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {}
 
-  /** 手动发起热点资讯采集：关联的行业采集配置不存在返回 404 */
+  /** 手动发起热点资讯采集：关联的行业采集配置不存在返回 404；指定的企业画像必须已生成完成 */
   async create(request: CreateIntelCollectionRequest): Promise<IntelCollection> {
     await this.assertTopicExists(request.topicId)
+    await this.assertProfileReady(request.profileId)
     const collection = await this.insert(
       manualCollection(IntelCollectionKind.NEWS, {
         topicId: request.topicId,
+        profileId: request.profileId,
         keywords: request.keywords,
         hashtags: [],
         sourceTypes: NEWS_SOURCE_TYPES,
         placements: [],
+        analysisAspects: [],
+        searchStrategies: [],
         market: request.market,
         language: request.language,
       }),
@@ -104,16 +121,22 @@ export class IntelCollectionService {
     return this.get(collection.id)
   }
 
-  /** 手动发起爆款内容采集：关联的行业采集配置不存在返回 404 */
+  /** 手动发起爆款内容采集：关联的行业采集配置不存在返回 404；未指定补充维度或检索策略时取配置的取值，没有配置时全部启用 */
   async createSocial(request: CreateSocialCollectionRequest): Promise<IntelCollection> {
-    await this.assertTopicExists(request.topicId)
+    const topic = await this.findTopic(request.topicId)
+    await this.assertProfileReady(request.profileId)
     const collection = await this.insert(
       manualCollection(IntelCollectionKind.SOCIAL, {
         topicId: request.topicId,
+        profileId: request.profileId,
         keywords: request.keywords,
         hashtags: request.hashtags,
         sourceTypes: [],
         placements: request.placements,
+        analysisAspects: request.analysisAspects ??
+          topic?.analysisAspects ?? [...ALL_VIDEO_ANALYSIS_ASPECTS],
+        searchStrategies: request.searchStrategies ??
+          topic?.searchStrategies ?? [...ALL_SOCIAL_SEARCH_STRATEGIES],
         market: request.market,
         language: request.language,
       }),
@@ -199,11 +222,9 @@ export class IntelCollectionService {
     }
 
     try {
-      await this.intelQueue.add(
-        JobName.INTEL_REVIEW,
-        { collectionId: id, attempt },
-        { jobId: reviewJobId(id, attempt) },
-      )
+      await this.intelQueue.add(JobName.INTEL_REVIEW, workspaceJob({ collectionId: id, attempt }), {
+        jobId: reviewJobId(id, attempt),
+      })
     } catch (error) {
       await this.collectionRepository.update(
         {
@@ -284,10 +305,13 @@ export class IntelCollectionService {
       trigger: input.trigger,
       scheduleKey: input.scheduleKey,
       topicId: input.topicId,
+      profileId: workspaceProfileId(input.profileId),
       keywords: input.keywords,
       hashtags: input.hashtags,
       sourceTypes: input.sourceTypes,
       placements: input.placements,
+      analysisAspects: input.analysisAspects,
+      searchStrategies: input.searchStrategies,
       market: input.market,
       language: input.language,
       videoIds: [],
@@ -332,7 +356,9 @@ export class IntelCollectionService {
       sourceTypes: collection.sourceTypes,
     }
     try {
-      await this.intelQueue.add(JobName.INTEL_COLLECT, data, { jobId: collectJobId(collection) })
+      await this.intelQueue.add(JobName.INTEL_COLLECT, workspaceJob(data), {
+        jobId: collectJobId(collection),
+      })
     } catch (error) {
       await this.collectionRepository.update(
         { id: collection.id, status: IntelCollectionStatus.COLLECTING },
@@ -403,9 +429,20 @@ export class IntelCollectionService {
   }
 
   private async assertTopicExists(topicId: string | null): Promise<void> {
-    if (topicId && !(await this.topicRepository.exists({ where: { id: topicId } }))) {
-      throw BusinessException.notFound('行业采集配置', topicId)
-    }
+    await this.findTopic(topicId)
+  }
+
+  /** 手动指定的画像需属于当前空间且已完成；省略时在入库前固定归属。 */
+  private async assertProfileReady(profileId: string | null): Promise<void> {
+    if (profileId)
+      await this.enterpriseProfiles.resolveContentForPrompt(workspaceProfileId(profileId))
+  }
+
+  private async findTopic(topicId: string | null): Promise<IntelTopicEntity | null> {
+    if (!topicId) return null
+    const topic = await this.topicRepository.findOne({ where: { id: topicId } })
+    if (!topic) throw BusinessException.notFound('行业采集配置', topicId)
+    return topic
   }
 
   private async findOrFail(id: string): Promise<IntelCollectionEntity> {

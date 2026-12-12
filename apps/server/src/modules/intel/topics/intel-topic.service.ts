@@ -1,18 +1,22 @@
 /**
  * @file 行业采集配置服务
- * @description 行业采集配置的列表、详情、新建与部分修改。名称不区分大小写唯一：先按 name_key 检查，再由唯一索引兜底并发写入，重复时返回 409；修改后仍需至少一个关键词或 Hashtag。停用通过 enabled=false，不提供删除，保证历史批次、内容与画像仍能找到所属配置。
+ * @description 行业采集配置的列表、详情、新建与部分修改，以及由企业画像生成配置建议并创建配置。名称在企业内不区分大小写唯一：先按 name_key 检查，再由唯一索引兜底并发写入，重复时返回 409；修改后仍需至少一个关键词或 Hashtag。停用通过 enabled=false，不提供删除，保证历史批次、内容与画像仍能找到所属配置。
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
-import type {
-  CreateIntelTopicRequest,
-  IntelTopic,
-  IntelTopicListQuery,
-  PageResult,
-  UpdateIntelTopicRequest,
+import {
+  buildEnterpriseTopicSuggestion,
+  type CreateIntelTopicRequest,
+  type EnterpriseProfileContent,
+  ErrorCode,
+  type IntelTopic,
+  type IntelTopicListQuery,
+  type PageResult,
+  type UpdateIntelTopicRequest,
 } from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { isUniqueViolation } from '@utils/db-error.util'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { IntelTopicEntity } from '../entities/intel-topic.entity'
@@ -33,6 +37,7 @@ export class IntelTopicService {
   constructor(
     @InjectRepository(IntelTopicEntity)
     private readonly topicRepository: Repository<IntelTopicEntity>,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {}
 
   /** 按创建时间正序，与配置的录入顺序一致 */
@@ -74,6 +79,27 @@ export class IntelTopicService {
     return toIntelTopicView(saved)
   }
 
+  /** 由已完成的企业画像生成行业采集配置建议，用户确认（可修改）后再创建 */
+  async topicSuggestionFromProfile(profileId: string): Promise<CreateIntelTopicRequest> {
+    return buildEnterpriseTopicSuggestion(await this.profileContent(profileId))
+  }
+
+  /** 按确认的建议创建配置并关联画像；画像关联的配置仍存在时返回 409，已不存在时允许重建 */
+  async createFromProfile(
+    profileId: string,
+    request: CreateIntelTopicRequest,
+  ): Promise<IntelTopic> {
+    await this.profileContent(profileId)
+    const linkedTopicId = await this.enterpriseProfiles.getLinkedTopicId(profileId)
+    if (linkedTopicId && (await this.topicExists(linkedTopicId))) {
+      throw BusinessException.invalidState('该企业画像已创建过行业采集配置')
+    }
+    const topic = await this.create(request)
+    await this.enterpriseProfiles.attachTopic(profileId, topic.id)
+    this.logger.log({ msg: '已由企业画像创建行业采集配置', profileId, topicId: topic.id })
+    return topic
+  }
+
   /** 只更新传入的字段 */
   async update(id: string, request: UpdateIntelTopicRequest): Promise<IntelTopic> {
     const topic = await this.findOrFail(id)
@@ -93,6 +119,10 @@ export class IntelTopicService {
       ...(request.market !== undefined && { market: request.market }),
       ...(request.language !== undefined && { language: request.language }),
       ...(request.enabled !== undefined && { enabled: request.enabled }),
+      ...(request.analysisAspects !== undefined && { analysisAspects: request.analysisAspects }),
+      ...(request.searchStrategies !== undefined && {
+        searchStrategies: request.searchStrategies,
+      }),
     }
     if (patch.nameKey !== undefined && patch.nameKey !== topic.nameKey) {
       const existing = await this.topicRepository.findOne({ where: { nameKey: patch.nameKey } })
@@ -106,5 +136,22 @@ export class IntelTopicService {
     }
     this.logger.log({ msg: '已修改行业采集配置', topicId: id, fields: Object.keys(request) })
     return this.get(id)
+  }
+
+  private async profileContent(profileId: string): Promise<EnterpriseProfileContent> {
+    const content = await this.enterpriseProfiles.resolveContentForPrompt(profileId)
+    if (!content) throw BusinessException.invalidState('企业画像还没有生成成功')
+    return content
+  }
+
+  private async topicExists(topicId: string): Promise<boolean> {
+    try {
+      await this.get(topicId)
+      return true
+    } catch (error) {
+      if (error instanceof BusinessException && error.errorCode === ErrorCode.NOT_FOUND)
+        return false
+      throw error
+    }
   }
 }

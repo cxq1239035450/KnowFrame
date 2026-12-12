@@ -1,6 +1,6 @@
 /**
  * @file 用户画像实体
- * @description 保存 Agent 根据爆款内容的评论与互动推断的分版位用户画像：每个行业采集配置 × 版位 × 市场 × 语言按版本保存（topic_key、language_key 把空值替换为固定占位，使唯一索引对空值生效），记录状态、画像内容、执行引擎、依据的内容数与提交入库审批后的候选 id。由采集批次触发时 (collection_id, placement) 唯一，保证批次校验重试不会重复生成。
+ * @description 保存 Agent 根据爆款内容的评论与互动推断的分版位用户画像：每个企业按行业采集配置 × 版位 × 市场 × 语言分版本保存（topic_key、language_key 把空值替换为固定占位，使唯一索引对空值生效），记录状态、画像内容、执行引擎、依据的内容数与提交入库审批后的候选 id。由采集批次触发时 (collection_id, placement) 唯一，保证批次校验重试不会重复生成。
  */
 import {
   Column,
@@ -19,13 +19,17 @@ import type {
   SocialPlatform,
 } from '@knowframe/shared'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('intel_audience_personas')
-@Index(['placement', 'market', 'languageKey', 'topicKey', 'version'], { unique: true })
+@Index(['workspaceId', 'placement', 'market', 'languageKey', 'topicKey', 'version'], {
+  unique: true,
+})
 @Index(['collectionId', 'placement'], {
   unique: true,
   where: '"collection_id" IS NOT NULL',
 })
-export class IntelAudiencePersonaEntity {
+export class IntelAudiencePersonaEntity extends WorkspaceRow {
   @PrimaryGeneratedColumn('uuid')
   id: string
 

@@ -84,6 +84,7 @@ export function PersonasTab({
       <Flex gap={12} align="center" wrap>
         <IntelTopicSelect
           allowClear
+          aria-label="行业采集配置"
           placeholder="全部行业配置"
           style={{ width: 180 }}
           value={filters.topicId}
@@ -91,6 +92,7 @@ export function PersonasTab({
         />
         <Select<SocialPlacement>
           allowClear
+          aria-label="版位"
           placeholder="全部版位"
           style={{ width: 170 }}
           options={PLACEMENT_OPTIONS}
@@ -100,6 +102,7 @@ export function PersonasTab({
         <Select<PublishMarket>
           allowClear
           showSearch={{ optionFilterProp: 'label' }}
+          aria-label="目标市场"
           placeholder="全部市场"
           style={{ width: 130 }}
           options={MARKET_OPTIONS}
@@ -108,6 +111,7 @@ export function PersonasTab({
         />
         <Select<OutputLanguage>
           allowClear
+          aria-label="内容语言"
           placeholder="全部语言"
           style={{ width: 150 }}
           options={LANGUAGE_OPTIONS}

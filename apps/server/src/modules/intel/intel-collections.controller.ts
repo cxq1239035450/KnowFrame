@@ -31,7 +31,7 @@ export class IntelCollectionsController {
 
   @ApiOperation({
     summary:
-      '手动发起热点资讯采集：异步采集后由 bot 校验并提交入库审批，轮询批次直到 status=completed 或 failed',
+      '为当前企业发起热点资讯采集。显式传入 profileId 时须为本企业已完成的画像。采集后由 bot 校验并提交入库审批',
   })
   @ApiAcceptedResponse({ type: IntelCollectionDto })
   @HttpCode(HttpStatus.ACCEPTED)
@@ -42,7 +42,7 @@ export class IntelCollectionsController {
 
   @ApiOperation({
     summary:
-      '手动发起爆款内容采集：Agent 按关键词、Hashtag、版位、市场与语言采集，bot 校验后按版位生成用户画像；关联的行业采集配置不存在返回 404',
+      '为当前企业发起爆款内容采集，bot 校验后按版位生成用户画像。本企业内找不到指定行业配置时返回 404',
   })
   @ApiAcceptedResponse({ type: IntelCollectionDto })
   @HttpCode(HttpStatus.ACCEPTED)

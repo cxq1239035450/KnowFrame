@@ -3,6 +3,7 @@
  * @description 基于共享 schema 生成情报资料、采集批次、行业采集配置、爆款内容、用户画像与每日定时采集接口的请求与响应 DTO。
  */
 import { createZodDto } from 'nestjs-zod'
+import { z } from 'zod'
 import {
   AudiencePersonaListQuerySchema,
   AudiencePersonaSchema,
@@ -44,6 +45,10 @@ export class IntelCollectionPageDto extends createZodDto(pageResultSchema(IntelC
 export class IntelTopicListQueryDto extends createZodDto(IntelTopicListQuerySchema) {}
 
 export class CreateIntelTopicRequestDto extends createZodDto(CreateIntelTopicRequestSchema) {}
+
+export const IntelTopicProfileParamSchema = z.object({ profileId: z.uuid() })
+
+export class IntelTopicProfileParamDto extends createZodDto(IntelTopicProfileParamSchema) {}
 
 export class UpdateIntelTopicRequestDto extends createZodDto(UpdateIntelTopicRequestSchema) {}
 
