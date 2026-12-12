@@ -113,19 +113,12 @@ export function AssistantActionCard({
           依据：{action.reason}
         </Typography.Text>
         {execution.resultSummary && (
-          <Typography.Text
-            type={succeeded ? 'success' : 'danger'}
-            style={{ fontSize: 12 }}
-          >
+          <Typography.Text type={succeeded ? 'success' : 'danger'} style={{ fontSize: 12 }}>
             {execution.resultSummary}
           </Typography.Text>
         )}
         <Flex justify="flex-end" align="center" gap={8}>
-          <Button
-            size="small"
-            type="link"
-            onClick={() => onNavigate(targetSectionOf(action))}
-          >
+          <Button size="small" type="link" onClick={() => onNavigate(targetSectionOf(action))}>
             前往{APP_SECTION_LABELS[targetSectionOf(action)]}
           </Button>
           {!succeeded &&

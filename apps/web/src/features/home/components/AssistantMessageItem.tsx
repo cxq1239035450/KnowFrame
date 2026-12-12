@@ -14,6 +14,7 @@ import {
 } from '@knowframe/shared'
 import { Alert, Button, Flex, Spin, Typography, theme } from 'antd'
 import { formatDateTime } from '@/lib/format'
+import { engineLabel } from '../assistant-tools'
 import { AssistantActionCard } from './AssistantActionCard'
 import { AssistantToolTrace, type ToolConfirmingState } from './AssistantToolTrace'
 
@@ -33,11 +34,7 @@ export interface AssistantMessageItemProps {
     actionIndex: number,
     action: ExecutableAssistantAction,
   ) => void
-  onDecideToolCall: (
-    messageId: string,
-    toolCallId: string,
-    decision: AssistantToolDecision,
-  ) => void
+  onDecideToolCall: (messageId: string, toolCallId: string, decision: AssistantToolDecision) => void
 }
 
 function ActionList({
@@ -161,7 +158,9 @@ export function AssistantMessageItem(props: AssistantMessageItemProps): React.JS
   const { message } = props
   const { token } = theme.useToken()
   const isUser = message.role === AssistantMessageRole.USER
-  const meta = [formatDateTime(message.createdAt), !isUser && message.engine].filter(Boolean)
+  const meta = [formatDateTime(message.createdAt), !isUser && engineLabel(message.engine)].filter(
+    Boolean,
+  )
 
   return (
     <Flex vertical align={isUser ? 'flex-end' : 'flex-start'} gap={4}>

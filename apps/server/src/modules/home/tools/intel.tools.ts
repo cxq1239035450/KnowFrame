@@ -1,12 +1,14 @@
 /**
  * @file 首页对话工具：情报中心
- * @description 情报中心相关的 11 个对话工具（行业采集配置、热点资讯、爆款内容、用户画像、采集批次的查询，以及维护配置、发起采集、重跑校验/总结、重新生成画像等 L1 操作）。只调用情报模块导出的服务，写操作前用业务接口自己的请求 schema 补齐默认值并二次校验。
+ * @description 情报中心相关的 11 个对话工具：行业采集配置、热点资讯、爆款内容、用户画像、采集批次的查询；重跑校验/总结、重新生成画像等 L1 操作；维护行业采集配置与发起资讯/爆款采集（L2，会改动采集配置或调用外部采集服务，只登记待确认单，预检时校验参数并在卡片上列出要写入的配置、关键词、版位与市场）。只调用情报模块导出的服务，写操作前用业务接口自己的请求 schema 补齐默认值并二次校验。
  */
 import {
+  type AssistantToolArgs,
   AssistantToolName,
   CreateAudiencePersonaRequestSchema,
   CreateIntelCollectionRequestSchema,
   CreateIntelTopicRequestSchema,
+  type CreateSocialCollectionRequest,
   CreateSocialCollectionRequestSchema,
   type IntelCollection,
   IntelRetryTarget,
@@ -18,7 +20,7 @@ import type { IntelService } from '@modules/intel/intel.service'
 import type { AudiencePersonaService } from '@modules/intel/personas/audience-persona.service'
 import type { SocialVideoService } from '@modules/intel/social/social-video.service'
 import type { IntelTopicService } from '@modules/intel/topics/intel-topic.service'
-import type { HomeToolMap } from './home-tool.types'
+import type { HomeToolMap, HomeToolPreview } from './home-tool.types'
 import { pageSummary } from './tool-result'
 
 export interface IntelToolDeps {
@@ -54,6 +56,73 @@ const socialVideoBrief = (video: SocialVideo) => ({
   contentTags: video.contentTags,
   popularityReason: video.popularityReason,
 })
+
+interface TopicFields {
+  name?: string
+  keywords?: readonly string[]
+  hashtags?: readonly string[]
+  placements?: readonly string[]
+  market?: string
+  language?: string | null
+  enabled?: boolean
+}
+
+const joinTerms = (terms: readonly string[]): string => terms.join('、') || '无'
+
+/** 待确认卡片上列出的配置字段，只列出传入的字段 */
+export function describeTopicFields(fields: TopicFields): string {
+  return [
+    fields.name !== undefined && `名称「${fields.name}」`,
+    fields.keywords !== undefined && `关键词 ${joinTerms(fields.keywords)}`,
+    fields.hashtags !== undefined && `Hashtag ${joinTerms(fields.hashtags)}`,
+    fields.placements !== undefined && `版位 ${joinTerms(fields.placements)}`,
+    fields.market !== undefined && `市场 ${fields.market}`,
+    fields.language !== undefined && `语言 ${fields.language ?? '不限'}`,
+    fields.enabled !== undefined && (fields.enabled ? '启用' : '停用'),
+  ]
+    .filter((part): part is string => typeof part === 'string')
+    .join('；')
+}
+
+const languageLabel = (language: string | null): string => language ?? '不限'
+
+/** 爆款采集的实际请求：只给 topicId 时沿用该行业配置的关键词、Hashtag、版位、市场与语言 */
+async function resolveSocialRequest(
+  deps: IntelToolDeps,
+  args: AssistantToolArgs<typeof AssistantToolName.START_SOCIAL_COLLECTION>,
+): Promise<CreateSocialCollectionRequest> {
+  const topic = args.topicId ? await deps.topics.get(args.topicId) : null
+  return CreateSocialCollectionRequestSchema.parse({
+    topicId: args.topicId ?? null,
+    keywords: args.keywords ?? topic?.keywords,
+    hashtags: args.hashtags ?? topic?.hashtags,
+    placements: args.placements ?? topic?.placements,
+    market: args.market ?? topic?.market,
+    language: args.language === undefined ? topic?.language : args.language,
+  })
+}
+
+async function previewTopicUpsert({
+  id,
+  ...fields
+}: AssistantToolArgs<typeof AssistantToolName.UPSERT_INTEL_TOPIC>,
+deps: IntelToolDeps): Promise<HomeToolPreview> {
+  if (id) {
+    const changes = UpdateIntelTopicRequestSchema.parse(fields)
+    const topic = await deps.topics.get(id)
+    return {
+      title: `修改行业采集配置「${topic.name}」`,
+      warning: `将修改：${describeTopicFields(changes)}`,
+      targetRefId: topic.id,
+    }
+  }
+  const request = CreateIntelTopicRequestSchema.parse(fields)
+  return {
+    title: `新建行业采集配置「${request.name}」`,
+    warning: `将新建配置：${describeTopicFields(request)}`,
+    targetRefId: null,
+  }
+}
 
 const collectionSummary = (collection: IntelCollection): string =>
   `批次 ${collection.id.slice(0, 8)} 状态 ${collection.status}，资料 ${collection.itemCount} 条（新增 ${collection.newItemCount}），bot 校验 ${collection.review.status}`
@@ -138,7 +207,8 @@ export function createIntelTools(deps: IntelToolDeps): Pick<HomeToolMap, IntelTo
     [AssistantToolName.UPSERT_INTEL_TOPIC]: {
       name: AssistantToolName.UPSERT_INTEL_TOPIC,
       description:
-        '新建（不传 id，必须给 name 与至少一个关键词或 Hashtag）或修改（传 id，只改传入的字段）行业采集配置。',
+        '新建（不传 id，必须给 name 与至少一个关键词或 Hashtag）或修改（传 id，只改传入的字段）行业采集配置。只会生成待确认单，由用户确认后才执行。',
+      preview: args => previewTopicUpsert(args, deps),
       async execute({ id, ...fields }) {
         const topic = id
           ? await deps.topics.update(id, UpdateIntelTopicRequestSchema.parse(fields))
@@ -152,7 +222,16 @@ export function createIntelTools(deps: IntelToolDeps): Pick<HomeToolMap, IntelTo
     },
     [AssistantToolName.START_NEWS_COLLECTION]: {
       name: AssistantToolName.START_NEWS_COLLECTION,
-      description: '按关键词发起一次热点资讯采集（异步执行，返回采集批次）。',
+      description:
+        '按关键词发起一次热点资讯采集（异步执行，会调用外部采集服务）。只会生成待确认单，由用户确认后才执行。',
+      async preview(args) {
+        const request = CreateIntelCollectionRequestSchema.parse(args)
+        return {
+          title: `发起热点资讯采集：${joinTerms(request.keywords)}`,
+          warning: `将调用外部采集服务抓取资讯：关键词 ${joinTerms(request.keywords)}；市场 ${request.market}；语言 ${languageLabel(request.language)}`,
+          targetRefId: request.topicId,
+        }
+      },
       async execute(args) {
         const collection = await deps.collections.create(
           CreateIntelCollectionRequestSchema.parse(args),
@@ -167,17 +246,18 @@ export function createIntelTools(deps: IntelToolDeps): Pick<HomeToolMap, IntelTo
     [AssistantToolName.START_SOCIAL_COLLECTION]: {
       name: AssistantToolName.START_SOCIAL_COLLECTION,
       description:
-        '发起一次社媒爆款内容采集（异步执行）；只给 topicId 时沿用该行业配置的关键词、Hashtag、版位、市场与语言。',
+        '发起一次社媒爆款内容采集（异步执行，会调用外部采集服务）；只给 topicId 时沿用该行业配置的关键词、Hashtag、版位、市场与语言。只会生成待确认单，由用户确认后才执行。',
+      async preview(args) {
+        const request = await resolveSocialRequest(deps, args)
+        const terms = joinTerms([...request.keywords, ...request.hashtags])
+        return {
+          title: `发起爆款内容采集：${terms}`,
+          warning: `将调用外部采集服务抓取爆款内容：关键词与 Hashtag ${terms}；版位 ${joinTerms(request.placements)}；市场 ${request.market}；语言 ${languageLabel(request.language)}`,
+          targetRefId: request.topicId,
+        }
+      },
       async execute(args) {
-        const topic = args.topicId ? await deps.topics.get(args.topicId) : null
-        const request = CreateSocialCollectionRequestSchema.parse({
-          topicId: args.topicId ?? null,
-          keywords: args.keywords ?? topic?.keywords,
-          hashtags: args.hashtags ?? topic?.hashtags,
-          placements: args.placements ?? topic?.placements,
-          market: args.market ?? topic?.market,
-          language: args.language === undefined ? topic?.language : args.language,
-        })
+        const request = await resolveSocialRequest(deps, args)
         const collection = await deps.collections.createSocial(request)
         return {
           result: collection,

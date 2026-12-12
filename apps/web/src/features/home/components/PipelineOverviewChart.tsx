@@ -25,13 +25,7 @@ export function PipelineOverviewChart({
   const { token } = theme.useToken()
   const baseId = useId().replace(/:/g, '')
   const { series, rows } = buildCombinedTrendData(trends)
-  const palette = [
-    token.colorPrimary,
-    token.colorInfo,
-    token.colorSuccess,
-    '#722ed1',
-    '#eb2f96',
-  ]
+  const palette = [token.colorPrimary, token.colorInfo, token.colorSuccess, '#722ed1', '#eb2f96']
 
   return (
     <Card size="small" title="近 7 天闭环产出趋势对比">

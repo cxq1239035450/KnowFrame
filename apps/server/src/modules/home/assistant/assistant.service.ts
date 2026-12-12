@@ -23,6 +23,7 @@ import {
   type RecordAssistantActionExecutionRequest,
   type SendAssistantMessageRequest,
 } from '@knowframe/shared'
+import { workspaceJob } from '@common/workspace/workspace-job'
 import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
@@ -114,7 +115,7 @@ export class AssistantService {
         { status: AssistantMessageStatus.FAILED, error: INTERRUPTED_ERROR },
       )
     }
-    await this.appendTurn(conversationId, input)
+    await this.appendTurn(conversationId, input, messages.at(-1)?.createdAt)
     return this.get(conversationId)
   }
 
@@ -231,9 +232,13 @@ export class AssistantService {
   }
 
   /** 写入用户消息与 running 的回答占位，再投递回答任务 */
-  private async appendTurn(conversationId: string, input: SendInput): Promise<void> {
-    const askedAt = new Date()
-    // 两条消息按 createdAt 排序，显式错开 1ms 保证先问后答
+  private async appendTurn(
+    conversationId: string,
+    input: SendInput,
+    previous?: Date,
+  ): Promise<void> {
+    // 消息按 createdAt、UUID 排序。连续提交或中断后快速重发时，下一问仍须晚于上一轮回答占位。
+    const askedAt = new Date(Math.max(Date.now(), (previous?.getTime() ?? 0) + 1))
     const repliedAt = new Date(askedAt.getTime() + 1)
     const question = this.messageRepository.create({
       id: randomUUID(),
@@ -275,11 +280,11 @@ export class AssistantService {
     const jobId = assistantReplyJobId(messageId, attempt)
     try {
       // Agent 回答耗时长，失败后由用户决定是否重新回答，不自动重试
-      await this.assistantQueue.add(
-        JobName.ASSISTANT_REPLY,
-        { messageId, attempt },
-        { ...DEFAULT_JOB_OPTIONS, attempts: 1, jobId },
-      )
+      await this.assistantQueue.add(JobName.ASSISTANT_REPLY, workspaceJob({ messageId, attempt }), {
+        ...DEFAULT_JOB_OPTIONS,
+        attempts: 1,
+        jobId,
+      })
     } catch (error) {
       await this.messageRepository.update(
         { id: messageId, attempt, status: AssistantMessageStatus.RUNNING },

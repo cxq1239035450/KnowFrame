@@ -1,6 +1,6 @@
 /**
  * @file L2 待确认操作卡片
- * @description 展示首页 Agent 登记的一张 L2 待确认单（审批入库候选、渲染成片、发布成片）：参数明细、标红风险提示、执行结果，以及“确认执行 / 取消”按钮；按钮只发出决定，是否执行由后端确认接口原子判定。
+ * @description 展示首页 Agent 登记的一张 L2 待确认单（维护采集配置、发起采集、修改发布文案、审批入库候选、渲染成片、发布成片）：参数明细、标红风险提示、执行结果，以及“确认执行 / 取消”按钮；只有这条回答允许文字确认时才提示可以回复“确认执行”；按钮只发出决定，是否执行由后端确认接口原子判定。
  */
 import { ExclamationCircleOutlined } from '@ant-design/icons'
 import {
@@ -17,6 +17,8 @@ interface AssistantToolTicketCardProps {
   call: AssistantToolCall
   /** 回答完成后才允许确认或取消 */
   decidable: boolean
+  /** 这条回答的待确认单能否用文字回复确认（恰好一张且不是发布成片） */
+  textConfirmable: boolean
   /** 正在提交的决定，提交期间两个按钮都不可点 */
   submitting: AssistantToolDecision | undefined
   onNavigate: (section: AppSection) => void
@@ -26,6 +28,7 @@ interface AssistantToolTicketCardProps {
 export function AssistantToolTicketCard({
   call,
   decidable,
+  textConfirmable,
   submitting,
   onNavigate,
   onDecide,
@@ -86,7 +89,11 @@ export function AssistantToolTicketCard({
         )}
         <Flex justify="space-between" align="center" gap={8} wrap>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {actionable && pending ? '也可以直接回复“确认执行”或“取消”' : ''}
+            {actionable && pending
+              ? textConfirmable
+                ? '也可以直接回复“确认执行”或“取消”'
+                : '请点击“确认执行”确认，回复“取消”可放弃'
+              : ''}
           </Typography.Text>
           <Flex align="center" gap={8}>
             {call.targetSection && (

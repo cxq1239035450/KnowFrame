@@ -1,6 +1,6 @@
 /**
  * @file 首页助手接口与 Query hooks
- * @description 封装 Agent 对话的会话列表、会话详情、新建会话、发送消息、重新回答、删除会话，确认执行或取消 L2 待确认单，以及旧消息中分级建议操作的确认执行与执行状态回写；回答进行中时轮询会话详情，操作执行后自动刷新首页看板。
+ * @description 封装 Agent 对话的会话列表、会话详情、新建会话、发送消息、重新回答、删除会话，确认执行或取消 L2 待确认单，以及旧消息中分级建议操作的确认执行与执行状态回写；回答进行中、或等待脚本写完后的系统跟进（渲染待确认单）时轮询会话详情，操作执行后自动刷新首页看板。
  */
 import {
   AssistantActionExecutionStatus,
@@ -19,10 +19,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { z } from 'zod'
 import { getErrorMessage, request } from '@/lib/request'
-import { hasExecutingTicket } from '../assistant-tools'
+import { hasExecutingTicket, isAwaitingScriptFollowUp } from '../assistant-tools'
 import { getUserTimeZone, hasPendingReply } from '../home'
 
 const POLL_INTERVAL_MS = 3_000
+/** 等待脚本写完后的系统跟进（几分钟级），放慢轮询 */
+const FOLLOW_UP_POLL_INTERVAL_MS = 5_000
 const LIST_PAGE_SIZE = 50
 const EXECUTION_SUMMARY_LIMIT = 200
 
@@ -141,12 +143,15 @@ export function useAssistantConversation(id: string | undefined) {
         signal,
       }),
     enabled: Boolean(id),
-    refetchInterval: ({ state }) =>
-      hasPendingReply(state.data?.messages) || hasExecutingTicket(state.data?.messages)
-        ? POLL_INTERVAL_MS
-        : false,
+    refetchInterval: ({ state }) => {
+      const messages = state.data?.messages
+      if (hasPendingReply(messages) || hasExecutingTicket(messages)) return POLL_INTERVAL_MS
+      return isAwaitingScriptFollowUp(messages) ? FOLLOW_UP_POLL_INTERVAL_MS : false
+    },
   })
-  const pending = query.data ? hasPendingReply(query.data.messages) : undefined
+  const pending = query.data
+    ? hasPendingReply(query.data.messages) || isAwaitingScriptFollowUp(query.data.messages)
+    : undefined
   const wasPending = useRef(false)
   useEffect(() => {
     if (wasPending.current && pending === false) {
@@ -217,7 +222,9 @@ export function useConfirmAssistantToolCall() {
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
     onError: (_, input) => {
-      void queryClient.invalidateQueries({ queryKey: conversationKeys.detail(input.conversationId) })
+      void queryClient.invalidateQueries({
+        queryKey: conversationKeys.detail(input.conversationId),
+      })
     },
   })
 }

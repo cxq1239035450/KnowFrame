@@ -1,6 +1,6 @@
 /**
  * @file 首页助手回答执行服务
- * @description 执行 assistant 队列中的回答任务：读取当前问题与之前的对话；若用户整句回复“确认执行”/“取消”且上一条回答有待确认单，直接确认或取消这些单并给出结果说明；否则并行读取首页看板、只读操作快照并检索知识库（检索失败时不带知识库资料继续回答），按 ASSISTANT_DRIVER 选择 agent（结构化多步循环）或 llm（原生 Function Calling）驱动多步工具循环，每步持久化工具轨迹，最后规范化回答（新回答只保留跳转建议）并条件回写 completed。只处理状态与 attempt 都与任务数据一致的回答，过期任务与已删除会话的任务直接跳过；失败时把回答标记为 failed 并记录原因，再把错误抛给队列。
+ * @description 执行 assistant 队列中的回答任务：读取当前问题与之前的对话；若用户整句回复“确认执行”/“取消”且上一条回答有待确认单，不调用模型直接处理：取消全部，或在恰好一张且不是对外发布的单时确认执行；有多张或是发布成片时不执行，回复固定文字提示用户点击卡片确认；否则并行读取首页看板、只读操作快照并检索知识库（检索失败时不带知识库资料继续回答），按 ASSISTANT_DRIVER 选择 agent（结构化多步循环）或 llm（原生 Function Calling）驱动多步工具循环，每步持久化工具轨迹，最后规范化回答（新回答只保留跳转建议）并条件回写 completed。只处理状态与 attempt 都与任务数据一致的回答，过期任务与已删除会话的任务直接跳过；失败时把回答标记为 failed 并记录原因，再把错误抛给队列。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
@@ -9,11 +9,13 @@ import { LessThan, Repository } from 'typeorm'
 import {
   ASSISTANT_REPLY_MAX_CHARS,
   type AssistantNavigateAction,
+  AssistantSystemEngine,
   type AssistantToolCall,
   AssistantToolCallStatus,
   AssistantToolDecision,
   AssistantMessageRole,
   AssistantMessageStatus,
+  canConfirmTicketsByText,
   type KnowledgeSearchHit,
 } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
@@ -49,7 +51,7 @@ import { toStoredToolCalls } from './assistant.mapper'
 const SEARCH_QUERY_MAX_CHARS = 1000
 
 /** 直接处理待确认单（不调用模型）时记录的引擎 */
-export const TOOL_CONFIRM_ENGINE = 'tool-confirm'
+export const TOOL_CONFIRM_ENGINE = AssistantSystemEngine.TOOL_CONFIRM
 
 interface ReplyOutcome {
   reply: string
@@ -61,11 +63,26 @@ interface ReplyOutcome {
 
 /** 模型只调用了工具没有给出文字时，用工具轨迹兜底，避免整条回答失败 */
 function fallbackReply(calls: readonly AssistantToolCall[]): string {
-  const pending = calls.filter(isPendingTicket).length
+  const pending = calls.filter(isPendingTicket)
+  const howTo = canConfirmTicketsByText(pending)
+    ? '点击卡片上的“确认执行”或回复“确认执行”'
+    : '逐张点击卡片上的“确认执行”'
   return [
     `已完成 ${calls.length} 个工具调用，详见上方工具轨迹。`,
-    ...(pending > 0 ? [`其中 ${pending} 项需要你确认：点击卡片上的“确认执行”或回复“确认执行”。`] : []),
+    ...(pending.length > 0 ? [`其中 ${pending.length} 项需要你确认：${howTo}。`] : []),
   ].join('')
+}
+
+/** 文字回复不能确认这些单时的固定说明（不执行任何单） */
+export function describeClickRequired(tickets: readonly AssistantToolCall[]): string {
+  const [only] = tickets
+  if (tickets.length === 1 && only) {
+    return `「${only.title}」会对外公开发布且无法撤回，不能通过文字回复确认，本次没有执行。请在上一条回答的卡片上核对后点击“确认执行”；回复“取消”可以放弃。`
+  }
+  return [
+    `上一条回答中有 ${tickets.length} 张待确认单，为避免一句话同时执行多项操作，文字回复不会执行，本次没有执行任何操作。请在卡片上逐张核对后点击“确认执行”；回复“取消”可以全部放弃：`,
+    ...tickets.map(item => `- ${item.title}`),
+  ].join('\n')
 }
 
 function describeDecisions(
@@ -73,9 +90,10 @@ function describeDecisions(
   results: readonly AssistantToolCall[],
 ): string {
   if (decision === AssistantToolDecision.CANCEL) {
-    return [`已取消 ${results.length} 项待确认操作：`, ...results.map(item => `- ${item.title}`)].join(
-      '\n',
-    )
+    return [
+      `已取消 ${results.length} 项待确认操作：`,
+      ...results.map(item => `- ${item.title}`),
+    ].join('\n')
   }
   const failed = results.filter(item => item.status === AssistantToolCallStatus.FAILED).length
   return [
@@ -189,15 +207,18 @@ export class AssistantReplyService {
     }
   }
 
-  /** 用户回复“确认执行”/“取消”：处理上一条回答中的全部待确认单，不调用模型 */
+  /** 用户回复“确认执行”/“取消”：处理上一条回答中的待确认单，不调用模型 */
   private async decideTickets(
     previousId: string,
     decision: AssistantToolDecision,
   ): Promise<ReplyOutcome> {
     const startedAt = Date.now()
-    const results = await this.toolConfirm.decideAll(previousId, decision)
+    const outcome = await this.toolConfirm.decideByText(previousId, decision)
     return {
-      reply: describeDecisions(decision, results),
+      reply:
+        outcome.kind === 'click-required'
+          ? describeClickRequired(outcome.tickets)
+          : describeDecisions(decision, outcome.results),
       actions: [],
       toolCalls: [],
       engine: TOOL_CONFIRM_ENGINE,
@@ -243,12 +264,10 @@ export class AssistantReplyService {
             { llm: this.llm, registry: this.registry },
             {
               ...loopInput,
-              history: historyItems.map(
-                (item): LlmChatMessage => ({
-                  role: item.role === AssistantMessageRole.USER ? 'user' : 'assistant',
-                  content: truncateText(item.content, ASSISTANT_HISTORY_MESSAGE_MAX_CHARS),
-                }),
-              ),
+              history: historyItems.map((item): LlmChatMessage => ({
+                role: item.role === AssistantMessageRole.USER ? 'user' : 'assistant',
+                content: truncateText(item.content, ASSISTANT_HISTORY_MESSAGE_MAX_CHARS),
+              })),
             },
           )
         : await runAgentToolLoop({ agent: this.agent, registry: this.registry }, loopInput)

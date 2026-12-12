@@ -1,6 +1,6 @@
 /**
  * @file Agent 工具调用轨迹
- * @description 在一条 Agent 回答下展示本轮工具调用：只读与 L1 调用折叠为轨迹列表（状态、结果摘要、跳转到所属功能页），L2 调用逐张渲染为待确认卡片；回答仍在进行时只展示已完成的步骤，不允许确认。
+ * @description 在一条 Agent 回答下展示本轮工具调用：只读与 L1 调用折叠为轨迹列表（状态、结果摘要、跳转到所属功能页），L2 调用逐张渲染为待确认卡片（并告知卡片这条回答能否用文字回复确认）；回答仍在进行时只展示已完成的步骤，不允许确认。
  */
 import { ToolOutlined } from '@ant-design/icons'
 import {
@@ -11,7 +11,7 @@ import {
   AssistantToolTier,
 } from '@knowframe/shared'
 import { Button, Collapse, Flex, Tag, Typography } from 'antd'
-import { groupToolCalls, toolStatusMeta } from '../assistant-tools'
+import { groupToolCalls, isTextConfirmable, toolStatusMeta } from '../assistant-tools'
 import { AssistantToolTicketCard } from './AssistantToolTicketCard'
 
 /** 当前正在提交的确认：`${messageId}:${toolCallId}` 与决定 */
@@ -37,6 +37,7 @@ export function AssistantToolTrace({
 }: AssistantToolTraceProps): React.JSX.Element | null {
   const { trace, tickets } = groupToolCalls(message.toolCalls)
   if (trace.length === 0 && tickets.length === 0) return null
+  const textConfirmable = isTextConfirmable(message)
   const actionCount = trace.filter(call => call.tier === AssistantToolTier.L1).length
   const summary =
     actionCount > 0
@@ -110,6 +111,7 @@ export function AssistantToolTrace({
             key={call.id}
             call={call}
             decidable={decidable}
+            textConfirmable={textConfirmable}
             submitting={confirming?.key === key ? confirming.decision : undefined}
             onNavigate={onNavigate}
             onDecide={decision => onDecide(message.id, call.id, decision)}

@@ -4,8 +4,10 @@
  */
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('assistant_conversations')
-export class AssistantConversationEntity {
+export class AssistantConversationEntity extends WorkspaceRow {
   @PrimaryColumn({ type: 'uuid', comment: '会话 id' })
   id: string
 

@@ -1,6 +1,6 @@
 /**
  * @file 首页助手会话与回答测试
- * @description 验证会话的新建（标题取第一条消息、写入问题与 running 回答并投递确定性 jobId）、上一条回答执行中时拒绝发送、中断的回答在发送新消息时标记失败、重新回答的条件（只限最后一条、未完成、未在执行）与 attempt 递增、投递失败标记 failed；回答任务的执行（带上看板、知识库与对话历史调用 Agent → 回写 completed）、知识库检索失败时继续回答、过期任务跳过、Agent 失败时标记 failed；多步工具循环（agent 与 llm 两种驱动：只读查询与 L1 直接执行、L2 只登记待确认单、参数校验失败记录 failed、最多 4 步）；待确认单经接口确认（并发确认只执行一次）、取消后不能再确认、用户回复“确认执行”时直接执行上一条回答的待确认单。
+ * @description 验证会话的新建（标题取第一条消息、写入问题与 running 回答并投递确定性 jobId）、上一条回答执行中时拒绝发送、中断的回答在发送新消息时标记失败、重新回答的条件（只限最后一条、未完成、未在执行）与 attempt 递增、投递失败标记 failed；回答任务的执行（带上看板、知识库与对话历史调用 Agent → 回写 completed）、知识库检索失败时继续回答、过期任务跳过、Agent 失败时标记 failed；多步工具循环（agent 与 llm 两种驱动：只读查询与 L1 直接执行、L2 只登记待确认单、参数校验失败记录 failed、最多 4 步）；待确认单经接口确认（并发确认只执行一次）、取消后不能再确认、用户回复“确认执行”时直接执行上一条回答中唯一的待确认单（多张或发布成片时不执行、提示点击卡片，回复“取消”仍全部取消）、发起采集只登记待确认单；对话中创建的脚本落定后在原会话追加渲染待确认单（每次创建只跟进一次，失败时追加失败说明）。
  */
 import { Logger } from '@nestjs/common'
 import {
@@ -20,6 +20,11 @@ import { JobName } from '@enums/queue.enum'
 import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
 import { MockLlmAdapter } from '@integrations/llm/adapters/mock.adapter'
 import { AssistantReplyService, TOOL_CONFIRM_ENGINE } from '../assistant/assistant-reply.service'
+import {
+  AssistantScriptFollowUpService,
+  followUpMessageId,
+  SCRIPT_FOLLOW_UP_ENGINE,
+} from '../assistant/assistant-script-follow-up.service'
 import { AssistantToolConfirmService } from '../assistant/assistant-tool-confirm.service'
 import { AssistantProcessor } from '../assistant/assistant.processor'
 import { AssistantService, toConversationTitle } from '../assistant/assistant.service'
@@ -64,7 +69,12 @@ const pendingCandidate = {
 function fakeBusinessServices() {
   const page = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 10 })
   return {
-    topics: { list: jest.fn(async () => page([])), get: jest.fn(), create: jest.fn(), update: jest.fn() },
+    topics: {
+      list: jest.fn(async () => page([])),
+      get: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
     items: { list: jest.fn(async () => page([])) },
     socialVideos: {
       list: jest.fn(async () =>
@@ -101,7 +111,7 @@ const replyJob = (messageId: string, attempt: number) =>
   ({
     name: JobName.ASSISTANT_REPLY,
     id: `${messageId}-reply-${attempt}`,
-    data: { messageId, attempt },
+    data: { workspaceId: '00000000-0000-4000-8000-000000000001', messageId, attempt },
   }) as never
 
 describe('首页助手', () => {
@@ -211,21 +221,29 @@ describe('首页助手', () => {
   })
 
   it('上一条回答仍在执行时拒绝发送；中断的回答在发送新消息时标记失败', async () => {
-    const detail = await service.create(send)
-    await expect(service.send(detail.id, send)).rejects.toMatchObject({ status: 409 })
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1))
+    try {
+      const detail = await service.create(send)
+      await expect(service.send(detail.id, send)).rejects.toMatchObject({ status: 409 })
 
-    queue.states.clear()
-    const interrupted = await service.get(detail.id)
-    expect(interrupted.messages[1]).toMatchObject({ running: false, interrupted: true })
+      queue.states.clear()
+      const interrupted = await service.get(detail.id)
+      expect(interrupted.messages[1]).toMatchObject({ running: false, interrupted: true })
 
-    const next = await service.send(detail.id, { ...send, content: '再问一次' })
-    expect(next.messages.map(m => m.status)).toEqual([
-      AssistantMessageStatus.COMPLETED,
-      AssistantMessageStatus.FAILED,
-      AssistantMessageStatus.COMPLETED,
-      AssistantMessageStatus.RUNNING,
-    ])
-    expect(next.messages[1]?.error).toContain('中断')
+      const next = await service.send(detail.id, { ...send, content: '再问一次' })
+      expect(next.messages.map(m => m.status)).toEqual([
+        AssistantMessageStatus.COMPLETED,
+        AssistantMessageStatus.FAILED,
+        AssistantMessageStatus.COMPLETED,
+        AssistantMessageStatus.RUNNING,
+      ])
+      expect(next.messages[1]?.error).toContain('中断')
+      expect(Date.parse(next.messages[2]!.createdAt)).toBeGreaterThan(
+        Date.parse(next.messages[1]!.createdAt),
+      )
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('重新回答：只限最后一条未完成且不在执行的回答，attempt 递增', async () => {
@@ -396,7 +414,10 @@ describe('首页助手', () => {
   })
 
   /** 新建会话并执行回答任务，返回回答 id */
-  async function ask(content: string, runner = processor): Promise<{ id: string; replyId: string }> {
+  async function ask(
+    content: string,
+    runner = processor,
+  ): Promise<{ id: string; replyId: string }> {
     const detail = await service.create({ ...send, content })
     const replyId = detail.messages[1]!.id
     await runner.process(replyJob(replyId, 1))
@@ -428,7 +449,8 @@ describe('首页助手', () => {
     expect(saved.toolCalls[1]).toMatchObject({
       targetSection: AppSection.VIDEO_STUDIO,
       targetRefId: GENERATION_ID,
-      resultSummary: '已创建视频脚本任务（youtube-shorts，15 秒）',
+      resultSummary:
+        '已创建视频脚本任务（youtube-shorts，15 秒），脚本写好后会在对话中提醒你完成生成前审核',
     })
     expect(saved.content).toContain('list_social_videos → create_video_script')
   })
@@ -583,5 +605,263 @@ describe('首页助手', () => {
     expect(messages.rows.get(replyId)!.toolCalls[0]?.status).toBe(AssistantToolCallStatus.CANCELLED)
     expect(messages.rows.get(detail.messages[3]!.id)?.content).toContain('已取消 1 项待确认操作')
     expect(business.candidates.decide).not.toHaveBeenCalled()
+  })
+
+  describe('文字回复只能确认恰好一张且不是发布成片的待确认单', () => {
+    const RENDER_ID = '77777777-7777-4777-8777-777777777777'
+
+    /** 第一步让 Agent 调用给定工具，之后直接回答 */
+    const callTools = (toolCalls: Array<{ name: string; arguments: string }>) =>
+      jest.spyOn(agent, 'answerAssistant').mockImplementation(async input => {
+        const steps = input.prompt.includes('## 本轮已执行的工具调用')
+        return {
+          output: {
+            reply: steps ? '已生成待确认单' : '',
+            toolCalls: steps ? [] : toolCalls,
+            actions: [],
+          },
+          engine: 'mock',
+          durationMs: 1,
+        }
+      })
+
+    const replyTo = async (conversationId: string, content: string) => {
+      const detail = await service.send(conversationId, { ...send, content })
+      const replyId = detail.messages.at(-1)!.id
+      await processor.process(replyJob(replyId, 1))
+      return messages.rows.get(replyId)!
+    }
+
+    it('有多张待确认单时回复“确认执行”不执行任何单，提示逐张点击卡片；回复“取消”仍全部取消', async () => {
+      const decide = JSON.stringify({ id: CANDIDATE_ID, decision: 'approve' })
+      callTools([
+        { name: 'decide_knowledge_candidate', arguments: decide },
+        { name: 'start_news_collection', arguments: JSON.stringify({ keywords: ['宠物饮水机'] }) },
+      ])
+      const { id, replyId } = await ask('通过这个候选并发起一次采集')
+      const tickets = messages.rows.get(replyId)!.toolCalls
+      expect(tickets.map(item => item.status)).toEqual([
+        AssistantToolCallStatus.PENDING_CONFIRMATION,
+        AssistantToolCallStatus.PENDING_CONFIRMATION,
+      ])
+
+      const answer = jest.spyOn(agent, 'answerAssistant')
+      answer.mockClear()
+      const blocked = await replyTo(id, '确认执行')
+      expect(answer).not.toHaveBeenCalled()
+      expect(business.candidates.decide).not.toHaveBeenCalled()
+      expect(business.collections.create).not.toHaveBeenCalled()
+      expect(messages.rows.get(replyId)!.toolCalls.map(item => item.status)).toEqual([
+        AssistantToolCallStatus.PENDING_CONFIRMATION,
+        AssistantToolCallStatus.PENDING_CONFIRMATION,
+      ])
+      expect(blocked).toMatchObject({
+        status: AssistantMessageStatus.COMPLETED,
+        engine: TOOL_CONFIRM_ENGINE,
+      })
+      expect(blocked.content).toContain('有 2 张待确认单')
+      expect(blocked.content).toContain('点击“确认执行”')
+      expect(blocked.content).toContain('- 发起热点资讯采集：宠物饮水机')
+    })
+
+    it('多张待确认单时回复“取消”全部取消', async () => {
+      const decide = JSON.stringify({ id: CANDIDATE_ID, decision: 'approve' })
+      callTools([
+        { name: 'decide_knowledge_candidate', arguments: decide },
+        { name: 'start_news_collection', arguments: JSON.stringify({ keywords: ['宠物饮水机'] }) },
+      ])
+      const { id, replyId } = await ask('通过这个候选并发起一次采集')
+      const cancelled = await replyTo(id, '取消')
+      expect(messages.rows.get(replyId)!.toolCalls.map(item => item.status)).toEqual([
+        AssistantToolCallStatus.CANCELLED,
+        AssistantToolCallStatus.CANCELLED,
+      ])
+      expect(cancelled.content).toContain('已取消 2 项待确认操作')
+    })
+
+    it('唯一的待确认单是发布成片时回复“确认执行”不发布，提示点击卡片', async () => {
+      callTools([
+        {
+          name: 'publish_video_render',
+          arguments: JSON.stringify({ renderId: RENDER_ID, placements: ['tiktok-feed'] }),
+        },
+      ])
+      const { id, replyId } = await ask('把这个成片发布到 TikTok')
+      expect(messages.rows.get(replyId)!.toolCalls[0]?.status).toBe(
+        AssistantToolCallStatus.PENDING_CONFIRMATION,
+      )
+
+      const blocked = await replyTo(id, 'yes')
+      expect(business.publications.create).not.toHaveBeenCalled()
+      expect(messages.rows.get(replyId)!.toolCalls[0]?.status).toBe(
+        AssistantToolCallStatus.PENDING_CONFIRMATION,
+      )
+      expect(blocked.content).toContain('不能通过文字回复确认')
+      expect(blocked.content).toContain('「发布成片到 tiktok-feed」')
+    })
+
+    it('发起采集只登记待确认单，卡片列出关键词与市场，确认后才调用采集', async () => {
+      callTools([
+        { name: 'start_news_collection', arguments: JSON.stringify({ keywords: ['宠物饮水机'] }) },
+      ])
+      business.collections.create.mockResolvedValue({
+        id: GENERATION_ID,
+        keywords: ['宠物饮水机'],
+      })
+      const { id, replyId } = await ask('发起一次宠物饮水机的资讯采集')
+      expect(business.collections.create).not.toHaveBeenCalled()
+      expect(messages.rows.get(replyId)!.toolCalls[0]).toMatchObject({
+        tier: 'L2',
+        status: AssistantToolCallStatus.PENDING_CONFIRMATION,
+        title: '发起热点资讯采集：宠物饮水机',
+        warning: expect.stringContaining('市场 global'),
+      })
+
+      await replyTo(id, '确认执行')
+      expect(business.collections.create).toHaveBeenCalledTimes(1)
+      expect(messages.rows.get(replyId)!.toolCalls[0]?.status).toBe(
+        AssistantToolCallStatus.CONFIRMED,
+      )
+    })
+  })
+  describe('脚本落定后在原对话跟进', () => {
+    const scriptedGeneration = (overrides: Record<string, unknown> = {}) => ({
+      id: GENERATION_ID,
+      status: 'scripted',
+      title: '3-Way Control Valve Cutaway',
+      script: '脚本',
+      videoPrompt: 'prompt',
+      running: false,
+      scriptReview: { status: 'completed', scorecard: null },
+      ...overrides,
+    })
+
+    const followUps = () =>
+      new AssistantScriptFollowUpService(
+        messages as never,
+        conversations as never,
+        business.generations as never,
+        registry,
+      )
+
+    const messagesOf = (conversationId: string) =>
+      [...messages.rows.values()]
+        .filter(item => item.conversationId === conversationId)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+
+    it('当前素材尚未审核时只引导补充和修改，重复通知不追加确认单', async () => {
+      const { id } = await ask('帮我创建一个 15 秒的视频脚本')
+      business.generations.get.mockResolvedValue(
+        scriptedGeneration({ productionReviewCurrent: false }),
+      )
+      const tracker = followUps()
+      await tracker.onScriptSettled({ generationId: GENERATION_ID, error: null })
+      await tracker.onScriptSettled({ generationId: GENERATION_ID, error: null })
+      const thread = messagesOf(id)
+      expect(thread).toHaveLength(3)
+      expect(thread[2]!.content).toContain('「生成视频」')
+      expect(thread[2]!.content).toContain('素材、剧本和运镜')
+      expect(thread[2]!.content).toContain('补充素材或重新生成脚本')
+      expect(thread[2]!.toolCalls).toEqual([])
+      expect(business.generations.render).not.toHaveBeenCalled()
+    })
+
+    it('当前版本已审核才追加渲染待确认单，重复事件只跟进一次，回复“确认执行”即渲染', async () => {
+      const { id, replyId } = await ask('帮我创建一个 15 秒的视频脚本')
+      const sourceCallId = messages.rows.get(replyId)!.toolCalls[0]!.id
+      business.generations.get.mockResolvedValue(
+        scriptedGeneration({
+          productionReviewCurrent: true,
+          scriptReview: {
+            status: 'completed',
+            scorecard: {
+              verdict: 'pass',
+              score: 90,
+              dimensions: [{ key: 'camera', label: '运镜', score: 9, comment: '' }],
+              issues: [],
+            },
+          },
+        }),
+      )
+      business.generations.render.mockResolvedValue(scriptedGeneration({ status: 'rendering' }))
+      const tracker = followUps()
+
+      await tracker.onScriptSettled({ generationId: GENERATION_ID, error: null })
+      await tracker.onScriptSettled({ generationId: GENERATION_ID, error: null })
+
+      const followUpId = followUpMessageId(sourceCallId)
+      expect(followUpId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      )
+      const thread = messagesOf(id)
+      expect(thread).toHaveLength(3)
+      const followUp = thread[2]!
+      expect(followUp).toMatchObject({
+        id: followUpId,
+        role: AssistantMessageRole.ASSISTANT,
+        status: AssistantMessageStatus.COMPLETED,
+        engine: SCRIPT_FOLLOW_UP_ENGINE,
+        actions: [{ type: AssistantActionType.NAVIGATE, section: AppSection.VIDEO_STUDIO }],
+      })
+      expect(followUp.content).toContain('「3-Way Control Valve Cutaway」的视频脚本已经写好')
+      expect(followUp.toolCalls).toEqual([
+        expect.objectContaining({
+          id: `${followUpId}-render`,
+          toolName: 'render_video_generation',
+          status: AssistantToolCallStatus.PENDING_CONFIRMATION,
+          args: { id: GENERATION_ID },
+          warning: expect.stringContaining('付费服务'),
+        }),
+      ])
+      expect(business.generations.render).not.toHaveBeenCalled()
+
+      const detail = await service.send(id, { ...send, content: '确认执行' })
+      await processor.process(replyJob(detail.messages.at(-1)!.id, 1))
+      expect(business.generations.render).toHaveBeenCalledTimes(1)
+      expect(business.generations.render).toHaveBeenCalledWith(GENERATION_ID, {})
+      expect(messages.rows.get(followUpId)!.toolCalls[0]!.status).toBe(
+        AssistantToolCallStatus.CONFIRMED,
+      )
+    })
+
+    it('脚本生成失败时追加失败说明，不带待确认单', async () => {
+      const { id } = await ask('帮我创建一个 15 秒的视频脚本')
+      business.generations.get.mockResolvedValue(scriptedGeneration({ status: 'failed' }))
+
+      await followUps().onScriptSettled({ generationId: GENERATION_ID, error: 'agent timeout' })
+
+      const followUp = messagesOf(id).at(-1)!
+      expect(followUp.engine).toBe(SCRIPT_FOLLOW_UP_ENGINE)
+      expect(followUp.content).toContain('的视频脚本生成失败：agent timeout')
+      expect(followUp.toolCalls).toEqual([])
+    })
+
+    it('不是在对话中创建的任务不跟进；任务仍在执行时暂不跟进，之后的事件再跟进', async () => {
+      const service = followUps()
+      await expect(
+        service.followUp({ generationId: '77777777-7777-4777-8777-777777777777', error: null }),
+      ).resolves.toBeNull()
+
+      const { id } = await ask('帮我创建一个 15 秒的视频脚本')
+      business.generations.get.mockResolvedValue(scriptedGeneration({ running: true }))
+      await expect(
+        service.followUp({ generationId: GENERATION_ID, error: null }),
+      ).resolves.toBeNull()
+      expect(messagesOf(id)).toHaveLength(2)
+
+      business.generations.get.mockResolvedValue(scriptedGeneration())
+      await expect(
+        service.followUp({ generationId: GENERATION_ID, error: null }),
+      ).resolves.not.toBeNull()
+      expect(messagesOf(id)).toHaveLength(3)
+    })
+
+    it('读取生成任务失败只记日志，不向外抛出', async () => {
+      await ask('帮我创建一个 15 秒的视频脚本')
+      business.generations.get.mockRejectedValue(new Error('db down'))
+      await expect(
+        followUps().onScriptSettled({ generationId: GENERATION_ID, error: null }),
+      ).resolves.toBeUndefined()
+    })
   })
 })

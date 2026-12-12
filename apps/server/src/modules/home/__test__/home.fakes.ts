@@ -1,6 +1,6 @@
 /**
  * @file 首页测试替身
- * @description 供首页助手单元测试使用的内存仓储、队列与配置替身：支持按字段相等与 LessThan 过滤、多字段排序、分页、条件更新与删除，不连接数据库与 Redis。
+ * @description 供首页助手单元测试使用的内存仓储、队列与配置替身：支持按字段相等与 LessThan 过滤（Raw 预筛选视为全部匹配）、多字段排序、分页、条件更新与删除，不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -18,6 +18,8 @@ function matches(row: Row, where: Where | undefined): boolean {
   if (!where) return true
   return Object.entries(where).every(([key, expected]) => {
     if (!(expected instanceof FindOperator)) return field(row, key) === expected
+    // Raw 只用于数据库侧预筛选，业务代码会再逐条核对，替身视为全部匹配
+    if (expected.type === 'raw') return true
     if (expected.type !== 'lessThan') throw new Error(`内存仓储不支持运算符：${expected.type}`)
     return toComparable(field(row, key)) < toComparable(expected.value)
   })

@@ -1,6 +1,6 @@
 /**
  * @file 首页看板服务
- * @description 按用户时区计算近 7 天的日期范围，并行读取情报中心、知识库与视频模块导出的概览服务并合并为首页看板；同时为首页助手组装只读的可执行上下文快照（启用的行业配置、待重跑校验的批次、待审批候选的双审对比结果）。
+ * @description 按用户时区计算近 7 天的日期范围，并行读取当前企业的情报中心、知识库与视频模块概览并合并为首页看板；同时为首页助手组装只读的可执行上下文快照（启用的行业配置、待重跑校验的批次、待审批候选的双审对比结果）。
  */
 import { Injectable } from '@nestjs/common'
 import { type Dashboard, DASHBOARD_ACTIVITY_LIMIT, DASHBOARD_TREND_DAYS } from '@knowframe/shared'
@@ -13,7 +13,8 @@ import { recentDays } from '@utils/day-range.util'
 import { DASHBOARD_MODULE_ACTIVITY_LIMIT } from '../home.constants'
 import { mergeOverviews } from './merge-overviews'
 
-export interface AssistantActionSnapshot extends IntelAssistantSnapshot, KnowledgeAssistantSnapshot {}
+export interface AssistantActionSnapshot
+  extends IntelAssistantSnapshot, KnowledgeAssistantSnapshot {}
 
 export const EMPTY_ASSISTANT_SNAPSHOT: AssistantActionSnapshot = {
   topics: [],

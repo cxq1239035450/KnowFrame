@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具：视频生成与发布
- * @description 视频相关的 8 个对话工具：生成任务与发布数据的查询、创建脚本任务 / 改写脚本 / 修改发布文案（L1），以及按当前脚本渲染成片与发布成片到社媒（L2，只登记待确认单；预检时提示 Bot 脚本校验结论、评分表异常与对外发布不可撤回）。只调用视频模块导出的服务。
+ * @description 提供生成任务与发布数据查询、异步创建和改写脚本，以及修改文案、渲染和发布的待确认操作。仅当前版本已完成生成前审核时可登记渲染确认单。
  */
 import {
   AssistantToolName,
@@ -45,6 +45,7 @@ const generationBrief = (generation: VideoGeneration) => ({
   market: generation.market,
   outputLanguage: generation.outputLanguage,
   durationSec: generation.durationSec,
+  productionReviewCurrent: generation.productionReviewCurrent,
   script: generation.script,
   publishCopy: generation.publishCopy,
   hashtags: generation.hashtags,
@@ -60,14 +61,57 @@ const generationBrief = (generation: VideoGeneration) => ({
   createdAt: generation.createdAt,
 })
 
+export const PRODUCTION_REVIEW_GUIDE =
+  '请到「生成视频」选择该任务，确认产品三视图，完成素材、剧本和运镜的 Bot 审核。可以按建议补充素材或重新生成脚本，修改后请重新审核。'
+
+export const SCRIPT_NEXT_STEP =
+  '脚本在后台生成，完成后会在对话中通知。视频尚未生成，请勿调用渲染工具或声称正在渲染。提醒用户等脚本写好后，' + PRODUCTION_REVIEW_GUIDE
+
+const SCRIPT_FOLLOW_UP_HINT = '脚本写好后会在对话中提醒你完成生成前审核'
+
+const clip = (text: string, max: number): string => {
+  const chars = Array.from(text)
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
+}
+
+const COPY_PREVIEW_MAX_CHARS = 120
+
+/** 修改发布文案的待确认说明：新文案、新 Hashtag 与将被覆盖的当前内容 */
+export function describePublishCopyEdits(
+  generation: Pick<VideoGeneration, 'publishCopy' | 'hashtags'>,
+  edits: { publishCopy?: string; hashtags?: readonly string[] },
+): string {
+  const parts: string[] = []
+  if (edits.publishCopy !== undefined) {
+    parts.push(
+      edits.publishCopy
+        ? `新文案：${clip(edits.publishCopy, COPY_PREVIEW_MAX_CHARS)}`
+        : '将清空发布文案',
+    )
+    if (generation.publishCopy) parts.push(`当前文案：${clip(generation.publishCopy, 40)}`)
+  }
+  if (edits.hashtags !== undefined) {
+    parts.push(`新 Hashtag：${edits.hashtags.join(' ') || '无'}`)
+    if (generation.hashtags.length > 0) parts.push(`当前 Hashtag：${generation.hashtags.join(' ')}`)
+  }
+  return parts.join('；')
+}
+
 const generationLabel = (generation: VideoGeneration): string =>
   generation.title ? `「${generation.title}」` : generation.id.slice(0, 8)
 
-/** 渲染前提示 Bot 脚本校验未通过或评分表自身异常 */
+/** 渲染前提示：镜头总是付费生成（附规格、声音开关与字幕烧录开关），以及 Bot 脚本校验缺失、未通过或评分表自身异常 */
 export function renderWarning(generation: VideoGeneration): string | null {
   const scorecard = generation.scriptReview.scorecard
-  if (!scorecard) return '当前脚本还没有 Bot 校验结果，渲染前请确认已人工检查脚本'
   const notes: string[] = []
+  const spec = [generation.clipResolution, generation.clipModel].filter(Boolean).join(' · ')
+  notes.push(
+    `渲染会通过 ComfyUI 生成镜头${spec ? `（${spec}）` : ''}，新镜头会调用付费服务，已有素材会复用；` +
+      (generation.clipAudio ? '已开启原生声音（环境声与动作声）' : '未开启原生声音，成片为静音') +
+      '；' +
+      (generation.captionsEnabled ? '成片烧录字幕' : '成片不烧录字幕（脚本中的字幕只供参考）'),
+  )
+  if (!scorecard) return [...notes, '当前脚本还没有 Bot 校验结果，渲染前请确认已人工检查脚本'].join('；')
   if (scorecard.verdict !== ScorecardVerdict.PASS) {
     notes.push(
       `Bot 脚本校验结论为${SCORECARD_VERDICT_LABELS[scorecard.verdict]}（${scorecard.score} 分），建议先改写脚本`,
@@ -95,11 +139,15 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
     },
     [AssistantToolName.GET_VIDEO_GENERATION]: {
       name: AssistantToolName.GET_VIDEO_GENERATION,
-      description: '查看一个视频生成任务的脚本、分镜、发布文案、Bot 脚本校验与最近成片。',
+      description: '查看一个视频生成任务的脚本、分镜、发布文案、Bot 审核意见、当前版本是否已审核及最近成片。',
       async execute(args) {
         const generation = await deps.generations.get(args.id)
         return {
-          result: { ...generationBrief(generation), shots: generation.shots },
+          result: {
+            ...generationBrief(generation),
+            reviewIssues: generation.scriptReview.scorecard?.issues,
+            shots: generation.shots,
+          },
           summary: `视频生成任务${generationLabel(generation)}状态 ${generation.status}`,
           targetRefId: generation.id,
         }
@@ -129,8 +177,8 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
           CreateVideoGenerationRequestSchema.parse(args),
         )
         return {
-          result: generationBrief(generation),
-          summary: `已创建视频脚本任务（${generation.placement}，${generation.durationSec} 秒）`,
+          result: { ...generationBrief(generation), nextStep: SCRIPT_NEXT_STEP },
+          summary: `已创建视频脚本任务（${generation.placement}，${generation.durationSec} 秒），${SCRIPT_FOLLOW_UP_HINT}`,
           targetRefId: generation.id,
         }
       },
@@ -143,15 +191,25 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
           revisionNote: args.revisionNote,
         })
         return {
-          result: generationBrief(generation),
-          summary: `已按修改意见重新编写${generationLabel(generation)}的脚本`,
+          result: { ...generationBrief(generation), nextStep: SCRIPT_NEXT_STEP },
+          summary: `已开始按修改意见重新编写${generationLabel(generation)}的脚本，${SCRIPT_FOLLOW_UP_HINT}`,
           targetRefId: generation.id,
         }
       },
     },
     [AssistantToolName.UPDATE_PUBLISH_COPY]: {
       name: AssistantToolName.UPDATE_PUBLISH_COPY,
-      description: '修改某个生成任务的发布文案或推荐 Hashtag（不影响脚本与成片）。',
+      description:
+        '修改某个生成任务的发布文案或推荐 Hashtag（不影响脚本与成片，但会覆盖当前文案并用于后续发布）。只会生成待确认单，由用户确认后才执行。',
+      async preview({ id, ...edits }) {
+        const request = UpdateVideoPublishCopyRequestSchema.parse(edits)
+        const generation = await deps.generations.get(id)
+        return {
+          title: `修改${generationLabel(generation)}的发布文案`,
+          warning: describePublishCopyEdits(generation, request),
+          targetRefId: generation.id,
+        }
+      },
       async execute({ id, ...edits }) {
         const generation = await deps.generations.updatePublishCopy(
           id,
@@ -167,7 +225,7 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
     [AssistantToolName.RENDER_VIDEO_GENERATION]: {
       name: AssistantToolName.RENDER_VIDEO_GENERATION,
       description:
-        '按当前脚本把生成任务渲染成片（耗时较长）。高影响操作：只会生成待确认单，由用户确认后才执行。',
+        '当前素材、剧本和运镜已完成 Bot 审核后才可申请渲染。新镜头会付费生成，须用户确认后执行。',
       async preview(args) {
         const generation = await deps.generations.get(args.id)
         if (!generation.script || !generation.videoPrompt) {
@@ -175,6 +233,9 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
         }
         if (generation.running) {
           throw BusinessException.invalidState('该生成任务正在执行，请完成后再渲染')
+        }
+        if (generation.productionReviewCurrent !== true) {
+          throw BusinessException.invalidState(PRODUCTION_REVIEW_GUIDE)
         }
         return {
           title: `渲染成片${generationLabel(generation)}`,

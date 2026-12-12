@@ -210,7 +210,7 @@ export class HomeToolRegistry {
         content: JSON.stringify({
           status: AssistantToolCallStatus.PENDING_CONFIRMATION,
           message:
-            '已生成待确认单，必须由用户点击卡片上的“确认执行”或回复“确认执行”后才会执行。不要重复调用，也不要声称已经执行。',
+            '已生成待确认单，必须由用户点击卡片上的“确认执行”后才会执行（只有本轮恰好一张待确认单且不是发布成片时，用户也可以回复“确认执行”）。不要重复调用，也不要声称已经执行。',
           title: call.title,
           warning: call.warning,
         }),

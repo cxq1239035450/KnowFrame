@@ -1,38 +1,47 @@
 /**
  * @file Agent 对话输入框
- * @description 输入问题并发送：Enter 发送、Shift+Enter 换行（兼容 Safari 输入法组字 keyCode 229 防止回车选词误发送）；发送成功后清空，失败时保留内容。上一条回答未完成时禁用。
+ * @description 输入问题并发送：Enter 发送、Shift+Enter 换行（兼容 Safari 输入法组字 keyCode 229 防止回车选词误发送），Tab 选中下一个待填写的【…】参数；内容由父组件持有（派发任务模板会填入），发送成功后清空，失败时保留内容。上一条回答未完成时禁用。
  */
 import { SendOutlined } from '@ant-design/icons'
 import { ASSISTANT_MESSAGE_MAX_CHARS } from '@knowframe/shared'
-import { Button, Flex, Input } from 'antd'
-import { useId, useState } from 'react'
+import { Button, Flex, type GetRef, Input } from 'antd'
+import { type Ref, useId } from 'react'
+import { nextPlaceholderRange } from '../assistant-shortcuts'
+
+export type ChatInputRef = GetRef<typeof Input.TextArea>
 
 interface ChatComposerProps {
+  value: string
+  onChange: (value: string) => void
   disabled: boolean
   sending: boolean
   placeholder: string
+  inputRef?: Ref<ChatInputRef>
   /** 返回是否发送成功 */
   onSend: (content: string) => Promise<boolean>
 }
 
 export function ChatComposer({
+  value,
+  onChange,
   disabled,
   sending,
   placeholder,
+  inputRef,
   onSend,
 }: ChatComposerProps): React.JSX.Element {
-  const [value, setValue] = useState('')
   const inputId = `assistant-chat-input-${useId().replace(/:/g, '')}`
   const content = value.trim()
   const blocked = disabled || sending || content.length === 0
 
   const submit = async (): Promise<void> => {
     if (blocked) return
-    if (await onSend(content)) setValue('')
+    if (await onSend(content)) onChange('')
   }
 
   return (
     <form
+      className="home-composer"
       onSubmit={event => {
         event.preventDefault()
         void submit()
@@ -54,23 +63,37 @@ export function ChatComposer({
       >
         向首页 Agent 提问
       </label>
-      <Flex gap={8} align="flex-end">
-        <Input.TextArea
-          id={inputId}
-          value={value}
-          onChange={event => setValue(event.target.value)}
-          onKeyDown={event => {
-            if (event.key !== 'Enter' || event.shiftKey) return
+
+      <Input.TextArea
+        variant="borderless"
+        id={inputId}
+        ref={inputRef}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Tab' && !event.shiftKey) {
+            const target = event.currentTarget
+            const range =
+              nextPlaceholderRange(target.value, target.selectionEnd) ??
+              nextPlaceholderRange(target.value)
+            if (!range) return
             event.preventDefault()
-            // 同时检查 isComposing 与 keyCode === 229，兼容 Safari 中文输入法回车上屏时序
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-            void submit()
-          }}
-          placeholder={placeholder}
-          autoSize={{ minRows: 1, maxRows: 6 }}
-          maxLength={ASSISTANT_MESSAGE_MAX_CHARS}
-          disabled={disabled}
-        />
+            target.setSelectionRange(range.start, range.end)
+            return
+          }
+          if (event.key !== 'Enter' || event.shiftKey) return
+          event.preventDefault()
+          // 同时检查 isComposing 与 keyCode === 229，兼容 Safari 中文输入法回车上屏时序
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+          void submit()
+        }}
+        placeholder={placeholder}
+        autoSize={{ minRows: 2, maxRows: 8 }}
+        maxLength={ASSISTANT_MESSAGE_MAX_CHARS}
+        disabled={disabled}
+      />
+      <Flex gap={8} align="center" justify="space-between" className="home-send-row">
+        <span className="home-input-help">Enter 发送，Shift + Enter 换行</span>
         <Button
           type="primary"
           htmlType="submit"

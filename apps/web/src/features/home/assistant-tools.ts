@@ -1,12 +1,17 @@
 /**
  * @file 首页对话工具轨迹展示纯函数
- * @description 把一条回答的工具调用分成只读 / L1 轨迹与 L2 待确认单，生成调用状态标签、参数展示行，判断待确认单能否确认或取消、是否仍在执行；规则与后端确认服务一致（已确认不能取消，已取消不能再执行，失败可再次确认）。
+ * @description 把一条回答的工具调用分成只读 / L1 轨迹与 L2 待确认单，生成调用状态标签、参数展示行，判断待确认单能否确认或取消、能否用文字回复“确认执行”确认（只有恰好一张且不是发布成片时，与后端一致）、是否仍在执行、是否在等待脚本写完后的系统跟进，以及回答来源的展示名称；规则与后端确认服务一致（已确认不能取消，已取消不能再执行，失败可再次确认）。
  */
 import {
+  ASSISTANT_SYSTEM_ENGINE_LABELS,
   type AssistantMessage,
+  AssistantMessageRole,
+  AssistantMessageStatus,
   type AssistantToolCall,
   AssistantToolCallStatus,
+  AssistantToolName,
   AssistantToolTier,
+  canConfirmTicketsByText,
   KnowledgeCandidateDecision,
 } from '@knowframe/shared'
 
@@ -72,6 +77,14 @@ const DECISION_LABELS: Record<string, string> = {
 
 const ARG_VALUE_MAX_CHARS = 120
 
+/** 对话中创建或改写脚本后等待系统跟进的最长时间，覆盖写脚本、Bot 校验与自动修订的总耗时 */
+export const SCRIPT_FOLLOW_UP_WAIT_MS = 30 * 60_000
+
+const SCRIPT_TOOLS = new Set<string>([
+  AssistantToolName.CREATE_VIDEO_SCRIPT,
+  AssistantToolName.REVISE_VIDEO_SCRIPT,
+])
+
 export function groupToolCalls(calls: readonly AssistantToolCall[]): ToolCallGroups {
   return {
     trace: calls.filter(call => call.tier !== AssistantToolTier.L2),
@@ -117,6 +130,39 @@ export function hasExecutingTicket(messages: readonly AssistantMessage[] | undef
 export function hasPendingTickets(messages: readonly AssistantMessage[] | undefined): boolean {
   const last = messages?.[messages.length - 1]
   return last?.toolCalls.some(isPendingTicket) ?? false
+}
+
+/** 这条回答的待确认单能否用文字回复“确认执行”确认 */
+export function isTextConfirmable(message: AssistantMessage | undefined): boolean {
+  return canConfirmTicketsByText(message?.toolCalls.filter(isPendingTicket) ?? [])
+}
+
+/**
+ * 会话最后一条是刚创建或改写脚本的回答时，系统会在脚本写完后追加渲染待确认单，需要继续轮询；
+ * 跟进消息出现、用户继续提问或超过等待时间后停止。
+ */
+export function isAwaitingScriptFollowUp(
+  messages: readonly AssistantMessage[] | undefined,
+  now: number = Date.now(),
+): boolean {
+  const last = messages?.[messages.length - 1]
+  if (last?.role !== AssistantMessageRole.ASSISTANT) return false
+  if (last.status !== AssistantMessageStatus.COMPLETED) return false
+  return last.toolCalls.some(
+    call =>
+      SCRIPT_TOOLS.has(call.toolName) &&
+      call.status === AssistantToolCallStatus.EXECUTED &&
+      call.executedAt !== null &&
+      now - Date.parse(call.executedAt) < SCRIPT_FOLLOW_UP_WAIT_MS,
+  )
+}
+
+/** 回答下方展示的来源：系统直接写入的回答显示中文名称，其余显示模型引擎 */
+export function engineLabel(engine: string | null): string | null {
+  if (!engine) return null
+  return Object.hasOwn(ASSISTANT_SYSTEM_ENGINE_LABELS, engine)
+    ? ASSISTANT_SYSTEM_ENGINE_LABELS[engine as keyof typeof ASSISTANT_SYSTEM_ENGINE_LABELS]
+    : engine
 }
 
 export function formatToolArgValue(key: string, value: unknown): string {

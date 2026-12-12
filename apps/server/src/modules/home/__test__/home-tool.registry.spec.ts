@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具注册表测试
- * @description 验证 24 个工具都提供了说明与 type=object 的入参 JSON Schema；未知工具名只回传错误不记录轨迹；业务异常转换为 failed 记录与可读错误；L2 预检的风险提示（渲染前 Bot 校验缺失或未通过、发布不可撤回）；工具结果裁剪后不超过上限。
+ * @description 验证 24 个工具都提供了说明与 type=object 的入参 JSON Schema；未知工具名只回传错误不记录轨迹；业务异常转换为 failed 记录与可读错误；L2 预检的风险提示（渲染总是付费生成镜头并说明规格、原生声音开关与字幕烧录开关、渲染前 Bot 校验缺失或未通过、发布不可撤回）与待确认卡片内容（修改发布文案列出新旧文案，维护采集配置列出要写入的字段，发起爆款采集按行业配置补齐后列出关键词、版位与市场），预检参数不合法时不登记；工具结果裁剪后不超过上限。
  */
 import {
   AssistantToolCallStatus,
@@ -12,10 +12,12 @@ import { BusinessException } from '@exceptions/business.exception'
 import { ASSISTANT_TOOL_RESULT_MAX_CHARS } from '../home.constants'
 import { HomeToolRegistry } from '../tools/home-tool.registry'
 import { compactForModel, serializeToolResult } from '../tools/tool-result'
-import { renderWarning } from '../tools/video.tools'
+import { describeTopicFields } from '../tools/intel.tools'
+import { describePublishCopyEdits, renderWarning } from '../tools/video.tools'
 
 const GENERATION_ID = '66666666-6666-4666-8666-666666666666'
 const RENDER_ID = '77777777-7777-4777-8777-777777777777'
+const TOPIC_ID = '88888888-8888-4888-8888-888888888888'
 
 function buildRegistry(overrides: Record<string, Record<string, jest.Mock>> = {}) {
   const deps = {
@@ -50,6 +52,7 @@ const generation = (scorecard: unknown) =>
     script: '脚本',
     videoPrompt: 'prompt',
     running: false,
+    captionsEnabled: true,
     scriptReview: { status: 'completed', scorecard },
   }) as never
 
@@ -71,7 +74,9 @@ describe('HomeToolRegistry', () => {
         }),
       },
     })
-    await expect(registry.invoke({ id: 'm-step-1-0', name: 'rm_rf', rawArgs: '{}' })).resolves.toEqual({
+    await expect(
+      registry.invoke({ id: 'm-step-1-0', name: 'rm_rf', rawArgs: '{}' }),
+    ).resolves.toEqual({
       call: null,
       content: JSON.stringify({ error: '没有名为 rm_rf 的工具' }),
     })
@@ -126,7 +131,184 @@ describe('HomeToolRegistry', () => {
     expect(JSON.parse(result.content)).toMatchObject({ status: 'pending-confirmation' })
   })
 
-  it('渲染前提示 Bot 脚本校验缺失或未通过', () => {
+  it('修改发布文案只登记待确认单，卡片列出新文案与将被覆盖的当前文案', async () => {
+    const updatePublishCopy = jest.fn()
+    const registry = buildRegistry({
+      generations: {
+        updatePublishCopy,
+        get: jest.fn(async () => ({
+          ...(generation(null) as object),
+          publishCopy: '旧文案',
+          hashtags: ['#old'],
+        })),
+      },
+    })
+    const result = await registry.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.UPDATE_PUBLISH_COPY,
+      rawArgs: { id: GENERATION_ID, publishCopy: '新的发布文案', hashtags: ['#pet'] },
+    })
+    expect(updatePublishCopy).not.toHaveBeenCalled()
+    expect(result.call).toMatchObject({
+      tier: 'L2',
+      status: AssistantToolCallStatus.PENDING_CONFIRMATION,
+      title: '修改「饮水机」的发布文案',
+      targetRefId: GENERATION_ID,
+    })
+    expect(result.call?.warning).toBe(
+      '新文案：新的发布文案；当前文案：旧文案；新 Hashtag：#pet；当前 Hashtag：#old',
+    )
+    expect(describePublishCopyEdits({ publishCopy: null, hashtags: [] }, { publishCopy: '' })).toBe(
+      '将清空发布文案',
+    )
+  })
+
+  it('维护行业采集配置只登记待确认单，卡片列出要写入的字段', async () => {
+    const create = jest.fn()
+    const update = jest.fn()
+    const registry = buildRegistry({
+      topics: { create, update, get: jest.fn(async () => ({ id: TOPIC_ID, name: '宠物用品' })) },
+    })
+    const created = await registry.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.UPSERT_INTEL_TOPIC,
+      rawArgs: { name: '智能家居', keywords: ['扫地机'], placements: ['tiktok-feed'] },
+    })
+    expect(created.call).toMatchObject({
+      tier: 'L2',
+      status: AssistantToolCallStatus.PENDING_CONFIRMATION,
+      title: '新建行业采集配置「智能家居」',
+      warning: expect.stringContaining('关键词 扫地机；Hashtag 无；版位 tiktok-feed'),
+    })
+    const updated = await registry.invoke({
+      id: 'm-step-1-1',
+      name: AssistantToolName.UPSERT_INTEL_TOPIC,
+      rawArgs: { id: TOPIC_ID, enabled: false },
+    })
+    expect(updated.call).toMatchObject({
+      title: '修改行业采集配置「宠物用品」',
+      warning: '将修改：停用',
+      targetRefId: TOPIC_ID,
+    })
+    expect(create).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(describeTopicFields({ language: null })).toBe('语言 不限')
+  })
+
+  it('发起爆款采集只登记待确认单，按行业配置补齐关键词与版位；确认后才调用采集', async () => {
+    const createSocial = jest.fn(async () => ({
+      id: GENERATION_ID,
+      keywords: ['饮水机'],
+      hashtags: ['#pet'],
+    }))
+    const registry = buildRegistry({
+      topics: {
+        get: jest.fn(async () => ({
+          id: TOPIC_ID,
+          keywords: ['饮水机'],
+          hashtags: ['#pet'],
+          placements: ['youtube-shorts'],
+          market: 'us',
+          language: 'en',
+        })),
+      },
+      collections: { createSocial },
+    })
+    const result = await registry.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.START_SOCIAL_COLLECTION,
+      rawArgs: { topicId: TOPIC_ID },
+    })
+    expect(createSocial).not.toHaveBeenCalled()
+    expect(result.call).toMatchObject({
+      tier: 'L2',
+      status: AssistantToolCallStatus.PENDING_CONFIRMATION,
+      title: '发起爆款内容采集：饮水机、#pet',
+      warning: expect.stringContaining('版位 youtube-shorts；市场 us；语言 en'),
+      targetRefId: TOPIC_ID,
+    })
+
+    const confirmed = await registry.executeConfirmed(result.call!)
+    expect(createSocial).toHaveBeenCalledWith(
+      expect.objectContaining({
+        topicId: TOPIC_ID,
+        keywords: ['饮水机'],
+        placements: ['youtube-shorts'],
+      }),
+    )
+    expect(confirmed.status).toBe(AssistantToolCallStatus.CONFIRMED)
+  })
+
+  it('L2 预检参数不合法时不登记待确认单', async () => {
+    const registry = buildRegistry({ topics: { get: jest.fn() } })
+    const result = await registry.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.UPSERT_INTEL_TOPIC,
+      rawArgs: { name: '只有名称' },
+    })
+    expect(result.call).toMatchObject({
+      status: AssistantToolCallStatus.FAILED,
+      resultSummary: expect.stringContaining('无法生成待确认单'),
+    })
+  })
+  it.each([false, undefined])(
+    '当前版本审核状态为 %s 时，旧脚本合格也不登记付费渲染确认单',
+    async productionReviewCurrent => {
+      const render = jest.fn()
+      const registry = buildRegistry({
+        generations: {
+          get: jest.fn(async () => ({
+            ...(generation({ verdict: ScorecardVerdict.PASS, score: 95 }) as object),
+            productionReviewCurrent,
+          })),
+          render,
+        },
+      })
+      const result = await registry.invoke({
+        id: 'm-step-1-0',
+        name: AssistantToolName.RENDER_VIDEO_GENERATION,
+        rawArgs: { id: GENERATION_ID },
+      })
+      expect(result.call?.status).toBe(AssistantToolCallStatus.FAILED)
+      expect(result.content).toContain('「生成视频」')
+      expect(result.call?.resultSummary).toContain('重新审核')
+      expect(render).not.toHaveBeenCalled()
+    },
+  )
+
+  it('任务详情标明当前版本的审核状态并提供补充建议', async () => {
+    const issues = [{ type: '运镜', description: '补充第二镜的推进方向' }]
+    const registry = buildRegistry({
+      generations: {
+        get: jest.fn(async () => ({
+          ...(generation({ issues }) as object),
+          productionReviewCurrent: true,
+        })),
+      },
+    })
+    const result = await registry.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.GET_VIDEO_GENERATION,
+      rawArgs: { id: GENERATION_ID },
+    })
+    expect(JSON.parse(result.content)).toMatchObject({
+      productionReviewCurrent: true,
+      reviewIssues: issues,
+    })
+  })
+
+  it('渲染前总是提示付费生成镜头与声音开关，以及 Bot 脚本校验缺失或未通过', () => {
+    expect(renderWarning(generation(null))).toContain('付费服务')
+    expect(renderWarning(generation(null))).toContain('未开启原生声音，成片为静音')
+    const audible = Object.assign(generation(null), {
+      clipAudio: true,
+      clipResolution: '1080P' as const,
+    })
+    expect(renderWarning(audible)).toContain('（1080P）')
+    expect(renderWarning(audible)).toContain('已开启原生声音')
+    expect(renderWarning(generation(null))).toContain('成片烧录字幕')
+    const captionless = Object.assign(generation(null), { captionsEnabled: false })
+    expect(renderWarning(captionless)).toContain('成片不烧录字幕')
     expect(renderWarning(generation(null))).toContain('还没有 Bot 校验结果')
     const scorecard = {
       subject: ScorecardSubject.VIDEO_SCRIPT,
@@ -142,13 +324,18 @@ describe('HomeToolRegistry', () => {
 
 describe('tool-result', () => {
   it('截断长文本与长数组，序列化后不超过上限', () => {
-    const compacted = compactForModel({ text: '字'.repeat(500), list: Array.from({ length: 15 }, (_, i) => i) }) as {
+    const compacted = compactForModel({
+      text: '字'.repeat(500),
+      list: Array.from({ length: 15 }, (_, i) => i),
+    }) as {
       text: string
       list: unknown[]
     }
     expect(Array.from(compacted.text)).toHaveLength(301)
     expect(compacted.list).toHaveLength(11)
-    const serialized = serializeToolResult(Array.from({ length: 10 }, () => ({ body: 'x'.repeat(300) })))
+    const serialized = serializeToolResult(
+      Array.from({ length: 10 }, () => ({ body: 'x'.repeat(300) })),
+    )
     expect(serialized.length).toBeLessThanOrEqual(ASSISTANT_TOOL_RESULT_MAX_CHARS + 20)
     expect(serialized).toContain('结果过长已截断')
   })

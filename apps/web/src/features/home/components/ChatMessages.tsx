@@ -26,11 +26,7 @@ interface ChatMessagesProps {
     actionIndex: number,
     action: ExecutableAssistantAction,
   ) => void
-  onDecideToolCall: (
-    messageId: string,
-    toolCallId: string,
-    decision: AssistantToolDecision,
-  ) => void
+  onDecideToolCall: (messageId: string, toolCallId: string, decision: AssistantToolDecision) => void
 }
 
 export function ChatMessages({

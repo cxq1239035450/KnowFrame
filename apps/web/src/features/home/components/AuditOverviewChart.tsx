@@ -6,7 +6,16 @@ import { RobotOutlined } from '@ant-design/icons'
 import type { DashboardCandidateAudit, DashboardScorecardAudit } from '@knowframe/shared'
 import { Button, Card, Flex, Segmented, Tag, Typography, theme } from 'antd'
 import { useState } from 'react'
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import {
   type AuditTone,
   buildCandidateAuditChartBars,

@@ -1,14 +1,18 @@
 /**
  * @file 首页展示配置与纯函数
- * @description 功能页到前端路由与标签颜色的映射、待处理事项紧急程度的展示配置、用户时区、Agent 回答是否仍在进行与可否重新回答的判断，以及趋势小图的坐标计算。
+ * @description 管理首页路由与状态文案、最近会话筛选、回答状态判断和待办指令。
  */
 import {
+  APP_SECTION_LABELS,
   AppSection,
+  type AssistantConversation,
   type AssistantMessage,
   AssistantMessageRole,
   AssistantMessageStatus,
+  type DashboardMetric,
+  type DashboardTodo,
+  type DashboardTrend,
   DashboardTodoLevel,
-  type DashboardTrendPoint,
 } from '@knowframe/shared'
 
 /** 功能页标识与前端路由一一对应：/intel、/video-studio 等 */
@@ -39,6 +43,36 @@ export function getUserTimeZone(): string {
   }
 }
 
+/** 仅突出有同口径日趋势的情报指标。其余指标继续按接口顺序排列。 */
+export function groupDashboardMetrics(
+  metrics: readonly DashboardMetric[],
+  trends: readonly DashboardTrend[],
+): {
+  highlights: { metric: DashboardMetric; trend: DashboardTrend }[]
+  remaining: DashboardMetric[]
+} {
+  const highlights = ['intel.items', 'intel.socialVideos'].flatMap(key => {
+    const metric = metrics.find(item => item.key === key)
+    const trend = trends.find(item => item.key === key)
+    return metric && trend?.points.length ? [{ metric, trend }] : []
+  })
+  return {
+    highlights,
+    remaining: metrics.filter(item => !highlights.some(({ metric }) => metric.key === item.key)),
+  }
+}
+
+/** 服务端已按最后消息时间排序，筛选时保留这个顺序。 */
+export function filterConversations(
+  conversations: readonly AssistantConversation[],
+  query: string,
+): readonly AssistantConversation[] {
+  const keyword = query.trim().toLowerCase()
+  return keyword
+    ? conversations.filter(item => item.title.toLowerCase().includes(keyword))
+    : conversations
+}
+
 /** 回答仍在排队或执行，需要继续轮询 */
 export function isReplyPending(message: AssistantMessage): boolean {
   return message.status === AssistantMessageStatus.RUNNING && !message.interrupted
@@ -58,37 +92,9 @@ export function findRetryableReply(
   return last.status === AssistantMessageStatus.FAILED || stuck ? last : undefined
 }
 
-export interface SparkBox {
-  width: number
-  height: number
-  padding: number
-}
-
-export interface SparkPoint extends DashboardTrendPoint {
-  x: number
-  y: number
-}
-
-/** 日期均匀分布在横轴；纵轴按最大值缩放，全为 0 时贴着底线 */
-export function buildSparkPoints(
-  points: readonly DashboardTrendPoint[],
-  box: SparkBox,
-): SparkPoint[] {
-  const max = Math.max(0, ...points.map(point => point.value))
-  const innerWidth = box.width - box.padding * 2
-  const innerHeight = box.height - box.padding * 2
-  const step = points.length > 1 ? innerWidth / (points.length - 1) : 0
-  return points.map((point, index) => ({
-    ...point,
-    x: points.length > 1 ? box.padding + index * step : box.width / 2,
-    y: box.height - box.padding - (max > 0 ? (point.value / max) * innerHeight : 0),
-  }))
-}
-
-export function toSparkPath(points: readonly SparkPoint[]): string {
-  return points
-    .map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(1)},${point.y.toFixed(1)}`)
-    .join(' ')
+/** “交给 Agent”时发送的指令：带上事项所在功能页，要求先查明原因再按风险分级处理 */
+export function todoPrompt(todo: DashboardTodo): string {
+  return `帮我处理这项待办：${todo.label}（${APP_SECTION_LABELS[todo.section]}）。先查明原因，能直接处理的直接处理，审批、渲染、发布这类操作生成待确认单。`
 }
 
 /** YYYY-MM-DD → MM-DD */

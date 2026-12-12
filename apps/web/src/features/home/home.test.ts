@@ -1,22 +1,24 @@
 /**
  * @file 首页纯函数测试
- * @description 验证功能页路由映射、Agent 回答进行中与可重新回答的判断，以及趋势小图坐标计算。
+ * @description 验证看板趋势匹配、最近会话筛选、功能页路由映射、Agent 回答进行中与可重新回答的判断，待处理事项交给 Agent 时的指令与日期格式。
  */
 import {
   AppSection,
   type AssistantMessage,
   AssistantMessageRole,
   AssistantMessageStatus,
+  DashboardTodoLevel,
 } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
-  buildSparkPoints,
+  filterConversations,
+  groupDashboardMetrics,
   findRetryableReply,
   formatShortDate,
   hasPendingReply,
   isReplyPending,
   sectionPath,
-  toSparkPath,
+  todoPrompt,
 } from './home'
 
 function message(overrides: Partial<AssistantMessage>): AssistantMessage {
@@ -39,6 +41,45 @@ function message(overrides: Partial<AssistantMessage>): AssistantMessage {
 }
 
 const user = message({ role: AssistantMessageRole.USER })
+
+describe('groupDashboardMetrics', () => {
+  const metrics = ['intel.items', 'intel.socialVideos', 'intel.collections'].map(key => ({
+    key,
+    section: AppSection.INTEL,
+    label: key,
+    value: 42,
+    hint: null,
+  }))
+  it('按相同统计口径匹配，不重复显示，缺失或空趋势仍可访问', () => {
+    const trends = metrics.map(({ key, label, section }) => ({
+      key,
+      label,
+      section,
+      points: key === 'intel.items' ? [{ date: '2026-02-01', value: 7 }] : [],
+    }))
+    const { highlights, remaining } = groupDashboardMetrics(metrics, trends)
+    expect(highlights).toEqual([{ metric: metrics[0], trend: trends[0] }])
+    expect(remaining).toEqual(metrics.slice(1))
+    expect(groupDashboardMetrics(metrics, [])).toEqual({ highlights: [], remaining: metrics })
+  })
+})
+
+describe('filterConversations', () => {
+  const recent = ['TikTok 新品', '视频脚本', '复核 tiktok 采集'].map((title, index) => ({
+    title,
+    id: String(index),
+    createdAt: user.createdAt,
+    lastMessageAt: user.createdAt,
+  }))
+  it('忽略两端空格与英文大小写，保留最近排序', () => {
+    expect(filterConversations(recent, '  TikTok ').map(item => item.id)).toEqual(['0', '2'])
+    expect(filterConversations(recent, '脚本')).toEqual([recent[1]])
+  })
+  it('空白查询恢复全部，无匹配返回空列表', () => {
+    expect(filterConversations(recent, ' ')).toEqual(recent)
+    expect(filterConversations(recent, '不存在')).toEqual([])
+  })
+})
 
 describe('sectionPath', () => {
   it('功能页映射到同名路由', () => {
@@ -80,33 +121,20 @@ describe('findRetryableReply', () => {
   })
 })
 
-describe('buildSparkPoints', () => {
-  const box = { width: 100, height: 50, padding: 5 }
-
-  it('按最大值缩放并均匀分布', () => {
-    const points = buildSparkPoints(
-      [
-        { date: '2026-12-05', value: 0 },
-        { date: '2026-12-06', value: 2 },
-        { date: '2026-12-07', value: 4 },
-      ],
-      box,
-    )
-    expect(points.map(point => [point.x, point.y])).toEqual([
-      [5, 45],
-      [50, 25],
-      [95, 5],
-    ])
-    expect(toSparkPath(points)).toBe('M5.0,45.0 L50.0,25.0 L95.0,5.0')
-  })
-
-  it('全为 0 时贴着底线，单点居中', () => {
-    expect(buildSparkPoints([{ date: '2026-12-07', value: 0 }], box)).toEqual([
-      { date: '2026-12-07', value: 0, x: 50, y: 45 },
-    ])
+describe('todoPrompt', () => {
+  it('带上事项与所在功能页，并要求高影响操作生成待确认单', () => {
+    const prompt = todoPrompt({
+      key: 'pending-candidates',
+      level: DashboardTodoLevel.WARNING,
+      label: '3 条入库候选待审批',
+      count: 3,
+      section: AppSection.KNOWLEDGE_APPROVALS,
+    })
+    expect(prompt).toContain('3 条入库候选待审批')
+    expect(prompt).toContain('入库审批')
+    expect(prompt).toContain('待确认单')
   })
 })
-
 describe('formatShortDate', () => {
   it('去掉年份', () => {
     expect(formatShortDate('2026-12-07')).toBe('12-07')

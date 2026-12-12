@@ -26,9 +26,11 @@ export type StoredAssistantToolCall = Omit<AssistantToolCall, 'args'> & {
   args: Record<string, object | string | number | boolean | null>
 }
 
+import { WorkspaceRow } from '@common/workspace/workspace-row'
+
 @Entity('assistant_messages')
 @Index(['conversationId', 'createdAt'])
-export class AssistantMessageEntity {
+export class AssistantMessageEntity extends WorkspaceRow {
   @PrimaryColumn({ type: 'uuid', comment: '消息 id' })
   id: string
 

@@ -155,7 +155,13 @@ describe('buildAssistantContext / buildAgentStepPrompt', () => {
   it('上下文包含工具分级规则、Bot 双审健康度、快照明细、看板数据（用户时区）、知识库与待确认单', () => {
     expect(context).toContain('工作准则与工具分级规则')
     expect(context).toContain('最多 4 步工具调用')
-    expect(context).toContain('L2（高影响操作：审批入库候选、渲染成片、发布成片）：调用后只会生成待确认单')
+    expect(context).toContain(
+      'L2（有外部副作用或高影响的操作：维护行业采集配置、发起热点资讯 / 爆款内容采集、修改发布文案、审批入库候选、渲染成片、发布成片）',
+    )
+    expect(context).toContain('只有本轮恰好一张待确认单且不是发布成片时')
+    expect(context).toContain(
+      '只有 productionReviewCurrent 为 true 时才调用 render_video_generation',
+    )
     expect(context).toContain('硬规则逻辑异常 1')
     expect(context).toContain(`topicId=${TOPIC_ID}｜名称：宠物智能用品`)
     expect(context).toContain(`candidateId=${CONFLICT_CANDIDATE_ID}｜标题：双审分歧资料`)
@@ -186,7 +192,9 @@ describe('buildAssistantContext / buildAgentStepPrompt', () => {
     })
     expect(withTools).toContain('## 可调用的工具')
     expect(withTools).toContain('- list_intel_topics［read］查询')
-    expect(withTools).toContain('【第 1 步】\n- 【工具结果】list_intel_topics 参数：{}\n  结果：{"total":0}')
+    expect(withTools).toContain(
+      '【第 1 步】\n- 【工具结果】list_intel_topics 参数：{}\n  结果：{"total":0}',
+    )
     expect(withTools).toContain('## 用户的问题\n有哪些采集配置？\n\n')
     expect(withTools.endsWith('只返回符合 JSON Schema 的结果，不要创建或修改任何文件。')).toBe(true)
 
@@ -202,7 +210,9 @@ describe('buildAssistantContext / buildAgentStepPrompt', () => {
       expect(node.additionalProperties).toBe(false)
       expect(node.required).toEqual(Object.keys(node.properties as object))
     }
-    expect((props.toolCalls!.items.properties as { name: { enum: string[] } }).name.enum).toHaveLength(24)
+    expect(
+      (props.toolCalls!.items.properties as { name: { enum: string[] } }).name.enum,
+    ).toHaveLength(24)
     expect(props.toolCalls).not.toHaveProperty('maxItems')
     expect(
       (agentStepJsonSchema(false).properties as Record<string, unknown>).toolCalls,
@@ -249,7 +259,11 @@ describe('normalizeAssistantReply / parseAgentStep', () => {
         toolCalls: [{ name: 'list_intel_topics', arguments: '{}' }],
         actions: [],
       }),
-    ).toEqual({ reply: '', actions: [], toolCalls: [{ name: 'list_intel_topics', arguments: '{}' }] })
+    ).toEqual({
+      reply: '',
+      actions: [],
+      toolCalls: [{ name: 'list_intel_topics', arguments: '{}' }],
+    })
     expect(parseAgentStep({ reply: '好的' }).toolCalls).toEqual([])
     expect(() => parseAgentStep({ toolCalls: [] })).toThrow('不符合要求')
   })
