@@ -11,7 +11,7 @@ import type {
 } from '@knowframe/shared'
 import { Descriptions, Flex, Table, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { formatSegmentRange } from '../analysis-status'
+import { formatSegmentRange } from './analysis-status'
 import { BulletList, Paragraph, Section, TagList } from './AnalysisSection'
 
 const UNKNOWN = '无法从关键帧判断'

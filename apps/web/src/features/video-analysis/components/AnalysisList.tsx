@@ -1,83 +1,54 @@
 /**
- * @file 视频分析记录
- * @description 分页展示视频分析任务：标题、状态、时长、bot 结论与总分、入库审批入口与创建时间；有任务在分析或校验时自动刷新，点击行打开详情。
+ * @file 视频分析记录列表
+ * @description 视频分析页左栏：分页列出分析任务（标题、状态、bot 结论与总分、来源、时长与创建时间），当前打开的记录高亮；每行是可用键盘操作的按钮，点击后在右栏打开详情。有任务在分析或校验时由 hook 自动刷新；没有记录时引导新建分析。
  */
 import { ReloadOutlined } from '@ant-design/icons'
-import type { VideoAnalysis } from '@knowframe/shared'
-import { Alert, Button, Card, Table } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
+import { VIDEO_ANALYSIS_ORIGIN_LABELS, VideoAnalysisStatus } from '@knowframe/shared'
+import { Alert, Button, Card, Empty, Flex, Pagination, Skeleton, theme, Typography } from 'antd'
 import { useState } from 'react'
-import { Link } from 'react-router'
 import { ScorecardTag } from '@/components/ScorecardTag'
+import { analysisDisplayName, formatDuration } from '@/components/video-analysis/analysis-status'
+import { AnalysisStatusTag } from '@/components/video-analysis/AnalysisStatusTag'
 import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
-import { analysisDisplayName, formatDuration } from '../analysis-status'
 import { useVideoAnalyses } from '../api/video-analysis.api'
-import { AnalysisStatusTag } from './AnalysisStatusTag'
+import '../video-analysis.css'
 
-const PAGE_SIZE = 10
-
-const COLUMNS: ColumnsType<VideoAnalysis> = [
-  {
-    title: '标题',
-    key: 'title',
-    ellipsis: true,
-    render: (_, item) => analysisDisplayName(item),
-  },
-  {
-    title: '状态',
-    key: 'status',
-    width: 110,
-    render: (_, item) => <AnalysisStatusTag analysis={item} />,
-  },
-  {
-    title: '时长',
-    dataIndex: 'durationSec',
-    width: 80,
-    render: (value: number | null) => formatDuration(value),
-  },
-  {
-    title: 'bot 校验',
-    key: 'review',
-    width: 130,
-    render: (_, item) => <ScorecardTag review={item.review} />,
-  },
-  {
-    title: '入库审批',
-    key: 'candidate',
-    width: 100,
-    render: (_, item) =>
-      item.candidateId ? (
-        <Link
-          to={`/knowledge-approvals?status=all&candidate=${item.candidateId}`}
-          onClick={event => event.stopPropagation()}
-        >
-          查看
-        </Link>
-      ) : (
-        '—'
-      ),
-  },
-  { title: '创建时间', dataIndex: 'createdAt', width: 170, render: formatDateTime },
-]
+export const ANALYSIS_LIST_PAGE_SIZE = 10
 
 interface AnalysisListProps {
   selectedId: string | undefined
   onOpen: (id: string) => void
+  onCreate: () => void
 }
 
-export function AnalysisList({ selectedId, onOpen }: AnalysisListProps): React.JSX.Element {
+export function AnalysisList({
+  selectedId,
+  onOpen,
+  onCreate,
+}: AnalysisListProps): React.JSX.Element {
+  const { token } = theme.useToken()
   const [page, setPage] = useState(1)
-  const { data, isFetching, error, refetch } = useVideoAnalyses({ page, pageSize: PAGE_SIZE })
+  const { data, isFetching, error, refetch } = useVideoAnalyses({
+    page,
+    pageSize: ANALYSIS_LIST_PAGE_SIZE,
+  })
+  const items = data?.items ?? []
 
   return (
     <Card
-      title="分析记录"
+      title={data ? `分析记录（${data.total}）` : '分析记录'}
       size="small"
+      className="analysis-list-card"
       extra={
-        <Button size="small" icon={<ReloadOutlined />} onClick={() => void refetch()}>
-          刷新
-        </Button>
+        <Button
+          size="small"
+          type="text"
+          aria-label="刷新分析记录"
+          icon={<ReloadOutlined />}
+          loading={isFetching && Boolean(data)}
+          onClick={() => void refetch()}
+        />
       }
     >
       {error && (
@@ -85,26 +56,63 @@ export function AnalysisList({ selectedId, onOpen }: AnalysisListProps): React.J
           type="error"
           showIcon
           title={`读取分析记录失败：${getErrorMessage(error)}`}
-          style={{ marginBottom: 12 }}
+          style={{ margin: 6 }}
         />
       )}
-      <Table
-        rowKey="id"
-        size="small"
-        columns={COLUMNS}
-        dataSource={data?.items}
-        loading={isFetching && !data}
-        rowClassName={item => (item.id === selectedId ? 'ant-table-row-selected' : '')}
-        onRow={item => ({ onClick: () => onOpen(item.id), style: { cursor: 'pointer' } })}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total: data?.total ?? 0,
-          onChange: setPage,
-          showSizeChanger: false,
-        }}
-        locale={{ emptyText: '还没有分析记录，上传一个参考视频开始。' }}
-      />
+      {!data && !error && <Skeleton active title={false} paragraph={{ rows: 6 }} />}
+      {data && items.length === 0 && (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有分析记录">
+          <Button type="primary" onClick={onCreate}>
+            新建分析
+          </Button>
+        </Empty>
+      )}
+      <Flex vertical gap={2}>
+        {items.map(item => {
+          const active = item.id === selectedId
+          const name = analysisDisplayName(item)
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="analysis-list-item"
+              aria-current={active || undefined}
+              onClick={() => onOpen(item.id)}
+              style={
+                active
+                  ? { background: token.colorPrimaryBg, borderColor: token.colorPrimaryBorder }
+                  : undefined
+              }
+            >
+              <Typography.Text strong ellipsis={{ tooltip: name }} style={{ width: '100%' }}>
+                {name}
+              </Typography.Text>
+              <Flex gap={4} align="center" wrap>
+                <AnalysisStatusTag analysis={item} />
+                {item.status === VideoAnalysisStatus.ANALYZED && (
+                  <ScorecardTag review={item.review} />
+                )}
+              </Flex>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {VIDEO_ANALYSIS_ORIGIN_LABELS[item.origin]} · {formatDuration(item.durationSec)} ·{' '}
+                {formatDateTime(item.createdAt)}
+              </Typography.Text>
+            </button>
+          )
+        })}
+      </Flex>
+      {data && data.total > ANALYSIS_LIST_PAGE_SIZE && (
+        <Flex justify="center" style={{ padding: '8px 0 4px' }}>
+          <Pagination
+            simple
+            size="small"
+            current={page}
+            pageSize={ANALYSIS_LIST_PAGE_SIZE}
+            total={data.total}
+            onChange={setPage}
+          />
+        </Flex>
+      )}
     </Card>
   )
 }

@@ -1,0 +1,58 @@
+/* 视频分析页：左栏分析记录、右栏详情的主从布局，以及可选中的记录行 */
+.analysis-workspace {
+  display: grid;
+  grid-template-columns: clamp(280px, 27vw, 360px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* 左栏随页面滚动到顶部后停住，记录多时在栏内滚动，与全局顶部栏及页面留白保持一致 */
+.analysis-list-card {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--kf-top) - var(--kf-page-space));
+}
+
+.analysis-list-card > .ant-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px !important;
+}
+
+.analysis-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: start;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.analysis-list-item:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.analysis-list-item:focus-visible {
+  outline: 2px solid #1f6feb;
+  outline-offset: -2px;
+}
+
+@media (max-width: 991px) {
+  .analysis-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .analysis-list-card {
+    position: static;
+    max-height: 420px;
+  }
+}

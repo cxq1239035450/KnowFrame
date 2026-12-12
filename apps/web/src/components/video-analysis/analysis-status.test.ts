@@ -1,27 +1,27 @@
 /**
- * @file 视频分析状态展示与上传校验测试
- * @description 覆盖状态标签、轮询判断、可用操作、进度提示、时间码格式、上传校验与表单构造。
+ * @file 视频分析状态与结果展示工具测试
+ * @description 覆盖状态标签、轮询判断、可用操作、进度提示（含下载阶段）、时间码格式、来源说明与补充维度排序。
  */
 import {
   type BotReview,
-  VIDEO_MAX_UPLOAD_BYTES,
   type VideoAnalysis,
+  type VideoAnalysisAspectInsight,
   VideoAnalysisStatus,
 } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
   analysisDisplayName,
   ANALYSIS_STATUS_META,
-  buildAnalysisFormData,
   canRerunAnalysis,
   canRetryAnalysisReview,
+  formatAnalysisSource,
   formatDuration,
   formatSegmentRange,
   formatTimecode,
   getAnalysisBadge,
   getAnalysisProgressText,
   isAnalysisActive,
-  validateAnalysisFile,
+  sortAspectInsights,
 } from './analysis-status'
 
 const DONE: BotReview = {
@@ -90,6 +90,18 @@ describe('可用操作与提示', () => {
     )
     expect(getAnalysisProgressText(make({}))).toBeNull()
   })
+
+  it('按链接分析的视频下载完成前提示下载', () => {
+    expect(getAnalysisProgressText({ ...make({ status: 'pending' }), mediaUrl: null })).toContain(
+      '下载',
+    )
+    expect(
+      getAnalysisProgressText({ ...make({ status: 'analyzing', running: true }), mediaUrl: null }),
+    ).toContain('正在下载视频')
+    expect(
+      getAnalysisProgressText({ ...make({ status: 'analyzing', running: true }), mediaUrl: '/m' }),
+    ).toContain('正在分析')
+  })
 })
 
 describe('时间格式', () => {
@@ -108,25 +120,26 @@ describe('时间格式', () => {
   })
 })
 
-describe('上传', () => {
-  it('校验格式与大小', () => {
-    expect(validateAnalysisFile({ type: 'video/mp4', size: 10 })).toBeNull()
-    expect(validateAnalysisFile({ type: 'image/png', size: 10 })).toContain('只支持')
-    expect(validateAnalysisFile({ type: 'video/webm', size: 0 })).toBe('视频文件为空')
-    expect(validateAnalysisFile({ type: 'video/mp4', size: VIDEO_MAX_UPLOAD_BYTES + 1 })).toBe(
-      '视频不能超过 100 MB',
+describe('来源与补充维度', () => {
+  it('来源附带关键帧数', () => {
+    expect(formatAnalysisSource({ origin: 'social', frameCount: 24 })).toBe(
+      '爆款内容 · 24 张关键帧',
     )
+    expect(formatAnalysisSource({ origin: 'upload', frameCount: null })).toBe('上传')
   })
 
-  it('空字段不发送', () => {
-    const form = buildAnalysisFormData(new Blob(['x']), 'ref.mp4', {
-      title: ' 竞品 ',
-      sourceUrl: '',
-      note: '重点看开头',
-    })
-    expect((form.get('file') as File).name).toBe('ref.mp4')
-    expect(form.get('title')).toBe('竞品')
-    expect(form.has('sourceUrl')).toBe(false)
-    expect(form.get('note')).toBe('重点看开头')
+  it('突出的维度排在前面，同一程度按固定顺序', () => {
+    const insight = (
+      aspect: VideoAnalysisAspectInsight['aspect'],
+      prominence: VideoAnalysisAspectInsight['prominence'],
+    ): VideoAnalysisAspectInsight => ({ aspect, prominence, summary: 's', points: [] })
+    expect(
+      sortAspectInsights([
+        insight('audiovisual', 'low'),
+        insight('virality', 'high'),
+        insight('performer', 'medium'),
+        insight('pacing', 'high'),
+      ]).map(item => item.aspect),
+    ).toEqual(['pacing', 'virality', 'performer', 'audiovisual'])
   })
 })

@@ -5,7 +5,7 @@
 import { SyncOutlined } from '@ant-design/icons'
 import type { VideoAnalysis } from '@knowframe/shared'
 import { Tag } from 'antd'
-import { getAnalysisBadge } from '../analysis-status'
+import { getAnalysisBadge } from './analysis-status'
 
 export function AnalysisStatusTag({
   analysis,

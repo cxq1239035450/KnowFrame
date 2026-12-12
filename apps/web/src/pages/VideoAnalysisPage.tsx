@@ -1,43 +1,67 @@
 /**
  * @file 视频分析页
- * @description 上传参考/竞品视频由 Agent 分析，bot 校验分析结果并给出评分表，结论进入入库审批；左侧上传、右侧详情、下方分析记录，选中的记录保存在 URL 参数 analysis 中。
+ * @description 主从布局：左栏分析记录，右栏选中记录的详情（视频、分析结果、bot 评分表与入库审批入口）；“新建分析”在抽屉中上传视频或填写链接，创建后关闭抽屉并打开新记录。选中的记录保存在 URL 参数 analysis 中，没有参数时默认打开最新一条；没有任何记录时整页引导新建。
  */
-import { Col, Flex, Row, Typography } from 'antd'
-import { useRef } from 'react'
+import { PlusOutlined } from '@ant-design/icons'
+import { Button, Card, Drawer, Empty } from 'antd'
+import { useEffect, useState } from 'react'
+import { PageHeader } from '@/components/PageHeader'
+import { useVideoAnalyses } from '@/features/video-analysis/api/video-analysis.api'
+import { AnalysisCreateForms } from '@/features/video-analysis/components/AnalysisCreateForms'
 import { AnalysisDetail } from '@/features/video-analysis/components/AnalysisDetail'
-import { AnalysisList } from '@/features/video-analysis/components/AnalysisList'
-import { AnalysisUploadCard } from '@/features/video-analysis/components/AnalysisUploadCard'
+import {
+  ANALYSIS_LIST_PAGE_SIZE,
+  AnalysisList,
+} from '@/features/video-analysis/components/AnalysisList'
 import { useSelectedAnalysis } from '@/features/video-analysis/hooks/useSelectedAnalysis'
 
 export function VideoAnalysisPage(): React.JSX.Element {
   const [analysisId, selectAnalysis] = useSelectedAnalysis()
-  const topRef = useRef<HTMLDivElement>(null)
+  const [creating, setCreating] = useState(false)
+  // 与左栏第一页是同一个查询，不会多发请求
+  const firstPage = useVideoAnalyses({ page: 1, pageSize: ANALYSIS_LIST_PAGE_SIZE })
+  const latestId = firstPage.data?.items[0]?.id
+  const empty = firstPage.data?.total === 0 && !analysisId
 
-  const openFromList = (id: string): void => {
-    selectAnalysis(id)
-    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+  useEffect(() => {
+    if (!analysisId && latestId) selectAnalysis(latestId, { replace: true })
+  }, [analysisId, latestId, selectAnalysis])
+
+  const openCreate = (): void => setCreating(true)
 
   return (
-    <Flex vertical gap={16}>
-      <div ref={topRef} />
-      <Flex vertical gap={8}>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          视频分析
-        </Typography.Title>
-        <Typography.Text type="secondary">
-          上传参考或竞品视频 → Agent 拆解开头、结构、画面与节奏 → bot 校验评分 → 结论进入入库审批。
-        </Typography.Text>
-      </Flex>
-      <Row gutter={[16, 16]} align="top">
-        <Col xs={24} lg={9}>
-          <AnalysisUploadCard onCreated={analysis => selectAnalysis(analysis.id)} />
-        </Col>
-        <Col xs={24} lg={15}>
+    <>
+      <PageHeader
+        title="视频分析"
+        description="上传参考或竞品视频，Agent 拆解剧本、运镜与产品呈现，bot 校验后可提交入库审批。"
+        extra={
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新建分析
+          </Button>
+        }
+      />
+      {empty ? (
+        <Card size="small">
+          <Empty description="还没有分析记录。上传一个参考视频或粘贴视频链接，分析结果会出现在这里。">
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              新建分析
+            </Button>
+          </Empty>
+        </Card>
+      ) : (
+        <div className="analysis-workspace">
+          <AnalysisList selectedId={analysisId} onOpen={selectAnalysis} onCreate={openCreate} />
           <AnalysisDetail key={analysisId ?? 'none'} analysisId={analysisId} />
-        </Col>
-      </Row>
-      <AnalysisList selectedId={analysisId} onOpen={openFromList} />
-    </Flex>
+        </div>
+      )}
+      <Drawer title="新建分析" size={560} open={creating} onClose={() => setCreating(false)}>
+        <AnalysisCreateForms
+          onCreated={analysis => {
+            setCreating(false)
+            selectAnalysis(analysis.id)
+          }}
+        />
+      </Drawer>
+    </>
   )
 }

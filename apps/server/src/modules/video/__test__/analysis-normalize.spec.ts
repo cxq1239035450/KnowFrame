@@ -1,14 +1,17 @@
 /**
  * @file 视频分析结果规范化测试
- * @description 验证叙事段落与分镜镜头的时间码钳制、排序与丢弃，镜头缺省字段的补全，未出现产品时清空名称与卖点，标签去 #、去重与截取上限，文字与列表的截断，时长未知时的处理，以及结果不可用时抛出 AnalysisResultError。
+ * @description 验证叙事段落与分镜镜头的时间码钳制、排序与丢弃，镜头缺省字段的补全，未出现产品时清空名称与卖点，运镜维度的清理与必填，补充维度只保留所选维度（去重、固定顺序、突出程度兜底），标签去 #、去重与截取上限，文字与列表的截断，时长未知时的处理，结果不可用时抛出 AnalysisResultError，以及读取早期保存结果时补齐默认值。
  */
-import { VIDEO_ANALYSIS_TAGS_MAX } from '@knowframe/shared'
+import { AspectProminence, VIDEO_ANALYSIS_TAGS_MAX, VideoAnalysisAspect } from '@knowframe/shared'
 import {
   AnalysisResultError,
   normalizeAnalysisResult,
+  normalizeAspects,
+  normalizeCameraWork,
   normalizeSegments,
   normalizeShots,
   normalizeTags,
+  readStoredResult,
 } from '../analysis/analysis-normalize'
 import { ANALYSIS_TAGS, analysisResultSample } from './video-analysis.fixtures'
 
@@ -147,5 +150,64 @@ describe('normalizeAnalysisResult', () => {
     expect(() => normalizeAnalysisResult({ ...sample, product: null }, 10)).toThrow(
       AnalysisResultError,
     )
+  })
+})
+
+describe('运镜与补充维度', () => {
+  it('运镜手法去掉缺名称或用法的项，拍摄方式为空时写无法判断', () => {
+    expect(
+      normalizeCameraWork({
+        summary: ' 推镜为主 ',
+        shooting: '',
+        techniques: [{ name: '推镜', usage: '卖点段' }, { name: '', usage: 'x' }, 'bad'],
+      }),
+    ).toEqual({
+      summary: '推镜为主',
+      shooting: '无法从关键帧判断',
+      techniques: [{ name: '推镜', usage: '卖点段' }],
+    })
+  })
+
+  it('新分析缺少运镜结论时抛出 AnalysisResultError', () => {
+    const sample = analysisResultSample()
+    expect(() => normalizeAnalysisResult({ ...sample, cameraWork: undefined }, 10)).toThrow(
+      AnalysisResultError,
+    )
+  })
+
+  it('补充维度只保留所选维度，每个维度一条，按固定顺序，突出程度无法识别时为一般', () => {
+    const items = [
+      { aspect: 'virality', prominence: 'high', summary: '共鸣强', points: ['a'] },
+      { aspect: 'pacing', prominence: 'very', summary: '快节奏', points: Array(12).fill('p') },
+      { aspect: 'virality', prominence: 'low', summary: '重复', points: [] },
+      { aspect: 'performer', prominence: 'high', summary: '未选择', points: [] },
+      { aspect: 'audiovisual', prominence: 'high', summary: ' ', points: [] },
+      { aspect: 'unknown', prominence: 'high', summary: 'x', points: [] },
+    ]
+    const selected = [
+      VideoAnalysisAspect.AUDIOVISUAL,
+      VideoAnalysisAspect.PACING,
+      VideoAnalysisAspect.VIRALITY,
+    ]
+    const result = normalizeAspects(items, selected)
+    expect(result.map(item => [item.aspect, item.prominence])).toEqual([
+      [VideoAnalysisAspect.PACING, AspectProminence.MEDIUM],
+      [VideoAnalysisAspect.VIRALITY, AspectProminence.HIGH],
+    ])
+    expect(result[0]?.points).toHaveLength(8)
+    expect(normalizeAspects(items, [])).toEqual([])
+  })
+
+  it('整体规范化时按所选维度过滤补充维度', () => {
+    const sample = analysisResultSample()
+    const result = normalizeAnalysisResult(sample, 10, [VideoAnalysisAspect.VIRALITY])
+    expect(result.aspects.map(item => item.aspect)).toEqual([VideoAnalysisAspect.VIRALITY])
+  })
+
+  it('读取早期保存的结果时补齐运镜与补充维度，结构不兼容时返回 null', () => {
+    const { cameraWork: _cameraWork, aspects: _aspects, ...legacy } = analysisResultSample()
+    expect(readStoredResult(legacy)).toMatchObject({ cameraWork: null, aspects: [] })
+    expect(readStoredResult(null)).toBeNull()
+    expect(readStoredResult({ ...legacy, summary: '' })).toBeNull()
   })
 })
