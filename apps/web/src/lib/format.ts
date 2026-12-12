@@ -1,6 +1,6 @@
 /**
  * @file 格式化工具
- * @description 把接口返回的 ISO 8601（UTC）时间按用户本地时区展示，以及文件大小、中文紧凑数字（万 / 亿）等通用展示格式。
+ * @description 把接口返回的 ISO 8601（UTC）时间按用户本地时区展示（含相对时间），以及文件大小、中文紧凑数字（万 / 亿）等通用展示格式。
  */
 const DATE_TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -20,6 +20,21 @@ export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '-'
   const date = new Date(iso)
   return Number.isNaN(date.getTime()) ? '-' : DATE_TIME_FORMAT.format(date)
+}
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+/** 相对时间：1 分钟内为“刚刚”，1 小时内按分钟、1 天内按小时，更早显示具体时间 */
+export function formatRelativeTime(iso: string, now: number): string {
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) return '-'
+  const diff = Math.max(0, now - time)
+  if (diff < MINUTE_MS) return '刚刚'
+  if (diff < HOUR_MS) return `${Math.floor(diff / MINUTE_MS)} 分钟前`
+  if (diff < DAY_MS) return `${Math.floor(diff / HOUR_MS)} 小时前`
+  return formatDateTime(iso)
 }
 
 export function formatBytes(bytes: number | null | undefined): string {

@@ -1,9 +1,9 @@
 /**
  * @file 格式化工具测试
- * @description 覆盖时间格式化的空值处理、文件大小的单位换算与中文紧凑数字（含空值与进位）。
+ * @description 覆盖时间格式化的空值处理、相对时间、文件大小的单位换算与中文紧凑数字（含空值与进位）。
  */
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatCompactNumber, formatDateTime } from './format'
+import { formatBytes, formatCompactNumber, formatDateTime, formatRelativeTime } from './format'
 
 describe('formatDateTime', () => {
   it('空值与非法时间显示占位符', () => {
@@ -13,6 +13,22 @@ describe('formatDateTime', () => {
 
   it('合法时间按本地时区格式化', () => {
     expect(formatDateTime('2026-01-02T03:04:05.000Z')).toMatch(/2026/)
+  })
+})
+
+describe('formatRelativeTime', () => {
+  const now = Date.parse('2026-12-08T12:00:00.000Z')
+
+  it('1 分钟内为刚刚，未来时间也算刚刚', () => {
+    expect(formatRelativeTime('2026-12-08T11:59:30.000Z', now)).toBe('刚刚')
+    expect(formatRelativeTime('2026-12-08T12:05:00.000Z', now)).toBe('刚刚')
+  })
+
+  it('1 小时内按分钟，1 天内按小时，更早显示具体时间', () => {
+    expect(formatRelativeTime('2026-12-08T11:15:00.000Z', now)).toBe('45 分钟前')
+    expect(formatRelativeTime('2026-12-08T09:00:00.000Z', now)).toBe('3 小时前')
+    expect(formatRelativeTime('2026-12-06T09:00:00.000Z', now)).toMatch(/2026/)
+    expect(formatRelativeTime('bad', now)).toBe('-')
   })
 })
 
