@@ -1,19 +1,19 @@
 /**
  * @file 视频工作室接口与 Query hooks
- * @description 封装视频工作室的引擎信息、行业下拉（读取行业采集配置）、生成任务（创建、轮询、重新生成脚本、重新 bot 校验脚本、渲染、修改发布文案与 Hashtag）、成片（列表、上传）、评分（查询、提交）与评分汇总请求；生成任务执行中自动轮询，状态变化后刷新相关缓存。
+ * @description 封装工作室的生成任务、脚本审核、定向优化、剪辑合成与成片管理请求，任务执行中自动轮询并刷新相关缓存。
  */
 import {
   IntelTopicSchema,
   pageResultSchema,
   type RegenerateVideoScriptRequest,
+  type ProductionReviewRequest,
+  type VideoRevisionRequest,
+  type ComposeVideoRequest,
   type RenderVideoRequest,
   type UpdateVideoPublishCopyRequest,
-  type UpsertVideoRatingRequest,
   UploadVideoRenderResultSchema,
-  UpsertVideoRatingResultSchema,
   VideoGenerationSchema,
-  VideoRatingSchema,
-  VideoRatingSummarySchema,
+  VideoClipListSchema,
   VideoRenderSchema,
   VideoStudioMetaSchema,
 } from '@knowframe/shared'
@@ -23,13 +23,11 @@ import { request } from '@/lib/request'
 import type { StudioTab } from '../hooks/useStudioParams'
 import { videoPublicationKeys } from './video-publication.api'
 import { shouldPollGeneration } from '../generation-status'
-import { buildSummaryQuery, type SummaryFilters } from '../rating-summary'
 
 const POLL_INTERVAL_MS = 3_000
 
 const GenerationPageSchema = pageResultSchema(VideoGenerationSchema)
 const RenderPageSchema = pageResultSchema(VideoRenderSchema)
-const RatingPageSchema = pageResultSchema(VideoRatingSchema)
 const TopicPageSchema = pageResultSchema(IntelTopicSchema)
 
 /** 接口单页上限；行业采集配置通常远少于这个数量，下拉一次读取 */
@@ -40,15 +38,7 @@ export interface PageQuery {
   pageSize: number
 }
 
-/** 下拉选择只列出最近的成片（接口单页上限）；更早的成片可从“视频列表”进入打分或汇总 */
-export const RECENT_RENDER_QUERY: PageQuery = { page: 1, pageSize: 100 }
-
-export interface RatingListQuery extends PageQuery {
-  renderId?: string
-  raterId?: string
-}
-
-const videoStudioKeys = {
+export const videoStudioKeys = {
   meta: ['video-studio', 'meta'] as const,
   generations: ['video-generations'] as const,
   generationLists: ['video-generations', 'list'] as const,
@@ -56,9 +46,6 @@ const videoStudioKeys = {
   generation: (id: string) => [...videoStudioKeys.generations, 'detail', id] as const,
   renders: ['video-renders'] as const,
   renderList: (query: PageQuery) => [...videoStudioKeys.renders, 'list', query] as const,
-  ratings: ['video-ratings'] as const,
-  ratingList: (query: RatingListQuery) => [...videoStudioKeys.ratings, 'list', query] as const,
-  summary: (filters: SummaryFilters) => [...videoStudioKeys.ratings, 'summary', filters] as const,
   /** 与情报中心的行业采集配置列表共用缓存键，任一处修改配置后都会刷新 */
   topics: ['intel-topics', 'list', TOPIC_QUERY] as const,
 }
@@ -69,6 +56,15 @@ export function useIndustryTopics() {
     queryKey: videoStudioKeys.topics,
     queryFn: ({ signal }) =>
       request('/intel-topics', { query: { ...TOPIC_QUERY }, schema: TopicPageSchema, signal }),
+  })
+}
+
+export function useVideoClips(id: string, running: boolean, attempt: number) {
+  return useQuery({
+    queryKey: ['video-clips', id, attempt],
+    queryFn: ({ signal }) =>
+      request(`/video-generations/${id}/clips`, { schema: VideoClipListSchema, signal }),
+    refetchInterval: running ? POLL_INTERVAL_MS : false,
   })
 }
 
@@ -92,7 +88,7 @@ export function useVideoGenerations(query: PageQuery) {
   })
 }
 
-/** 执行结束（running 由 true 变 false）时刷新生成记录与成片列表，新成片会出现在打分与列表中 */
+/** 执行结束（running 由 true 变 false）时刷新生成记录与成片列表 */
 export function useVideoGeneration(id: string | undefined) {
   const queryClient = useQueryClient()
   const query = useQuery({
@@ -109,13 +105,16 @@ export function useVideoGeneration(id: string | undefined) {
     if (wasRunning.current && running === false) {
       void queryClient.invalidateQueries({ queryKey: videoStudioKeys.generationLists })
       void queryClient.invalidateQueries({ queryKey: videoStudioKeys.renders })
+      void queryClient.invalidateQueries({ queryKey: ['video-clips', id] })
     }
     wasRunning.current = running === true
-  }, [running, queryClient])
+  }, [running, queryClient, id])
   return query
 }
 
-function useGenerationStepMutation<T>(path: 'script' | 'render') {
+function useGenerationStepMutation<T>(
+  path: 'script' | 'revisions' | 'clip-runs' | 'compositions' | 'production-reviews',
+) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: T }) =>
@@ -124,6 +123,10 @@ function useGenerationStepMutation<T>(path: 'script' | 'render') {
         body,
         schema: VideoGenerationSchema,
       }),
+    onError: (_, { id }) => {
+      // 保存草稿与投递审核任务分两步执行，下发失败也要读取最新版本以便重试。
+      void queryClient.invalidateQueries({ queryKey: videoStudioKeys.generation(id) })
+    },
     onSuccess: generation => {
       queryClient.setQueryData(videoStudioKeys.generation(generation.id), generation)
       void queryClient.invalidateQueries({ queryKey: videoStudioKeys.generationLists })
@@ -147,8 +150,20 @@ export function useRegenerateVideoScript() {
   return useGenerationStepMutation<RegenerateVideoScriptRequest>('script')
 }
 
-export function useRenderVideo() {
-  return useGenerationStepMutation<RenderVideoRequest>('render')
+export function useProductionReview() {
+  return useGenerationStepMutation<ProductionReviewRequest>('production-reviews')
+}
+
+export function useVideoRevision() {
+  return useGenerationStepMutation<VideoRevisionRequest>('revisions')
+}
+
+export function useComposeVideo() {
+  return useGenerationStepMutation<ComposeVideoRequest>('compositions')
+}
+
+export function useGenerateClips() {
+  return useGenerationStepMutation<RenderVideoRequest>('clip-runs')
 }
 
 export function useRetryScriptReview() {
@@ -202,45 +217,13 @@ export function useUploadVideoRender() {
   })
 }
 
-/** 某评分人对某成片的已有评分（每人每片最多一条），用于回填表单 */
-export function useRaterRating(renderId: string | undefined, raterId: string) {
-  const query: RatingListQuery = { page: 1, pageSize: 1, renderId, raterId }
-  return useQuery({
-    queryKey: videoStudioKeys.ratingList(query),
-    queryFn: async ({ signal }) => {
-      const page = await request('/video-ratings', {
-        query: { ...query },
-        schema: RatingPageSchema,
-        signal,
-      })
-      return page.items[0] ?? null
-    },
-    enabled: Boolean(renderId && raterId),
-  })
-}
-
-export function useUpsertVideoRating() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (body: UpsertVideoRatingRequest) =>
-      request('/video-ratings', { method: 'POST', body, schema: UpsertVideoRatingResultSchema }),
-    onSuccess: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: videoStudioKeys.ratings }),
-        queryClient.invalidateQueries({ queryKey: videoStudioKeys.renders }),
-      ]),
-  })
-}
-
-/** 标签页保持挂载以保留表单输入，切换时刷新该页的数据，避免看到过期的列表与汇总 */
+/** 标签页保持挂载以保留表单输入，切换时刷新该页的数据。 */
 export function useStudioTabRefresh(): (tab: StudioTab) => void {
   const queryClient = useQueryClient()
   return useCallback(
     (tab: StudioTab) => {
       const keys: Record<StudioTab, readonly unknown[]> = {
         generate: videoStudioKeys.generationLists,
-        rate: videoStudioKeys.renders,
-        summary: [...videoStudioKeys.ratings, 'summary'],
         videos: videoStudioKeys.renders,
         publish: videoPublicationKeys.all,
       }
@@ -248,17 +231,4 @@ export function useStudioTabRefresh(): (tab: StudioTab) => void {
     },
     [queryClient],
   )
-}
-
-export function useVideoRatingSummary(filters: SummaryFilters) {
-  return useQuery({
-    queryKey: videoStudioKeys.summary(filters),
-    queryFn: ({ signal }) =>
-      request('/video-ratings/summary', {
-        query: buildSummaryQuery(filters),
-        schema: VideoRatingSummarySchema,
-        signal,
-      }),
-    placeholderData: keepPreviousData,
-  })
 }

@@ -1,6 +1,6 @@
 /**
  * @file 发布记录展示与表单
- * @description 纯函数：发布状态标签、平台与投放位置展示名、百分比格式、发布对话框中各投放位置的可选状态与提交请求构造（Hashtag 按共享规则规范化与校验）、提交结果提示、是否需要轮询，以及趋势图的指标取值与坐标计算。
+ * @description 纯函数：发布状态标签、成片在列表中的发布状态汇总、平台与投放位置展示名、百分比格式、发布对话框中各投放位置的可选状态与提交请求构造（Hashtag 按共享规则规范化与校验）、提交结果提示、是否需要轮询，以及趋势图的指标取值与坐标计算。
  */
 import {
   CreateVideoPublicationsRequestSchema,
@@ -36,6 +36,16 @@ export function publicationStatusBadge(
   return PUBLICATION_STATUS_META[publication.status]
 }
 
+/** 成片列表中的发布状态：有在发布的显示“发布中”，否则按已发布的投放位置数，全部失败或中断时显示“发布失败” */
+export function summarizeRenderPublications(
+  publications: readonly Pick<VideoPublication, 'status' | 'interrupted' | 'running'>[],
+): StatusBadge {
+  if (publications.length === 0) return { label: '未发布', color: 'default' }
+  if (publications.some(item => item.running)) return { label: '发布中', color: 'processing' }
+  const published = publications.filter(item => item.status === VideoPublicationStatus.PUBLISHED)
+  if (published.length > 0) return { label: `已发布 ${published.length} 处`, color: 'success' }
+  return { label: '发布失败', color: 'error' }
+}
 export function canRetryPublication(
   publication: Pick<VideoPublication, 'status' | 'interrupted'>,
 ): boolean {

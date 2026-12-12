@@ -1,112 +1,46 @@
 /**
- * @file “视频列表”标签页
- * @description 分页展示已登记的成片（来源、引擎、分辨率、大小、评分次数与时间），可预览、进入打分、查看汇总或发布到社媒平台，并支持上传本地视频。
+ * @file “成片列表”标签页
+ * @description 分页展示成片与发布状态，支持预览、上传本地视频和发布，技术参数位于展开行。
  */
 import { ReloadOutlined, UploadOutlined } from '@ant-design/icons'
-import type { VideoRender, VideoRenderSource } from '@knowframe/shared'
-import { Alert, Button, Card, Flex, Modal, Space, Table, Tag, Typography } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
+import type { VideoRender } from '@knowframe/shared'
+import { Alert, Button, Card, Flex, Modal, Space, Table, Typography } from 'antd'
 import { useState } from 'react'
 import { VideoPlayer } from '@/components/VideoPlayer'
-import { formatBytes, formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import { useVideoRenders } from '../api/video-studio.api'
-import { formatResolution, RENDER_SOURCE_META, renderDisplayName } from '../video-render'
+import { renderDisplayName } from '../video-render'
 import { type PublishTarget, PublishRenderModal } from './PublishRenderModal'
+import { buildRenderColumns } from './render-list-columns'
+import { RenderTechDetails } from './RenderTechDetails'
 import { UploadRenderModal } from './UploadRenderModal'
 
 const PAGE_SIZE = 20
 
 interface RenderListTabProps {
-  onRate: (renderId: string) => void
-  onSummary: (renderId: string) => void
   onViewPublications: (renderId: string) => void
 }
 
-export function RenderListTab({
-  onRate,
-  onSummary,
-  onViewPublications,
-}: RenderListTabProps): React.JSX.Element {
+export function RenderListTab({ onViewPublications }: RenderListTabProps): React.JSX.Element {
   const [page, setPage] = useState(1)
   const [previewing, setPreviewing] = useState<VideoRender>()
   const [uploading, setUploading] = useState(false)
   const [publishing, setPublishing] = useState<PublishTarget>()
   const { data, isFetching, error, refetch } = useVideoRenders({ page, pageSize: PAGE_SIZE })
 
-  const columns: ColumnsType<VideoRender> = [
-    {
-      title: '视频',
-      key: 'title',
-      ellipsis: true,
-      render: (_, render) => <strong>{renderDisplayName(render)}</strong>,
-    },
-    {
-      title: '主题',
-      dataIndex: 'topic',
-      ellipsis: true,
-      render: (topic: string | null) => topic ?? '—',
-    },
-    {
-      title: '来源',
-      dataIndex: 'source',
-      width: 80,
-      render: (source: VideoRenderSource) => (
-        <Tag color={RENDER_SOURCE_META[source].color}>{RENDER_SOURCE_META[source].label}</Tag>
-      ),
-    },
-    {
-      title: '渲染引擎',
-      dataIndex: 'renderEngine',
-      width: 110,
-      render: (engine: string | null) => engine ?? '—',
-    },
-    {
-      title: '分辨率',
-      key: 'resolution',
-      width: 100,
-      render: (_, r) => formatResolution(r.width, r.height),
-    },
-    { title: '大小', dataIndex: 'bytes', width: 90, render: formatBytes },
-    { title: '评分次数', dataIndex: 'ratingCount', width: 90 },
-    { title: '最近评分', dataIndex: 'lastRatedAt', width: 170, render: formatDateTime },
-    { title: '登记时间', dataIndex: 'createdAt', width: 170, render: formatDateTime },
-    {
-      title: '操作',
-      key: 'action',
-      width: 200,
-      render: (_, render) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => onRate(render.id)}>
-            打分
-          </Button>
-          <Button type="link" size="small" onClick={() => setPreviewing(render)}>
-            查看
-          </Button>
-          <Button type="link" size="small" onClick={() => onSummary(render.id)}>
-            汇总
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() =>
-              setPublishing({
-                renderId: render.id,
-                title: renderDisplayName(render),
-                generationId: render.generationId,
-              })
-            }
-          >
-            发布
-          </Button>
-        </Space>
-      ),
-    },
-  ]
+  const columns = buildRenderColumns({
+    onPreview: setPreviewing,
+    onPublish: render =>
+      setPublishing({
+        renderId: render.id,
+        title: renderDisplayName(render),
+        generationId: render.generationId,
+      }),
+  })
 
   return (
     <Card
-      title="已登记视频"
+      title="成片"
       size="small"
       extra={
         <Space>
@@ -126,7 +60,7 @@ export function RenderListTab({
     >
       <Flex vertical gap={12}>
         {error && (
-          <Alert type="error" showIcon title={`读取视频列表失败：${getErrorMessage(error)}`} />
+          <Alert type="error" showIcon title={`读取成片列表失败：${getErrorMessage(error)}`} />
         )}
         <Table
           rowKey="id"
@@ -134,7 +68,8 @@ export function RenderListTab({
           columns={columns}
           dataSource={data?.items}
           loading={isFetching && !data}
-          scroll={{ x: 1200 }}
+          scroll={{ x: 690 }}
+          expandable={{ expandedRowRender: render => <RenderTechDetails render={render} /> }}
           pagination={{
             current: page,
             pageSize: PAGE_SIZE,
@@ -142,7 +77,7 @@ export function RenderListTab({
             onChange: setPage,
             showSizeChanger: false,
           }}
-          locale={{ emptyText: '还没有登记视频。在“生成”页生成视频，或点击右上角上传。' }}
+          locale={{ emptyText: '还没有成片。在「视频剪辑」中合成，或点击右上角上传视频。' }}
         />
       </Flex>
       <Modal

@@ -1,46 +1,159 @@
 /**
  * @file 生成表单取值与提交数据测试
- * @description 覆盖初始值取默认投放位置推荐规格、multipart 表单字段的构造（含可选行业），以及选择行业时预填的市场与语言。
+ * @description 覆盖初始值（外贸预设模式、预设默认值、默认投放位置的推荐画幅）、选择投放位置时按模式预填的规格、multipart 表单字段的构造（含可选行业、企业画像、内容/画面风格、创作参数，以及外贸预设字段只在外贸预设模式发送），以及选择行业时预填的市场与语言。
  */
-import { DEFAULT_PUBLISH_PLACEMENT, findPublishPlacement } from '@knowframe/shared'
+import {
+  DEFAULT_PUBLISH_PLACEMENT,
+  findPublishPlacement,
+  VideoContentDirection,
+  VideoTradePresetId,
+} from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
   buildGenerationFormData,
+  type GenerationFormValues,
+  getPlacementChangeDefaults,
   getTopicDefaults,
   INITIAL_GENERATION_VALUES,
 } from './generation-form'
 
+const FREE_VALUES: GenerationFormValues = { ...INITIAL_GENERATION_VALUES, mode: 'free' }
+const TRADE_ONLY_FIELDS = [
+  'presetId',
+  'contentDirection',
+  'primaryFormat',
+  'pace',
+  'tone',
+  'cameraMotion',
+  'ctaId',
+  'targetBuyer',
+  'coreMessage',
+]
+
 describe('INITIAL_GENERATION_VALUES', () => {
-  it('规格取默认投放位置的推荐值', () => {
+  it('默认外贸预设模式：产品快速展示，时长取预设建议，画幅取默认投放位置的推荐值', () => {
     const recommended = findPublishPlacement(DEFAULT_PUBLISH_PLACEMENT)?.recommended
-    expect(INITIAL_GENERATION_VALUES.durationSec).toBe(recommended?.durationSec)
+    expect(INITIAL_GENERATION_VALUES.mode).toBe('trade')
+    expect(INITIAL_GENERATION_VALUES.contentDirection).toBe(VideoContentDirection.PRODUCT)
+    expect(INITIAL_GENERATION_VALUES.presetId).toBe(VideoTradePresetId.PRODUCT_OVERVIEW)
+    expect(INITIAL_GENERATION_VALUES.durationSec).toBe(10)
+    expect(INITIAL_GENERATION_VALUES.visualStyle).toBe('商业棚拍')
     expect(INITIAL_GENERATION_VALUES.aspectRatio).toBe(recommended?.aspectRatio)
+  })
+})
+
+describe('getPlacementChangeDefaults', () => {
+  it('自由创作取推荐时长与画幅，外贸预设只取画幅', () => {
+    const recommended = findPublishPlacement(DEFAULT_PUBLISH_PLACEMENT)?.recommended
+    expect(getPlacementChangeDefaults('free', DEFAULT_PUBLISH_PLACEMENT)).toEqual(recommended)
+    expect(getPlacementChangeDefaults('trade', DEFAULT_PUBLISH_PLACEMENT)).toEqual({
+      aspectRatio: recommended?.aspectRatio,
+    })
   })
 })
 
 describe('buildGenerationFormData', () => {
   it('写入全部规格字段，空文案不发送', () => {
-    const form = buildGenerationFormData(
-      { ...INITIAL_GENERATION_VALUES, inputText: '  ' },
-      undefined,
-    )
+    const form = buildGenerationFormData({ ...FREE_VALUES, inputText: '  ' }, undefined)
     expect(form.has('inputText')).toBe(false)
-    expect(form.get('durationSec')).toBe(String(INITIAL_GENERATION_VALUES.durationSec))
+    expect(form.get('durationSec')).toBe(String(FREE_VALUES.durationSec))
     expect(form.get('placement')).toBe(DEFAULT_PUBLISH_PLACEMENT)
     expect(form.has('image')).toBe(false)
     expect(form.has('topicId')).toBe(false)
+    expect(form.has('enterpriseProfileId')).toBe(false)
+    expect(form.has('mode')).toBe(false)
+    expect(form.has('clipAudio')).toBe(false)
+    expect(form.has('captionsEnabled')).toBe(false)
+  })
+
+  it('自由创作：填写内容风格与画面风格时随表单发送，空白风格不发送', () => {
+    const form = buildGenerationFormData(
+      { ...FREE_VALUES, contentStyle: ' 痛点解决 ', visualStyle: '电影感' },
+      undefined,
+    )
+    expect(form.get('contentStyle')).toBe('痛点解决')
+    expect(form.get('visualStyle')).toBe('电影感')
+
+    const empty = buildGenerationFormData(
+      { ...FREE_VALUES, contentStyle: '  ', visualStyle: '' },
+      undefined,
+    )
+    expect(empty.has('contentStyle')).toBe(false)
+    expect(empty.has('visualStyle')).toBe(false)
+  })
+
+  it('自由创作从不发送外贸预设字段', () => {
+    const form = buildGenerationFormData(
+      { ...FREE_VALUES, targetBuyer: '工程商', coreMessage: '交期快' },
+      undefined,
+    )
+    for (const field of TRADE_ONLY_FIELDS) expect(form.has(field)).toBe(false)
+  })
+
+  it('外贸预设：发送预设字段与去除空白的目标采购商、核心信息，不发送内容风格', () => {
+    const form = buildGenerationFormData(
+      {
+        ...INITIAL_GENERATION_VALUES,
+        contentStyle: '痛点解决',
+        targetBuyer: ' 北美水处理工程承包商 ',
+        coreMessage: ' 316 不锈钢阀体 ',
+      },
+      undefined,
+    )
+    expect(form.get('presetId')).toBe(VideoTradePresetId.PRODUCT_OVERVIEW)
+    expect(form.get('contentDirection')).toBe('product')
+    expect(form.get('primaryFormat')).toBe(INITIAL_GENERATION_VALUES.primaryFormat)
+    expect(form.get('pace')).toBe(INITIAL_GENERATION_VALUES.pace)
+    expect(form.get('tone')).toBe(INITIAL_GENERATION_VALUES.tone)
+    expect(form.get('cameraMotion')).toBe(INITIAL_GENERATION_VALUES.cameraMotion)
+    expect(form.get('ctaId')).toBe(INITIAL_GENERATION_VALUES.ctaId)
+    expect(form.get('targetBuyer')).toBe('北美水处理工程承包商')
+    expect(form.get('coreMessage')).toBe('316 不锈钢阀体')
+    expect(form.get('visualStyle')).toBe('商业棚拍')
+    expect(form.has('contentStyle')).toBe(false)
+  })
+
+  it('外贸预设：空白目标采购商与核心信息不发送，缺失的选项按预设默认值补全', () => {
+    const form = buildGenerationFormData(
+      {
+        ...INITIAL_GENERATION_VALUES,
+        presetId: VideoTradePresetId.QUALITY_INSPECTION,
+        contentDirection: undefined,
+        primaryFormat: undefined,
+        ctaId: undefined,
+        targetBuyer: '  ',
+        coreMessage: '',
+      },
+      undefined,
+    )
+    expect(form.get('contentDirection')).toBe('company')
+    expect(form.get('primaryFormat')).toBe('brand_documentary')
+    expect(form.get('ctaId')).toBe('request_spec_sheet')
+    expect(form.has('targetBuyer')).toBe(false)
+    expect(form.has('coreMessage')).toBe(false)
+  })
+
+  it('两种模式都发送选择的企业画像', () => {
+    const enterpriseProfileId = '00000000-0000-4000-8000-000000000002'
+    for (const mode of ['trade', 'free'] as const) {
+      const form = buildGenerationFormData(
+        { ...INITIAL_GENERATION_VALUES, mode, enterpriseProfileId },
+        undefined,
+      )
+      expect(form.get('enterpriseProfileId')).toBe(enterpriseProfileId)
+    }
   })
 
   it('选择了行业时发送 topicId', () => {
     const topicId = '00000000-0000-4000-8000-000000000001'
-    const form = buildGenerationFormData({ ...INITIAL_GENERATION_VALUES, topicId }, undefined)
+    const form = buildGenerationFormData({ ...FREE_VALUES, topicId }, undefined)
     expect(form.get('topicId')).toBe(topicId)
   })
 
   it('附带去除空白的文案与图片文件', () => {
     const blob = new Blob(['x'], { type: 'image/jpeg' })
     const form = buildGenerationFormData(
-      { ...INITIAL_GENERATION_VALUES, inputText: ' 新品上市 ' },
+      { ...FREE_VALUES, inputText: ' 新品上市 ' },
       { blob, name: 'image.jpg' },
     )
     expect(form.get('inputText')).toBe('新品上市')

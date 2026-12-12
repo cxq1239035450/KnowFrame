@@ -80,7 +80,9 @@ describe('分数展示', () => {
 
   it('每个结论都有标签，维度说明可按 key 查找', () => {
     Object.values(ScorecardVerdict).forEach(v => expect(VERDICT_META[v].label).toBeTruthy())
-    expect(getDimensionDescription('video-script', 'hook')).toContain('3 秒')
+    expect(getDimensionDescription('video-script', 'script')).toContain('3 秒')
+    expect(getDimensionDescription('video-script', 'materials')).toContain('实拍')
+    expect(getDimensionDescription('video-script', 'camera')).toContain('景别')
     expect(getDimensionDescription('video-script', 'unknown')).toBeNull()
   })
 })

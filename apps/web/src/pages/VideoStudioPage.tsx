@@ -1,55 +1,50 @@
 /**
- * @file 视频生成与评分页
- * @description 组合视频工作室的五个标签页：生成（素材 → 脚本 → 视频）、打分、汇总、视频列表、发布与数据（成片发布到社媒投放位置后的记录与数据）；当前标签页与选中对象保存在 URL 参数中。
+ * @file 视频工作室页
+ * @description 工作室提供素材与脚本、成片列表、发布与数据。仅素材与脚本页展示当前任务的跨页流程。
  */
-import { Flex, Tabs, Typography } from 'antd'
+import { Tabs } from 'antd'
+import { useNavigate } from 'react-router'
+import { VideoWorkflowNav } from '@/features/video-studio/components/VideoWorkflowNav'
+import { videoWorkflowUrl } from '@/features/video-studio/video-workflow'
+import { PageHeader } from '@/components/PageHeader'
 import { useStudioTabRefresh } from '@/features/video-studio/api/video-studio.api'
 import { GenerateTab } from '@/features/video-studio/components/GenerateTab'
 import { PublicationTab } from '@/features/video-studio/components/PublicationTab'
-import { RateTab } from '@/features/video-studio/components/RateTab'
 import { RenderListTab } from '@/features/video-studio/components/RenderListTab'
-import { SummaryTab } from '@/features/video-studio/components/SummaryTab'
-import { parseStudioTab, useStudioParams } from '@/features/video-studio/hooks/useStudioParams'
+import {
+  parseStudioTab,
+  type StudioTab,
+  useStudioParams,
+} from '@/features/video-studio/hooks/useStudioParams'
 
 export function VideoStudioPage(): React.JSX.Element {
   const params = useStudioParams()
   const refreshTab = useStudioTabRefresh()
+  const navigate = useNavigate()
+
+  const switchTab = (tab: StudioTab): void => {
+    refreshTab(tab)
+    params.setTab(tab)
+  }
 
   const items = [
     {
       key: 'generate',
-      label: '生成',
+      label: '素材与脚本',
       children: (
         <GenerateTab
           generationId={params.generationId}
           onOpenGeneration={params.openGeneration}
-          onRate={params.rateRender}
+          onNewGeneration={params.closeGeneration}
           onViewPublications={params.showPublications}
+          onProduce={id => void navigate(videoWorkflowUrl('clips', id))}
         />
-      ),
-    },
-    {
-      key: 'rate',
-      label: '打分',
-      children: <RateTab renderId={params.renderId} onSelectRender={params.selectRender} />,
-    },
-    {
-      key: 'summary',
-      label: '汇总',
-      children: (
-        <SummaryTab renderId={params.summaryRenderId} onRenderChange={params.setSummaryRender} />
       ),
     },
     {
       key: 'videos',
-      label: '视频列表',
-      children: (
-        <RenderListTab
-          onRate={params.rateRender}
-          onSummary={params.showSummary}
-          onViewPublications={params.showPublications}
-        />
-      ),
+      label: '成片列表',
+      children: <RenderListTab onViewPublications={params.showPublications} />,
     },
     {
       key: 'publish',
@@ -65,23 +60,21 @@ export function VideoStudioPage(): React.JSX.Element {
   ]
 
   return (
-    <Flex vertical gap={8}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        视频生成与评分
-      </Typography.Title>
-      <Typography.Text type="secondary">
-        生成：文案/图片 → 参考知识库写脚本与提示词（bot 校验评分）→ 渲染视频。打分：5
-        项分别打分，不计算总分；汇总按视频和评分时间统计。发布：选择投放位置发布成片，在“发布与数据”查看播放与互动。
-      </Typography.Text>
-      <Tabs
-        activeKey={params.tab}
-        items={items}
-        onChange={key => {
-          const tab = parseStudioTab(key)
-          refreshTab(tab)
-          params.setTab(tab)
-        }}
+    <>
+      <PageHeader
+        title="视频工作室"
+        description={
+          params.tab === 'generate'
+            ? '提交文案或图片生成脚本，按 Bot 建议修改后进入镜头制作。'
+            : '预览和发布成片，跟踪各平台的播放与互动。'
+        }
+        extra={
+          params.tab === 'generate' ? (
+            <VideoWorkflowNav current="script" generationId={params.generationId} />
+          ) : undefined
+        }
       />
-    </Flex>
+      <Tabs activeKey={params.tab} items={items} onChange={key => switchTab(parseStudioTab(key))} />
+    </>
   )
 }

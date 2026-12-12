@@ -1,12 +1,9 @@
 /**
- * @file 创作依据、参考资料与 bot 校验
- * @description 在脚本面板中展示 Agent 给出的创作依据（开场钩子模式、创作思路、借鉴的资料编号）、写脚本时参考的行业版位画像 [P1]、爆款规律 [T1] 与知识库资料 [K1]…（标题、版本、来源链接），以及 bot 对脚本的评分表，可重新校验；校验进行中由生成任务的轮询刷新。
+ * @file 脚本创作依据
+ * @description 按需展开脚本创作思路、画像、爆款规律和知识库引用，保留来源与版本。
  */
 import type { VideoGeneration } from '@knowframe/shared'
-import { App, Card, Flex, Tag, Tooltip, Typography } from 'antd'
-import { ScorecardCard } from '@/components/ScorecardCard'
-import { getErrorMessage } from '@/lib/request'
-import { useRetryScriptReview } from '../api/video-studio.api'
+import { Collapse, Flex, Tag, Tooltip, Typography } from 'antd'
 import {
   type CreativeRefKind,
   type CreativeRefView,
@@ -98,34 +95,23 @@ export function ScriptKnowledgePanel({
 }: {
   generation: VideoGeneration
 }): React.JSX.Element {
-  const { message } = App.useApp()
-  const retry = useRetryScriptReview()
   const sourceCount = listReferencedSources(generation).length
 
-  const handleRetry = async (): Promise<void> => {
-    try {
-      await retry.mutateAsync(generation.id)
-      message.success('已重新提交 bot 校验')
-    } catch (error) {
-      message.error(`提交失败：${getErrorMessage(error)}`)
-    }
-  }
-
   return (
-    <Flex vertical gap={12}>
-      <Card size="small" title="创作依据">
-        <Flex vertical gap={12}>
-          <CreativeBasis generation={generation} />
-          <Typography.Text strong>参考资料（{sourceCount}）</Typography.Text>
-          <SourceList generation={generation} />
-        </Flex>
-      </Card>
-      <ScorecardCard
-        review={generation.scriptReview}
-        subject="video-script"
-        retrying={retry.isPending}
-        onRetry={generation.running ? undefined : () => void handleRetry()}
-      />
-    </Flex>
+    <Collapse
+      size="small"
+      items={[
+        {
+          key: 'basis',
+          label: `创作依据与参考资料（${sourceCount}）`,
+          children: (
+            <Flex vertical gap={12}>
+              <CreativeBasis generation={generation} />
+              <SourceList generation={generation} />
+            </Flex>
+          ),
+        },
+      ]}
+    />
   )
 }

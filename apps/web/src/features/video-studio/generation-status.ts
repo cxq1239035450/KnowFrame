@@ -21,6 +21,8 @@ export const GENERATION_STATUS_META: Record<VideoGenerationStatus, StatusBadge> 
   [VideoGenerationStatus.PENDING]: { label: '排队中', color: 'processing' },
   [VideoGenerationStatus.SCRIPTING]: { label: '生成脚本中', color: 'processing' },
   [VideoGenerationStatus.SCRIPTED]: { label: '脚本已生成', color: 'blue' },
+  [VideoGenerationStatus.CLIPS_READY]: { label: '待剪辑', color: 'cyan' },
+  [VideoGenerationStatus.COMPOSING]: { label: '合成中', color: 'processing' },
   [VideoGenerationStatus.RENDERING]: { label: '生成视频中', color: 'processing' },
   [VideoGenerationStatus.RENDERED]: { label: '视频已生成', color: 'success' },
   [VideoGenerationStatus.FAILED]: { label: '失败', color: 'error' },
@@ -73,7 +75,7 @@ export function getGenerationActions(generation: VideoGeneration): GenerationAct
     editable,
     disabled: generation.running,
     rescriptLabel: editable ? '重新生成脚本' : '重试生成脚本',
-    renderLabel: generation.renderId ? '重新生成视频' : '生成视频',
+    renderLabel: generation.renderId || generation.edit ? '重新生成镜头素材' : '生成镜头素材',
   }
 }
 
@@ -92,15 +94,17 @@ export function getProgressText(
 ): string | null {
   const rendering = generation.status === VideoGenerationStatus.RENDERING
   if (generation.running) {
+    if (generation.status === VideoGenerationStatus.COMPOSING)
+      return `正在合成视频，已等待 ${waitedSec} 秒…`
     if (rendering) {
-      const engine = resolveEngineLabel(generation.renderEngine, meta?.renderEngine)
-      return `正在${engine ? `用 ${engine} ` : ''}生成视频，已等待 ${waitedSec} 秒…`
+      const engine = resolveEngineLabel(generation.renderEngine, meta?.clipEngine ?? undefined)
+      return `正在${engine ? `用 ${engine} ` : ''}生成镜头，已等待 ${waitedSec} 秒…`
     }
     const engine = resolveEngineLabel(generation.scriptEngine, meta?.scriptEngine)
     return `正在${engine ? `调用 ${engine} ` : ''}生成脚本与提示词，已等待 ${waitedSec} 秒…`
   }
   if (generation.interrupted) {
-    return `任务已中断，可重新提交：上次的${rendering ? '视频生成' : '脚本生成'}没有完成（例如服务重启）。`
+    return `任务已中断，可重新提交：上次的${generation.status === VideoGenerationStatus.COMPOSING ? '视频合成' : rendering ? '视频生成' : '脚本生成'}没有完成（例如服务重启）。`
   }
   return null
 }
@@ -114,22 +118,13 @@ export function getFailureText(generation: VideoGeneration): string | null {
     return null
   }
   const stage =
-    generation.failedStage === VideoGenerationStage.VIDEO ? '视频生成失败：' : '脚本生成失败：'
+    generation.failedStage === VideoGenerationStage.COMPOSE
+      ? '视频合成失败：'
+      : generation.failedStage === VideoGenerationStage.VIDEO
+        ? '视频生成失败：'
+        : '脚本生成失败：'
   const hint = TRANSIENT_SCRIPT_ERROR.test(generation.error)
     ? '（这是 agy CLI 在 Windows 上的已知偶发问题，与素材无关；稍等片刻后点“重试生成脚本”即可。）'
     : ''
   return `${stage}${generation.error}${hint}`
-}
-
-/** 素材摘要：文案 / 图片来源与文案前 60 字 */
-export function describeGenerationSource(
-  generation: Pick<VideoGeneration, 'inputText' | 'imageUrl'>,
-): string {
-  const sources = [generation.inputText ? '文案' : null, generation.imageUrl ? '图片' : null]
-    .filter(Boolean)
-    .join(' + ')
-  if (!generation.inputText) return `素材：${sources || '无'}`
-  const text = generation.inputText
-  const snippet = text.length > 60 ? `${text.slice(0, 60)}…` : text
-  return `素材：${sources} · “${snippet}”`
 }

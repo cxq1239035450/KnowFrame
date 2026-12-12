@@ -1,6 +1,6 @@
 /**
- * @file 分段字幕与渲染请求
- * @description 维护脚本面板中可编辑的分段：时间轴首尾相接、最后一段固定到视频结尾；把编辑后的脚本转换为渲染请求与重新生成脚本请求。纯函数，便于单测。
+ * @file 镜头规划与生成请求
+ * @description 维护分镜连续性并构造镜头和脚本请求。保留脚本提供的字幕初稿供剪辑页使用。
  */
 import {
   type RegenerateVideoScriptRequest,

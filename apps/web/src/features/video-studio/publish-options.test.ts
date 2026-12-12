@@ -39,6 +39,9 @@ describe('getPlacementDefaults / getPlacementTips', () => {
     expect(tips?.tips).toHaveLength(3)
     expect(tips?.verifiedAt).toBe(PUBLISH_PROFILES_VERIFIED_AT)
     expect(getPlacementTips('nope')).toBeUndefined()
+    expect(getPlacementTips('tiktok-feed', true)?.recommendation).toContain(
+      '时长已按外贸预设建议填写',
+    )
   })
 })
 

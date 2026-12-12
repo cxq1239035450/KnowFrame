@@ -5,7 +5,6 @@
 import { type VideoGeneration, VideoGenerationStatus } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
-  describeGenerationSource,
   GENERATION_STATUS_META,
   getFailureText,
   getGenerationActions,
@@ -28,7 +27,11 @@ const BASE: VideoGeneration = {
   placement: 'tiktok-feed',
   market: 'global',
   outputLanguage: 'en',
+  contentStyle: null,
+  visualStyle: null,
   topicId: null,
+  enterpriseProfileId: null,
+  trade: null,
   title: '标题',
   imageDescription: null,
   script: '脚本',
@@ -52,6 +55,11 @@ const BASE: VideoGeneration = {
   },
   renderId: null,
   videoUrl: null,
+  productViewsConfirmed: false,
+  clipAudio: false,
+  captionsEnabled: true,
+  clipSplitMode: 'per_shot',
+  clipGuideMode: 'reference',
   attempt: 1,
   autoRevisionCount: 0,
   running: false,
@@ -86,9 +94,13 @@ describe('getGenerationBadge', () => {
 })
 
 describe('getGenerationActions', () => {
-  it('有脚本时可编辑，已有成片时按钮改为重新生成视频', () => {
+  it('有脚本时可编辑，已有成片时按钮改为重新生成镜头素材', () => {
     const actions = getGenerationActions(make({ renderId: BASE.id }))
-    expect(actions).toMatchObject({ visible: true, editable: true, renderLabel: '重新生成视频' })
+    expect(actions).toMatchObject({
+      visible: true,
+      editable: true,
+      renderLabel: '重新生成镜头素材',
+    })
   })
 
   it('脚本失败时只能重试生成脚本', () => {
@@ -112,8 +124,18 @@ describe('getProgressText / getFailureText', () => {
       '正在调用 Antigravity CLI 生成脚本与提示词，已等待 12 秒…',
     )
     expect(getProgressText(make({ status: 'rendering', running: true }), META, 3)).toBe(
-      '正在用 本地模拟 生成视频，已等待 3 秒…',
+      '正在生成镜头，已等待 3 秒…',
     )
+  })
+
+  it('已有素材与合成中的状态独立于生成镜头', () => {
+    expect(getGenerationBadge(make({ status: 'clips_ready' })).label).toBe('待剪辑')
+    expect(getProgressText(make({ status: 'composing', running: true }), META, 2)).toContain(
+      '合成视频',
+    )
+    expect(
+      getFailureText(make({ status: 'failed', failedStage: 'compose', error: '素材丢失' })),
+    ).toContain('视频合成失败')
   })
 
   it('中断时提示可以重新提交', () => {
@@ -155,15 +177,5 @@ describe('isScriptReviewActive / shouldPollGeneration', () => {
     expect(
       shouldPollGeneration(make({ status: 'rendering', running: true, scriptReview: completed })),
     ).toBe(true)
-  })
-})
-
-describe('describeGenerationSource', () => {
-  it('截断过长文案', () => {
-    const text = 'a'.repeat(70)
-    expect(describeGenerationSource({ inputText: text, imageUrl: '/x' })).toBe(
-      `素材：文案 + 图片 · “${'a'.repeat(60)}…”`,
-    )
-    expect(describeGenerationSource({ inputText: null, imageUrl: '/x' })).toBe('素材：图片')
   })
 })

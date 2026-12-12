@@ -1,0 +1,231 @@
+/* 视频制作共用的步骤导航、表单布局、参考图与字幕校对区。 */
+.video-workflow {
+  max-width: 100%;
+  color: #52617a;
+}
+
+.video-workflow ol,
+.video-workflow li,
+.video-step,
+.video-step-number {
+  display: flex;
+  align-items: center;
+}
+.video-workflow ol {
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.video-workflow li > .anticon {
+  font-size: 10px;
+  color: #8594ab;
+  margin-inline: 4px;
+}
+.video-step {
+  gap: 7px;
+  padding: 7px 9px;
+  color: inherit;
+  border-radius: 7px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+.video-step-number {
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  border: 1px solid #ccd6e5;
+  border-radius: 50%;
+  background: white;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+.video-step[aria-current] {
+  color: #164bbf;
+  font-weight: 600;
+}
+.video-step[aria-current] .video-step-number {
+  background: #255ee8;
+  border-color: #255ee8;
+  color: white;
+}
+a.video-step:hover,
+a.video-step:focus-visible {
+  background: #eaf1ff;
+  color: #164bbf;
+}
+
+.video-task-picker {
+  margin-bottom: 16px;
+}
+
+.video-brief-start {
+  scroll-margin-top: 12px;
+}
+.video-brief-grid,
+.video-sheet-grid,
+.video-script-grid,
+.video-edit-grid,
+.video-mix-controls {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.video-brief-grid,
+.video-edit-grid,
+.video-mix-controls {
+  align-items: start;
+}
+.video-brief-grid > *,
+.video-script-grid > *,
+.video-edit-grid > *,
+.video-sheet-grid > * {
+  min-width: 0;
+}
+.video-brief-form .ant-form-item,
+.video-generation-editor .ant-form-item {
+  margin-bottom: 16px;
+}
+.video-brief-form .ant-form-item-extra {
+  font-size: 12px;
+  padding-top: 4px;
+}
+.video-brief-form .ant-radio-button-wrapper {
+  padding-inline: 10px;
+}
+.video-brief-form .ant-card-body > :last-child,
+.video-brief-form .ant-card-body > .ant-row:last-child .ant-form-item {
+  margin-bottom: 0 !important;
+}
+.video-brief-form .ant-form-item-label > label {
+  height: auto;
+  white-space: normal;
+}
+.video-submit-bar {
+  position: sticky;
+  z-index: 4;
+  bottom: 0;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid #e3e8f0;
+  background: white;
+  border-radius: 10px;
+  box-shadow: 0 -4px 16px #23385608;
+}
+.video-generation-editor .video-submit-bar {
+  position: static;
+  justify-content: flex-end;
+}
+.video-generation-editor #production-review {
+  scroll-margin-top: 72px;
+}
+.video-version-list,
+.video-cue-list {
+  min-height: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.video-cue-list {
+  max-height: clamp(260px, 52dvh, 630px);
+}
+.video-caption-ruler {
+  font-size: 12px;
+  color: #52617a;
+  font-variant-numeric: tabular-nums;
+}
+.video-caption-bars {
+  position: relative;
+  flex: 1;
+  height: 30px;
+  border-radius: 5px;
+  background: #eef2f8;
+}
+.video-caption-bars button {
+  position: absolute;
+  inset-block: 0;
+  box-sizing: border-box;
+  border: 1px solid white;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #dce8ff;
+  color: #174cba;
+  cursor: pointer;
+  font: inherit;
+}
+.video-caption-bars button:hover,
+.video-caption-bars button:focus-visible {
+  background: #255ee8;
+  color: white;
+}
+.video-cue {
+  padding: 10px;
+  border: 1px solid #e3e8f0;
+  border-radius: 8px;
+}
+.video-cue:focus-within {
+  background: #f6f9ff;
+  border-color: #9ebafa;
+}
+.video-cue .ant-input-number {
+  font-variant-numeric: tabular-nums;
+}
+.video-cue .ant-input-number-suffix {
+  color: #64758d;
+}
+@media (max-width: 1199px) {
+  .video-sheet-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1099px) {
+  .video-brief-grid,
+  .video-edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .video-script-grid,
+  .video-mix-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .video-script-grid {
+    gap: 0;
+  }
+  .video-submit-bar {
+    position: static;
+    padding: 12px;
+  }
+  .video-submit-bar > .ant-btn {
+    flex: auto;
+  }
+  .video-task-picker > .ant-btn {
+    margin-inline-start: 0 !important;
+  }
+  .video-cue {
+    padding: 8px;
+  }
+}
+@media (max-width: 480px) {
+  .video-workflow li > .anticon {
+    margin-inline: 2px;
+    font-size: 8px;
+  }
+  .video-step {
+    padding-inline: 3px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .video-step-number {
+    width: 18px;
+    height: 18px;
+  }
+  .video-brief-form .ant-radio-button-wrapper {
+    padding-inline: 7px;
+  }
+}

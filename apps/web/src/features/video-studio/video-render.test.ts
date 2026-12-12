@@ -9,7 +9,6 @@ import {
   formatResolution,
   RENDER_SOURCE_META,
   renderDisplayName,
-  renderOptionLabel,
   validateVideoFile,
 } from './video-render'
 
@@ -18,7 +17,7 @@ const ID = '1234abcd-0000-4000-8000-000000000001'
 describe('renderDisplayName', () => {
   it('没有标题时用 id 前缀', () => {
     expect(renderDisplayName({ id: ID, title: null })).toBe('未命名视频 1234abcd')
-    expect(renderOptionLabel({ id: ID, title: '新品', ratingCount: 2 })).toBe('新品（已评 2 次）')
+    expect(renderDisplayName({ id: ID, title: ' 新品 ' })).toBe('新品')
   })
 
   it('每种来源都有标签', () => {

@@ -19,12 +19,6 @@ export function renderDisplayName(render: Pick<VideoRender, 'id' | 'title'>): st
   return render.title?.trim() || `未命名视频 ${render.id.slice(0, 8)}`
 }
 
-export function renderOptionLabel(
-  render: Pick<VideoRender, 'id' | 'title' | 'ratingCount'>,
-): string {
-  return `${renderDisplayName(render)}（已评 ${render.ratingCount} 次）`
-}
-
 export function formatResolution(width: number | null, height: number | null): string {
   return width && height ? `${width}×${height}` : '-'
 }

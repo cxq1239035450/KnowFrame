@@ -1,6 +1,6 @@
 /**
  * @file 分段字幕与渲染请求测试
- * @description 覆盖分段时间轴推导、增删分段、校验，以及渲染与重新生成脚本请求的构造。
+ * @description 覆盖分段时间轴推导、分段与草稿的互转、增删分段、校验，以及渲染与重新生成脚本请求的构造。
  */
 import { VIDEO_MAX_SHOTS } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
@@ -27,6 +27,19 @@ describe('chainShots', () => {
       { startSec: 0, endSec: 3, caption: 'a', visual: 'x' },
       { startSec: 3, endSec: 10, caption: 'b', visual: 'y' },
     ])
+  })
+
+  it('分段转为草稿时只保留结束时间、字幕与画面，再推导回分段', () => {
+    const shots = [
+      { startSec: 0, endSec: 4, caption: 'a', visual: 'x' },
+      { startSec: 4, endSec: 10, caption: 'b', visual: 'y' },
+    ]
+    const drafts = toShotDrafts(shots, 10)
+    expect(drafts).toEqual([
+      { endSec: 4, caption: 'a', visual: 'x' },
+      { endSec: 10, caption: 'b', visual: 'y' },
+    ])
+    expect(chainShots(drafts, 10)).toEqual(shots)
   })
 
   it('没有分段时补一段覆盖整条视频', () => {

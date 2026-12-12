@@ -1,14 +1,9 @@
 /**
- * @file 分段字幕编辑表
- * @description 编辑脚本的分段：每段的结束时间、字幕与画面描述；开始时间由上一段推导，最后一段固定到视频结尾，分段数有上限。
+ * @file 镜头规划表
+ * @description 调整画面与镜头边界，用于生成素材。起点由上一段推导，最后一段固定到视频结尾。
  */
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
-import {
-  VIDEO_MAX_CAPTION,
-  VIDEO_MAX_SHOT_VISUAL,
-  VIDEO_MAX_SHOTS,
-  type VideoShot,
-} from '@knowframe/shared'
+import { VIDEO_MAX_SHOT_VISUAL, VIDEO_MAX_SHOTS, type VideoShot } from '@knowframe/shared'
 import { Button, Flex, Input, InputNumber, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { addShot, chainShots, formatSec, removeShot, type ShotDraft, updateShot } from '../shots'
@@ -57,26 +52,14 @@ export function ShotTable({
       ),
     },
     {
-      title: '字幕',
-      dataIndex: 'caption',
-      render: (caption: string, row) => (
-        <Input
-          size="small"
-          value={caption}
-          maxLength={VIDEO_MAX_CAPTION}
-          disabled={disabled}
-          onChange={event => patch(row.index, { caption: event.target.value })}
-        />
-      ),
-    },
-    {
-      title: '画面',
+      title: '画面与运镜',
       dataIndex: 'visual',
       render: (visual: string, row) => (
         <Input.TextArea
           size="small"
           autoSize={{ minRows: 1, maxRows: 4 }}
           value={visual}
+          placeholder="主体、景别和镜头运动，例如从全景缓慢推近铭牌"
           maxLength={VIDEO_MAX_SHOT_VISUAL}
           disabled={disabled}
           onChange={event => patch(row.index, { visual: event.target.value })}
@@ -103,7 +86,14 @@ export function ShotTable({
 
   return (
     <Flex vertical gap={8}>
-      <Table rowKey="index" size="small" columns={columns} dataSource={rows} pagination={false} />
+      <Table
+        scroll={{ x: 480 }}
+        rowKey="index"
+        size="small"
+        columns={columns}
+        dataSource={rows}
+        pagination={false}
+      />
       <div>
         <Button
           size="small"

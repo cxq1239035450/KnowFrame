@@ -1,6 +1,6 @@
 /**
  * @file 发布记录展示与表单测试
- * @description 验证状态标签（含已中断）、可否重新发布、投放位置展示名、百分比格式、发布对话框的投放位置可选状态、提交请求构造与校验、提交结果提示、轮询判断，以及趋势图的指标取值与坐标计算。
+ * @description 验证状态标签（含已中断）、可否重新发布、投放位置展示名、百分比格式、发布对话框的投放位置可选状态、提交请求构造与校验、提交结果提示、轮询判断、成片列表的发布状态汇总，以及趋势图的指标取值与坐标计算。
  */
 import type { VideoPublication, VideoPublicationMetricPoint } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
@@ -15,6 +15,7 @@ import {
   placementLabel,
   publicationStatusBadge,
   shouldPollPublications,
+  summarizeRenderPublications,
   toSvgPath,
 } from './video-publication'
 
@@ -187,5 +188,27 @@ describe('趋势图', () => {
       { x: 60, y: 50, value: 0, capturedAt: '2026-01-01T00:00:00.000Z' },
     ])
     expect(buildChartPoints([], 'views', box)).toEqual([])
+  })
+})
+
+describe('summarizeRenderPublications', () => {
+  it('没有记录时为未发布，有在发布的优先显示发布中', () => {
+    expect(summarizeRenderPublications([]).label).toBe('未发布')
+    expect(
+      summarizeRenderPublications([make({}), make({ status: 'publishing', running: true })]).label,
+    ).toBe('发布中')
+  })
+
+  it('按已发布的投放位置计数，全部失败或中断时为发布失败', () => {
+    expect(summarizeRenderPublications([make({}), make({ status: 'failed' }), make({})])).toEqual({
+      label: '已发布 2 处',
+      color: 'success',
+    })
+    expect(
+      summarizeRenderPublications([
+        make({ status: 'failed' }),
+        make({ status: 'publishing', interrupted: true }),
+      ]).label,
+    ).toBe('发布失败')
   })
 })

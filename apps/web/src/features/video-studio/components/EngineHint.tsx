@@ -1,22 +1,25 @@
 /**
- * @file 生成引擎说明
- * @description 展示后端当前配置的脚本引擎与渲染引擎，提示生成大致耗时；渲染方式由后端配置决定，页面不可切换。
+ * @file 生成耗时说明
+ * @description 说明脚本生成耗时与服务端配置的脚本引擎。
  */
-import { Typography } from 'antd'
+import { InfoCircleOutlined } from '@ant-design/icons'
+import { Tooltip, Typography } from 'antd'
 import { getErrorMessage } from '@/lib/request'
 import { useVideoStudioMeta } from '../api/video-studio.api'
 
 export function EngineHint(): React.JSX.Element {
-  const { data, isLoading, error } = useVideoStudioMeta()
-  let content: string
-  if (isLoading) content = '正在读取生成引擎信息…'
-  else if (error || !data) content = `读取生成引擎信息失败：${getErrorMessage(error)}`
-  else {
-    content = `脚本与提示词由 ${data.scriptEngine.label} 生成，通常需要 30–90 秒；视频渲染方式：${data.renderEngine.label}（由服务端配置）。`
-  }
+  const { data, error } = useVideoStudioMeta()
+  const engines = data
+    ? `脚本与提示词：${data.scriptEngine.label}（由服务端配置）`
+    : `读取生成引擎信息失败：${getErrorMessage(error)}`
   return (
-    <Typography.Paragraph type={error ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
-      {content}
+    <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: 0 }}>
+      生成脚本通常需要 30–90 秒。
+      {(data || error) && (
+        <Tooltip title={engines}>
+          <InfoCircleOutlined aria-label="生成引擎" tabIndex={0} style={{ marginInlineStart: 4 }} />
+        </Tooltip>
+      )}
     </Typography.Paragraph>
   )
 }

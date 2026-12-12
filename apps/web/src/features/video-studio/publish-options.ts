@@ -93,12 +93,18 @@ export function getPlacementDefaults(
   return placement?.recommended
 }
 
-export function getPlacementTips(placementId: string | undefined): PlacementTips | undefined {
+/** durationFromPreset 为 true 时时长按外贸预设建议填写，只有画幅取模块推荐 */
+export function getPlacementTips(
+  placementId: string | undefined,
+  durationFromPreset = false,
+): PlacementTips | undefined {
   const placement = placementId ? findPublishPlacement(placementId) : undefined
   if (!placement) return undefined
   const { durationSec, aspectRatio } = placement.recommended
   return {
-    recommendation: `已按该模块推荐填入 ${durationSec} 秒 · ${aspectRatio}，可手动修改`,
+    recommendation: durationFromPreset
+      ? `已按该模块推荐填入画幅 ${aspectRatio}；该模块推荐 ${durationSec} 秒，时长已按外贸预设建议填写，可手动修改`
+      : `已按该模块推荐填入 ${durationSec} 秒 · ${aspectRatio}，可手动修改`,
     officialSpec: placement.officialSpec,
     tips: [placement.habits.hook, placement.habits.safeZone, placement.habits.audio],
     verifiedAt: PUBLISH_PROFILES_VERIFIED_AT,

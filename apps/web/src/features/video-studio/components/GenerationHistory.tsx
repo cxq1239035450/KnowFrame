@@ -1,10 +1,10 @@
 /**
  * @file 生成记录
- * @description 分页展示生成任务（最新在前），可打开到脚本面板或对已出片的任务打分；有执行中的任务时自动刷新。
+ * @description 分页展示生成任务，可打开脚本面板查看任务与成片。有执行中的任务时自动刷新。
  */
 import { ReloadOutlined } from '@ant-design/icons'
 import type { VideoGeneration } from '@knowframe/shared'
-import { Alert, Button, Card, Flex, Image, Space, Table, Typography } from 'antd'
+import { Alert, Button, Card, Flex, Image, Table, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState } from 'react'
 import { formatDateTime } from '@/lib/format'
@@ -18,13 +18,11 @@ const PAGE_SIZE = 10
 interface GenerationHistoryProps {
   selectedId: string | undefined
   onOpen: (id: string) => void
-  onRate: (renderId: string) => void
 }
 
 export function GenerationHistory({
   selectedId,
   onOpen,
-  onRate,
 }: GenerationHistoryProps): React.JSX.Element {
   const [page, setPage] = useState(1)
   const { data, isFetching, error, refetch } = useVideoGenerations({ page, pageSize: PAGE_SIZE })
@@ -82,18 +80,12 @@ export function GenerationHistory({
     {
       title: '操作',
       key: 'action',
-      width: 120,
+      fixed: 'end',
+      width: 72,
       render: (_, item) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => onOpen(item.id)}>
-            打开
-          </Button>
-          {item.renderId && (
-            <Button type="link" size="small" onClick={() => item.renderId && onRate(item.renderId)}>
-              打分
-            </Button>
-          )}
-        </Space>
+        <Button type="link" size="small" onClick={() => onOpen(item.id)}>
+          打开
+        </Button>
       ),
     },
   ]
@@ -118,6 +110,7 @@ export function GenerationHistory({
       )}
       <Table
         rowKey="id"
+        scroll={{ x: 1020 }}
         size="small"
         columns={columns}
         dataSource={data?.items}
