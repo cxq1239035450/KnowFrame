@@ -1,12 +1,12 @@
 /**
  * @file 首页运营概况
- * @description 情报指标展示累计数量和对应的近七日新增走势，其余指标保持紧凑排列，均可跳转到来源功能。
+ * @description 情报指标展示累计数量和对应的近七日新增走势，其余指标保持紧凑排列，均可跳转到来源功能的对应子视图。
  */
 import type { DashboardMetric, DashboardTrend } from '@knowframe/shared'
 import { Tooltip } from 'antd'
 import { useNavigate } from 'react-router'
 import { formatCompactNumber } from '@/lib/format'
-import { groupDashboardMetrics, sectionPath } from '../home'
+import { dashboardLink, groupDashboardMetrics } from '../home'
 
 interface MetricListProps {
   metrics: readonly DashboardMetric[]
@@ -51,7 +51,7 @@ export function MetricList({ metrics, trends }: MetricListProps): React.JSX.Elem
             type="button"
             className="home-metric home-metric-highlight"
             data-key={metric.key}
-            onClick={() => navigate(sectionPath(metric.section))}
+            onClick={() => navigate(dashboardLink(metric))}
           >
             <span>{metric.label}</span>
             <strong>{formatCompactNumber(metric.value)}</strong>
@@ -65,7 +65,7 @@ export function MetricList({ metrics, trends }: MetricListProps): React.JSX.Elem
           <button
             type="button"
             className="home-metric"
-            onClick={() => navigate(sectionPath(metric.section))}
+            onClick={() => navigate(dashboardLink(metric))}
           >
             <span>{metric.label}</span>
             <strong>{formatCompactNumber(metric.value)}</strong>

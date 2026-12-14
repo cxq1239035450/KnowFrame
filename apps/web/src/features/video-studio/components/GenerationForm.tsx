@@ -1,190 +1,222 @@
 /**
- * @file 生成素材表单
- * @description 并排组织文案、图片、企业信息与风格、投放设置。外贸与自由模式沿用同一提交表单和参数联动。
+ * @file 视频脚本创作表单
+ * @description 使用当前企业的文案或图片创建任务，提供分场景示例、草稿恢复和可覆盖的推荐值；可由父级传入一次性的预填文案（如视频分析摘要）。提交成功后由父级打开脚本详情。
  */
-import { VIDEO_MAX_INPUT_TEXT, type VideoGeneration } from '@knowframe/shared'
-import { App, Button, Card, Col, Flex, Form, Input, Row, Segmented, Select } from 'antd'
+import { ArrowRightOutlined, DeleteOutlined, FormOutlined } from '@ant-design/icons'
+import {
+  VIDEO_MAX_INPUT_TEXT,
+  VideoContentDirection,
+  type VideoGeneration,
+} from '@knowframe/shared'
+import {
+  Alert,
+  Button,
+  Card,
+  Flex,
+  Form,
+  Input,
+  Popconfirm,
+  Select,
+  Tooltip,
+  Typography,
+} from 'antd'
+import { useEffect, useRef } from 'react'
 import { WorkspaceProfileField } from '@/components/WorkspaceProfileField'
-import { useWorkspaceReady } from '@/lib/workspace-context'
-import { getErrorMessage } from '@/lib/request'
-import { useCreateVideoGeneration, useIndustryTopics } from '../api/video-studio.api'
-import {
-  buildGenerationFormData,
-  type GenerationFormValues,
-  getPlacementChangeDefaults,
-  getTopicDefaults,
-  INITIAL_GENERATION_VALUES,
-} from '../generation-form'
-import { usePreparedImage } from '../hooks/usePreparedImage'
-import {
-  ASPECT_RATIO_OPTIONS,
-  buildDurationOptions,
-  getPlacementTips,
-  LANGUAGE_OPTIONS,
-  MARKET_OPTIONS,
-  PLACEMENT_OPTION_GROUPS,
-} from '../publish-options'
-import {
-  GENERATION_MODE_OPTIONS,
-  type GenerationMode,
-  getTradeSelectionPatch,
-} from '../trade-preset-form'
+import { useGenerationBrief } from '../hooks/useGenerationBrief'
+import { BriefSettings } from './BriefSettings'
 import { EngineHint } from './EngineHint'
-import { GenerationStyleFields } from './GenerationStyleFields'
 import { ImagePicker } from './ImagePicker'
-import { PlacementTipsAlert } from './PlacementTipsAlert'
-import { TradeOptionFields } from './TradeOptionFields'
-import { TradeModeFields } from './TradeModeFields'
+import '../video-brief.css'
+
+function exampleFor(free: boolean, company: boolean): string {
+  if (free)
+    return '用近景演示如何整理杂乱的办公桌。先展示桌面上缠绕的线材，再分步展示分类、固定和收纳，最后对比整理前后的效果。'
+  if (company)
+    return '向海外采购商介绍阀门的装配和检验过程。用工厂实拍展示装配工序、检验方法和包装，标出需要补拍的镜头，不虚构产能或认证。'
+  return '向海外采购商介绍不锈钢球阀。先展示整体外观，用近景突出手柄和连接处，再演示开关动作，最后邀请客户索取规格表。'
+}
+
+interface GenerationFormProps {
+  onCreated: (generation: VideoGeneration) => void
+  /** 预填到创作文案的内容，同一段文字只填一次，填入后调用 onSeeded */
+  seedText?: string
+  onSeeded?: () => void
+}
 
 export function GenerationForm({
   onCreated,
-}: {
-  onCreated: (generation: VideoGeneration) => void
-}): React.JSX.Element {
-  const [form] = Form.useForm<GenerationFormValues>()
-  const placement = Form.useWatch('placement', form) ?? INITIAL_GENERATION_VALUES.placement
-  const durationSec = Form.useWatch('durationSec', form)
-  const mode = Form.useWatch('mode', form) ?? INITIAL_GENERATION_VALUES.mode
-  const { message } = App.useApp()
-  const ready = useWorkspaceReady()
-  const image = usePreparedImage()
-  const createGeneration = useCreateVideoGeneration()
-  const topics = useIndustryTopics()
-  const tips = getPlacementTips(placement, mode === 'trade')
+  seedText,
+  onSeeded,
+}: GenerationFormProps): React.JSX.Element {
+  const brief = useGenerationBrief(onCreated)
+  const { form, mode, topics, image, pending } = brief
+  const seeded = useRef<string>(undefined)
+  useEffect(() => {
+    if (!seedText || seeded.current === seedText) return
+    seeded.current = seedText
+    form.setFieldValue('inputText', seedText)
+    brief.change({ inputText: seedText })
+    onSeeded?.()
+  }, [seedText, form, brief, onSeeded])
+  const inputText = Form.useWatch<string>('inputText', form)
+  const direction = Form.useWatch<VideoContentDirection>('contentDirection', form)
+  const topicId = Form.useWatch<string>('topicId', form)
+  const staleTopic =
+    topicId && topics.data && !topics.data.items.some(topic => topic.id === topicId)
   const topicOptions = (topics.data?.items ?? []).map(topic => ({
     value: topic.id,
     label: topic.enabled ? topic.name : `${topic.name}（已停用）`,
   }))
-
-  const handleValuesChange = (changed: Partial<GenerationFormValues>): void => {
-    if (changed.topicId) {
-      const topic = topics.data?.items.find(item => item.id === changed.topicId)
-      if (topic) form.setFieldsValue(getTopicDefaults(topic))
-    }
-    if (changed.presetId || changed.contentDirection) {
-      form.setFieldsValue(
-        getTradeSelectionPatch(changed, { presetId: form.getFieldValue('presetId') }),
-      )
-    }
-    if (!changed.placement) return
-    const defaults = getPlacementChangeDefaults(form.getFieldValue('mode'), changed.placement)
-    if (defaults) form.setFieldsValue(defaults)
+  const insertExample = (): void => {
+    const text = exampleFor(mode === 'free', direction === VideoContentDirection.COMPANY)
+    form.setFieldValue('inputText', text)
+    brief.change({ inputText: text })
   }
-
-  const handleFinish = async (values: GenerationFormValues): Promise<void> => {
-    if (!values.inputText?.trim() && !image.image) {
-      message.warning('请填写文案或选择一张参考图片。')
-      return
-    }
-    try {
-      const generation = await createGeneration.mutateAsync(
-        buildGenerationFormData(values, image.image),
-      )
-      message.success('已提交，正在生成脚本与提示词')
-      onCreated(generation)
-    } catch (error) {
-      message.error(`提交失败：${getErrorMessage(error)}`)
-    }
-  }
-
   return (
     <Form
       className="video-brief-form"
       form={form}
       layout="vertical"
-      initialValues={INITIAL_GENERATION_VALUES}
-      onValuesChange={handleValuesChange}
-      onFinish={handleFinish}
+      disabled={pending}
+      initialValues={brief.initialValues}
+      onValuesChange={brief.change}
+      onFinish={brief.finish}
     >
       <div className="video-brief-grid">
-        <Card title="创作素材" size="small">
-          <Form.Item name="mode">
-            <Segmented<GenerationMode> block options={GENERATION_MODE_OPTIONS} />
-          </Form.Item>
-          <Form.Item name="inputText" label="文案" extra="文案和参考图片至少提供一项。">
-            <Input.TextArea
-              rows={5}
-              showCount
-              maxLength={VIDEO_MAX_INPUT_TEXT}
-              placeholder="介绍产品、使用场景和要突出的卖点"
-            />
-          </Form.Item>
-          <Form.Item label="参考图片" tooltip="可用于理解画面，也可作为首帧参考">
-            <ImagePicker state={image} />
-          </Form.Item>
-          <Row gutter={12}>
-            <Col xs={24} sm={12}>
-              <WorkspaceProfileField name="enterpriseProfileId" />
-            </Col>
-            <Col xs={24} sm={12}>
-              <Form.Item
-                name="topicId"
-                label="行业（可选）"
-                tooltip="优先参考该行业已审批的受众画像和爆款规律。留空时只参考通用信息。"
+        <Card
+          title="创作素材"
+          size="small"
+          extra={
+            <Typography.Text className="video-brief-note" type="secondary">
+              文案和图片至少提供一项
+            </Typography.Text>
+          }
+        >
+          <div className="video-brief-copy">
+            {!inputText?.trim() && (
+              <Button
+                size="small"
+                type="link"
+                icon={<FormOutlined />}
+                className="video-brief-example"
+                onClick={insertExample}
               >
-                <Select
-                  allowClear
-                  showSearch={{ optionFilterProp: 'label' }}
-                  placeholder="通用"
-                  options={topicOptions}
-                  loading={topics.isLoading}
-                  notFoundContent={
-                    topics.error ? '读取行业失败' : '还没有行业，可在情报中心“行业采集配置”中添加'
+                填入示例
+              </Button>
+            )}
+            <Form.Item name="inputText" label="创作文案">
+              <Input.TextArea
+                autoSize={{ minRows: 5, maxRows: 9 }}
+                showCount
+                maxLength={VIDEO_MAX_INPUT_TEXT}
+                placeholder="想拍什么？写下产品、目标受众和最想突出的卖点。"
+                onKeyDown={event => {
+                  if (
+                    (event.ctrlKey || event.metaKey) &&
+                    event.key === 'Enter' &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault()
+                    form.submit()
                   }
-                />
-              </Form.Item>
-            </Col>
-          </Row>
-          {mode === 'trade' && <TradeOptionFields />}
-        </Card>
-        <Flex vertical gap={16}>
-          <Card size="small" title={mode === 'trade' ? '内容预设与风格' : '创作风格'}>
-            {mode === 'trade' && <TradeModeFields />}
-            <GenerationStyleFields showContentStyle={mode === 'free'} />
-          </Card>
-          <Card size="small" title="投放设置">
-            <Form.Item name="placement" label="发布平台">
-              <Select options={PLACEMENT_OPTION_GROUPS} />
+                }}
+              />
             </Form.Item>
-            <Row gutter={12}>
-              <Col span={12}>
-                <Form.Item name="market" label="目标市场">
-                  <Select options={MARKET_OPTIONS} />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item name="outputLanguage" label="输出语言" tooltip="脚本和标题使用的语言">
-                  <Select options={LANGUAGE_OPTIONS} />
-                </Form.Item>
-              </Col>
-            </Row>
-            <Row gutter={12}>
-              <Col span={12}>
-                <Form.Item name="durationSec" label="视频时长">
-                  <Select options={buildDurationOptions(durationSec)} />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item name="aspectRatio" label="画幅">
-                  <Select options={ASPECT_RATIO_OPTIONS} />
-                </Form.Item>
-              </Col>
-            </Row>
-            {tips && <PlacementTipsAlert tips={tips} />}
-          </Card>
+          </div>
+          <ImagePicker state={image} missing={brief.missingImage} disabled={pending} />
+          <div className="video-brief-pair">
+            <WorkspaceProfileField name="enterpriseProfileId" />
+            <Form.Item
+              name="topicId"
+              label="行业（可选）"
+              tooltip="优先参考本企业该行业的已审批资料，并推荐市场与语言。"
+              validateStatus={staleTopic ? 'warning' : undefined}
+              help={staleTopic ? '该行业不可用，请清空或重新选择。' : undefined}
+            >
+              <Select
+                allowClear
+                showSearch={{ optionFilterProp: 'label' }}
+                placeholder="不限行业"
+                options={topicOptions}
+                loading={topics.isLoading}
+                notFoundContent={topics.error ? '读取行业失败' : '可在行业采集配置中添加行业'}
+              />
+            </Form.Item>
+          </div>
+          {topics.error && (
+            <Alert
+              type="warning"
+              showIcon
+              title="读取行业失败"
+              action={
+                <Button size="small" onClick={() => void topics.refetch()}>
+                  重试
+                </Button>
+              }
+            />
+          )}
+        </Card>
+        <BriefSettings mode={mode} />
+      </div>
+      <div className="video-submit-bar">
+        {brief.error && <Alert type="error" showIcon title={brief.error} />}
+        <Flex justify="space-between" align="center" gap={10} wrap>
+          <Flex align="center" gap={10} wrap>
+            <Flex vertical gap={2}>
+              <Typography.Text strong>
+                {image.preparing
+                  ? '正在处理参考图…'
+                  : brief.missingImage
+                    ? '请重新选择参考图，或选择不使用图片'
+                    : !inputText?.trim() && !image.image
+                      ? '先填写创作文案，或上传一张参考图'
+                      : '本步生成脚本和分镜，视频稍后单独确认。'}
+              </Typography.Text>
+              <EngineHint />
+            </Flex>
+            {brief.storageStatus && (
+              <Tooltip title="仅在当前标签页暂存文字和设置。刷新后需要重新选择图片。">
+                <Typography.Text className="video-brief-note" type="secondary">
+                  {brief.storageStatus}
+                </Typography.Text>
+              </Tooltip>
+            )}
+          </Flex>
+          <Flex gap={8} wrap align="center" className="video-brief-actions">
+            {brief.storageStatus && (
+              <Popconfirm
+                title="清空本次创作并恢复初始设置？"
+                okText="清空"
+                onConfirm={brief.reset}
+              >
+                <Button
+                  icon={<DeleteOutlined />}
+                  aria-label="清空草稿"
+                  disabled={pending || image.preparing}
+                />
+              </Popconfirm>
+            )}
+            {brief.manual.length > 0 && (
+              <Button onClick={brief.restoreRecommended}>恢复推荐</Button>
+            )}
+            <Button
+              type="primary"
+              size="large"
+              htmlType="submit"
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              title="在文案框按 Ctrl / ⌘ + Enter 可快速提交"
+              icon={<ArrowRightOutlined />}
+              iconPlacement="end"
+              loading={pending}
+              disabled={
+                image.preparing || !brief.ready || brief.missingImage || Boolean(image.error)
+              }
+            >
+              {pending ? '正在提交脚本任务' : '生成脚本'}
+            </Button>
+          </Flex>
         </Flex>
       </div>
-      <Flex className="video-submit-bar" justify="space-between" align="center" wrap gap={10}>
-        <EngineHint />
-        <Button
-          type="primary"
-          htmlType="submit"
-          loading={createGeneration.isPending}
-          disabled={image.preparing || !ready}
-        >
-          生成脚本与提示词
-        </Button>
-      </Flex>
     </Form>
   )
 }

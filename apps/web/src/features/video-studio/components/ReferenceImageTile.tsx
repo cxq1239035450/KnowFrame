@@ -1,6 +1,6 @@
 /**
  * @file 参考图格子
- * @description 参考图与首帧面板中的单个图片格子：可点击放大的图片预览、带二次确认的删除按钮与可选的附加操作，以及上传占位格子与小号上传按钮；只负责展示，上传与删除由面板处理。
+ * @description 参考图与首帧面板中的单个图片格子：可点击放大的图片预览、可选的名称、带二次确认的删除按钮与可选的附加操作，以及上传占位格子与小号上传按钮；只负责展示，上传与删除由面板处理。
  */
 import { DeleteOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import { VIDEO_IMAGE_MIME_TYPES } from '@knowframe/shared'
@@ -20,6 +20,8 @@ interface ReferenceImageTileProps {
   disabled: boolean
   deleting: boolean
   onDelete: () => void
+  /** 显示在图片下方，例如可改名的名称 */
+  name?: React.ReactNode
   /** 放在删除按钮旁的其他操作，例如替换 */
   extra?: React.ReactNode
 }
@@ -30,10 +32,11 @@ export function ReferenceImageTile({
   disabled,
   deleting,
   onDelete,
+  name,
   extra,
 }: ReferenceImageTileProps): React.JSX.Element {
   return (
-    <Flex vertical gap={4}>
+    <Flex vertical gap={4} style={{ maxWidth: TILE_STYLE.maxWidth }}>
       <Flex align="center" justify="center" style={TILE_STYLE}>
         <Image
           src={imageUrl}
@@ -41,6 +44,7 @@ export function ReferenceImageTile({
           style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
         />
       </Flex>
+      {name}
       <Flex gap={4} wrap>
         {extra}
         <Popconfirm title={`删除这张${alt}？`} okText="删除" cancelText="取消" onConfirm={onDelete}>

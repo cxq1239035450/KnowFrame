@@ -3,7 +3,7 @@
  * @description 只有当前已审版本可以确认生成，改画质和选择重做不影响脚本审核。
  */
 import { expect, it } from 'vitest'
-import { matchesReviewedDraft, matchesSavedDraft } from './production-review'
+import { changesEditTimeline, matchesReviewedDraft, matchesSavedDraft } from './production-review'
 
 const draft = {
   title: '拆解',
@@ -40,4 +40,51 @@ it('剧本、运镜和引导方式发生变化时先复审', () => {
       shots: draft.shots.map(shot => ({ ...shot, visual: '环绕' })),
     }),
   ).toBe(false)
+})
+
+it('文字不变时新增、改绑、解除文件关联仍需先保存审核', () => {
+  const withFile = (imageId: string) => ({
+    ...reviewed,
+    shots: draft.shots.map(s => ({
+      ...s,
+      resources: [{ name: '推进', kind: 'prop' as const, imageId }],
+    })),
+  })
+  expect(matchesReviewedDraft(withFile('A'), withFile('A'))).toBe(true)
+  expect(matchesReviewedDraft(reviewed, withFile('A'))).toBe(false)
+  expect(matchesReviewedDraft(withFile('A'), withFile('B'))).toBe(false)
+  expect(matchesReviewedDraft(withFile('A'), draft)).toBe(false)
+})
+it('手工另起一段会让审核过期，智能分组仅在实际边界变化时重置已有剪辑', () => {
+  const shots = [4, 8, 12].map((endSec, index) => ({
+    startSec: index * 4,
+    endSec,
+    caption: '字幕',
+    visual: '旋转展示',
+  }))
+  const smart = { ...reviewed, shots, clipSplitMode: 'smart' as const }
+  const marked = {
+    ...smart,
+    shots: shots.map((s, i) => (i === 2 ? { ...s, startNewGroup: true } : s)),
+  }
+  expect(matchesReviewedDraft(smart, marked)).toBe(false)
+  expect(matchesReviewedDraft(marked, marked)).toBe(true)
+  expect(changesEditTimeline(smart, marked)).toBe(true)
+  expect(changesEditTimeline(marked, smart)).toBe(true)
+  expect(
+    changesEditTimeline(smart, { ...smart, shots: shots.map(s => ({ ...s, visual: '向左平移' })) }),
+  ).toBe(false)
+  expect(
+    changesEditTimeline(smart, {
+      ...smart,
+      shots: shots.map(s => ({ ...s, visual: '字'.repeat(3000) })),
+    }),
+  ).toBe(true)
+  expect(
+    changesEditTimeline(
+      { ...smart, clipSplitMode: 'per_shot' },
+      { ...marked, clipSplitMode: 'per_shot' },
+    ),
+  ).toBe(false)
+  expect(changesEditTimeline(smart, { ...smart, clipSplitMode: 'single' })).toBe(true)
 })

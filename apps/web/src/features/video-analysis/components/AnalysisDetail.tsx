@@ -1,11 +1,10 @@
 /**
  * @file 视频分析详情
- * @description 视频分析页右栏：展示选中分析任务的视频（按链接分析时下载完成后才能播放；模拟下载的样例视频给出警告）、基本信息（时长、来源、创建时间）、爆款内容的平台数据、进度/中断/失败提示与重新分析、分析结果、bot 评分表（可重新校验）和入库审批入口；分辨率、文件大小、关键帧、分析维度与分析引擎等技术参数收在默认折叠的“详细信息”中。分析或校验进行中由 hook 自动轮询。
+ * @description 视频分析页右栏：展示选中分析任务的视频（按链接分析时下载完成后才能播放；模拟下载的样例视频给出警告）、基本信息（时长、来源、创建时间）、爆款内容的平台数据、一条最重要的进度/中断/失败提示与重新分析、分析结果、bot 评分表（可重新校验）和入库审批入口；分辨率、文件大小、关键帧、分析维度与分析引擎等技术参数收在默认折叠的“详细信息”中。分析或校验进行中由 hook 自动轮询。
  */
 import { ReloadOutlined } from '@ant-design/icons'
 import { VIDEO_ANALYSIS_ASPECT_LABELS, VIDEO_ANALYSIS_ORIGIN_LABELS } from '@knowframe/shared'
 import {
-  Alert,
   Button,
   Card,
   Collapse,
@@ -17,6 +16,7 @@ import {
   Typography,
 } from 'antd'
 import { Link } from 'react-router'
+import { NoticeAlert } from '@/components/NoticeAlert'
 import { ScorecardCard } from '@/components/ScorecardCard'
 import { VideoPlayer } from '@/components/VideoPlayer'
 import {
@@ -101,16 +101,15 @@ export function AnalysisDetail({
           socialVideoId={analysis.socialVideoId}
         />
       )}
-      {error && <Alert type="warning" showIcon title={`刷新状态失败：${getErrorMessage(error)}`} />}
-      {mutationError && (
-        <Alert type="error" showIcon title={`提交失败：${getErrorMessage(mutationError)}`} />
-      )}
-      {progress && (
-        <Alert type={analysis.interrupted ? 'warning' : 'info'} showIcon title={progress} />
-      )}
-      {analysis.status === 'failed' && analysis.error && (
-        <Alert type="error" showIcon title={`分析失败：${analysis.error}`} />
-      )}
+      <NoticeAlert
+        items={[
+          mutationError && { kind: 'error', title: `提交失败：${getErrorMessage(mutationError)}` },
+          error && { kind: 'error', title: `刷新状态失败：${getErrorMessage(error)}` },
+          analysis.status === 'failed' &&
+            analysis.error && { kind: 'failure', title: `分析失败：${analysis.error}` },
+          progress && { kind: analysis.interrupted ? 'interrupted' : 'progress', title: progress },
+        ]}
+      />
       {analysis.result && <AnalysisResultView result={analysis.result} />}
       {analysis.status === 'analyzed' && (
         <ScorecardCard

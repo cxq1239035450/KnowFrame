@@ -1,6 +1,6 @@
 /**
  * @file 产品三视图设定图展示规则测试
- * @description 覆盖最新版本与可回选版本、确认条件与原因、轮询判断、生成开始时间与等待时长文案，以及上传图片校验与表单构造。
+ * @description 覆盖按创作模板是否展示三视图面板、三视图失败原因适配、最新版本与可回选版本、确认条件与原因、轮询判断、生成开始时间与等待时长文案，以及上传图片校验与表单构造。
  */
 import type { ProductViewItem, ProductViewSet } from '@knowframe/shared'
 import { VIDEO_MAX_IMAGE_BYTES } from '@knowframe/shared'
@@ -10,9 +10,11 @@ import {
   checkConfirmable,
   formatWaited,
   latestAttempt,
+  productViewErrorMessage,
   runningSince,
   selectableVersions,
   shouldPollProductViews,
+  showsProductSheet,
   validateViewImage,
 } from './product-views'
 
@@ -50,6 +52,28 @@ describe('latestAttempt / selectableVersions', () => {
     expect(latestAttempt(set)?.status).toBe('failed')
     expect(selectableVersions(set).map(v => v.id)).toEqual([sheet.id])
     expect(latestAttempt({ ...SET, history: [] })).toBeNull()
+  })
+})
+
+describe('三视图历史错误说明', () => {
+  const oldMessage =
+    'agy 未返回结构化结果：空回复（agy 被拒绝的操作：Bash；只读模式下不能运行命令，应使用联网搜索与网页读取工具）'
+  const newMessage =
+    'agy 生成三视图时尝试执行终端命令，被拒绝后未找到成图。请重新生成或上传三视图。'
+  it('只替换旧版 agy 误导性的通用建议，与服务端新文案一致', () => {
+    expect(productViewErrorMessage(oldMessage)).toBe(newMessage)
+    expect(productViewErrorMessage(newMessage)).toBe(newMessage)
+  })
+  it('其他失败保持原意，没有错误详情时提供可执行的恢复说明', () => {
+    for (const message of [
+      '图片超过最大尺寸',
+      'agy 未返回结构化结果：空回复',
+      'Bash 命令执行超时',
+    ]) {
+      expect(productViewErrorMessage(message)).toBe(message)
+    }
+    expect(productViewErrorMessage(null)).toContain('重新生成或上传三视图')
+    expect(productViewErrorMessage('  ')).toContain('重新生成或上传三视图')
   })
 })
 
@@ -116,5 +140,16 @@ describe('validateViewImage / buildViewUploadForm', () => {
   it('图片放在 image 字段', () => {
     const blob = new Blob(['x'], { type: 'image/png' })
     expect(buildViewUploadForm(blob).get('image')).toBeInstanceOf(Blob)
+  })
+})
+
+describe('showsProductSheet', () => {
+  it('外贸产品始终展示三视图面板', () => {
+    expect(showsProductSheet({ contentTemplate: 'trade_product' }, { skipped: true })).toBe(true)
+  })
+
+  it('自由创作处于跳过状态时不展示，取消跳过后展示', () => {
+    expect(showsProductSheet({ contentTemplate: 'free' }, { skipped: true })).toBe(false)
+    expect(showsProductSheet({ contentTemplate: 'free' }, { skipped: false })).toBe(true)
   })
 })

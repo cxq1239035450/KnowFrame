@@ -1,0 +1,175 @@
+/**
+ * @file 素材拓展需求编辑区
+ * @description 编辑待确认与失败的素材需求：修改目标镜头、用途、提示词与名称，删除或手动新增，保存后整体替换服务端的待确认项；勾选已保存的项确认生成，弹窗说明 AI 图的用途限制与耗时。编辑区由父组件按服务端待确认项的签名重新挂载，有未保存修改时不能分析或生成。
+ */
+import { PlusOutlined } from '@ant-design/icons'
+import {
+  VIDEO_MAX_MATERIAL_NEEDS,
+  VIDEO_MAX_REFERENCE_IMAGES,
+  type VideoMaterialNeedSet,
+  type VideoShot,
+} from '@knowframe/shared'
+import { App, Button, Flex, Tooltip, Typography } from 'antd'
+import { useState } from 'react'
+import { getErrorMessage } from '@/lib/request'
+import { useGenerateMaterialNeeds, useSaveMaterialNeeds } from '../api/material-needs.api'
+import {
+  buildSaveRequest,
+  isInFlightNeed,
+  materialShotOptions,
+  type MaterialNeedRow,
+  needRowsChanged,
+  remainingMaterialSlots,
+  toNeedRows,
+} from '../material-needs'
+import { MaterialNeedRowFields } from './MaterialNeedRowFields'
+
+interface MaterialNeedEditorProps {
+  generationId: string
+  shots: VideoShot[]
+  set: VideoMaterialNeedSet
+  referenceCount: number
+  locked: boolean
+  proposing: boolean
+}
+
+export function MaterialNeedEditor({
+  generationId,
+  shots,
+  set,
+  referenceCount,
+  locked,
+  proposing,
+}: MaterialNeedEditorProps): React.JSX.Element | null {
+  const { message, modal } = App.useApp()
+  const [rows, setRows] = useState(() => toNeedRows(set))
+  const [selected, setSelected] = useState(
+    () => new Set(rows.flatMap(row => (row.id ? [row.id] : []))),
+  )
+  const save = useSaveMaterialNeeds()
+  const generate = useGenerateMaterialNeeds()
+  const options = materialShotOptions(shots)
+  const inFlight = set.items.filter(isInFlightNeed).length
+  const dirty = needRowsChanged(rows, set)
+  const busy = save.isPending || generate.isPending || proposing
+  const ids = rows.flatMap(row => (row.id && selected.has(row.id) ? [row.id] : []))
+  const slots = remainingMaterialSlots(referenceCount, set)
+  const generateBlock = locked
+    ? '任务执行中，暂不能生成'
+    : dirty
+      ? '请先保存修改'
+      : !ids.length
+        ? '请勾选要生成的项'
+        : ids.length > slots
+          ? `参考图最多 ${VIDEO_MAX_REFERENCE_IMAGES} 张，当前还能生成 ${slots} 张`
+          : undefined
+
+  const update = (key: string, patch: Partial<MaterialNeedRow>): void =>
+    setRows(items => items.map(row => (row.key === key ? { ...row, ...patch } : row)))
+  const toggle = (id: string, checked: boolean): void =>
+    setSelected(current => {
+      const next = new Set(current)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const add = (): void =>
+    setRows(items => [
+      ...items,
+      { key: crypto.randomUUID(), shotIndexes: [], purpose: '', prompt: '', name: '' },
+    ])
+
+  const submitSave = (): void => {
+    const body = buildSaveRequest(rows, shots, inFlight)
+    if (!body.ok) {
+      void message.error(body.error)
+      return
+    }
+    save.mutate(
+      { generationId, body: body.value },
+      {
+        onSuccess: () => void message.success('已保存素材需求'),
+        onError: error => void message.error(getErrorMessage(error)),
+      },
+    )
+  }
+
+  const confirmGenerate = (): void => {
+    modal.confirm({
+      title: `确认生成 ${ids.length} 张 AI 画面参考图？`,
+      content: (
+        <Flex vertical gap={8}>
+          <Typography.Text>
+            将由本机 Agent 逐张生成，每张可能需要几分钟，可以离开页面稍后查看。
+          </Typography.Text>
+          <Typography.Text>
+            生成的图片会标注为“AI
+            生成”，加入参考图并绑定到目标镜头，只能参考构图、场景与外观：不能代替【需实拍素材】的镜头，也不能补充[待补充：…]的事实。
+          </Typography.Text>
+        </Flex>
+      ),
+      okText: '确认生成',
+      cancelText: '取消',
+      onOk: () =>
+        generate
+          .mutateAsync({ generationId, body: { ids } })
+          .then(() => void message.success('已开始生成，完成后会自动加入参考图'))
+          .catch((error: unknown) => void message.error(getErrorMessage(error))),
+    })
+  }
+
+  if (!rows.length && !set.items.length && !shots.length) return null
+  return (
+    <Flex vertical gap={12}>
+      {rows.length === 0 && (
+        <Typography.Text type="secondary">
+          {set.items.length
+            ? '没有待确认的需求。'
+            : '还没有素材需求。可以让 Agent 按分镜分析，也可以手动添加。'}
+        </Typography.Text>
+      )}
+      {rows.map(row => (
+        <MaterialNeedRowFields
+          key={row.key}
+          row={row}
+          need={set.items.find(item => item.id === row.id)}
+          options={options}
+          checked={Boolean(row.id && selected.has(row.id))}
+          disabled={busy}
+          onChange={patch => update(row.key, patch)}
+          onCheck={checked => row.id && toggle(row.id, checked)}
+          onRemove={() => setRows(items => items.filter(item => item.key !== row.key))}
+        />
+      ))}
+      <Flex gap={8} wrap justify="space-between">
+        <Button
+          icon={<PlusOutlined />}
+          disabled={busy || rows.length + inFlight >= VIDEO_MAX_MATERIAL_NEEDS}
+          onClick={add}
+        >
+          手动添加
+        </Button>
+        <Flex gap={8} wrap>
+          {dirty && (
+            <Button disabled={busy} onClick={() => setRows(toNeedRows(set))}>
+              撤销修改
+            </Button>
+          )}
+          <Button disabled={!dirty || busy} loading={save.isPending} onClick={submitSave}>
+            保存修改
+          </Button>
+          <Tooltip title={generateBlock}>
+            <Button
+              type="primary"
+              disabled={Boolean(generateBlock) || busy}
+              loading={generate.isPending}
+              onClick={confirmGenerate}
+            >
+              生成选中项{ids.length ? `（${ids.length}）` : ''}
+            </Button>
+          </Tooltip>
+        </Flex>
+      </Flex>
+    </Flex>
+  )
+}

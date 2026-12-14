@@ -20,9 +20,9 @@ export function taskLink(activity: TaskActivity): string {
       return `/video-analysis?analysis=${id}`
     case TaskActivityKind.VIDEO_SCRIPT:
     case TaskActivityKind.VIDEO_RENDER:
-      return `/video-studio?tab=generate&generation=${id}`
+      return `/video-studio?generation=${id}`
     case TaskActivityKind.VIDEO_PUBLICATION:
-      return `/video-studio?tab=publish&publishRender=${id}`
+      return `/video-publishing?tab=publish&publishRender=${id}`
     case TaskActivityKind.KNOWLEDGE_ASSESSMENT:
       return `/knowledge-approvals?candidate=${id}`
   }

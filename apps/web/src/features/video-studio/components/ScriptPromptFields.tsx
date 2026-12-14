@@ -22,7 +22,11 @@ export function ScriptPromptFields(): React.JSX.Element {
         </Form.Item>
       </div>
       <div>
-        <Form.Item name="videoPrompt" label="视频提示词">
+        <Form.Item
+          name="videoPrompt"
+          label="视频提示词"
+          extra="每段都会使用这段提示词。建议写共用的主体外观、光线和风格，具体动作和时间写在各分镜内。"
+        >
           <Input.TextArea rows={5} maxLength={VIDEO_MAX_PROMPT} />
         </Form.Item>
         <Form.Item name="negativePrompt" label="负面提示词">

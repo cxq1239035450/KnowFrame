@@ -7,6 +7,7 @@ import {
   VIDEO_MAX_TARGETED_REVISION_NOTE,
   type VideoGeneration,
   VideoRevisionTarget,
+  VideoClipSplitMode,
 } from '@knowframe/shared'
 import { App, Checkbox, Flex, Input, Modal, Typography } from 'antd'
 import { useState } from 'react'
@@ -63,7 +64,10 @@ export function ScriptRevisionModal({
     if (blocked) return
     try {
       if (full) {
-        await regenerate.mutateAsync({ id, body: buildRegenerateRequest(draft, true) })
+        await regenerate.mutateAsync({
+          id,
+          body: { ...buildRegenerateRequest(draft, true), attempt },
+        })
         message.success('正在重写整份脚本，完成后将自动审核')
       } else {
         if (!reviewedAt) return
@@ -94,6 +98,13 @@ export function ScriptRevisionModal({
     >
       <Flex vertical gap={10}>
         <Typography.Text>{SCOPE[target]}</Typography.Text>
+        {generation.edit &&
+          generation.clipSplitMode === VideoClipSplitMode.SMART &&
+          target === VideoRevisionTarget.CAMERA && (
+            <Typography.Text type="warning">
+              如果优化后分组边界改变，已有剪辑的素材选择和字幕轨将重置。上次合成的成片仍可查看。
+            </Typography.Text>
+          )}
         {!full && (
           <>
             <Flex align="center" justify="space-between">

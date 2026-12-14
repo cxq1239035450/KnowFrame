@@ -1,6 +1,6 @@
 /**
  * @file 爆款内容采集表单
- * @description 可选关联一个行业采集配置（选中后预填关键词、Hashtag、版位、市场、语言、补充维度与检索策略，仍可修改），使用当前企业画像，填写关键词与 Hashtag（至少一项）、勾选版位（默认全部）、目标市场与内容语言、新内容自动拆解的补充维度（默认全部）与检索策略（默认全部），发起一次爆款内容采集批次；创建成功后通知上层打开该批次。
+ * @description 可选关联一个行业采集配置（选中后预填关键词、Hashtag、版位、市场、语言、补充维度与检索策略，仍可修改），使用当前企业画像，填写关键词与 Hashtag（至少一项）、勾选版位（默认全部）、目标市场与内容语言、新内容自动拆解的补充维度（默认全部）与检索策略（默认全部），发起一次爆款内容采集批次；可由上层传入初始值（立即采集、重新采集）；创建成功后通知上层打开该批次。
  */
 import {
   ALL_SOCIAL_PLACEMENTS,
@@ -46,8 +46,11 @@ const INITIAL_VALUES: SocialCollectionFormValues = {
 
 export function SocialCollectionForm({
   onCreated,
+  preset,
 }: {
   onCreated: (collection: IntelCollection) => void
+  /** 表单初始值，如从行业采集配置或原批次带入 */
+  preset?: Partial<SocialCollectionFormValues>
 }): React.JSX.Element {
   const [form] = Form.useForm<SocialCollectionFormValues>()
   const { message } = App.useApp()
@@ -81,7 +84,7 @@ export function SocialCollectionForm({
     <Form
       form={form}
       layout="vertical"
-      initialValues={INITIAL_VALUES}
+      initialValues={{ ...INITIAL_VALUES, ...preset }}
       onFinish={handleFinish}
       disabled={create.isPending}
     >

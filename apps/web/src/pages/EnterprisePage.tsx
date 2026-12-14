@@ -4,6 +4,7 @@
  */
 import { PlusOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Card, Skeleton } from 'antd'
+import { HelpTip } from '@/components/HelpTip'
 import { PageHeader } from '@/components/PageHeader'
 import { useEnterpriseProfile } from '@/features/enterprise/api/enterprise.api'
 import { ProfileCreateModal } from '@/features/enterprise/components/ProfileCreateModal'
@@ -22,10 +23,15 @@ export function EnterprisePage(): React.JSX.Element {
     <div>
       <PageHeader
         title="企业画像"
-        description="当前企业的产品、行业场景与卖点用于指导情报采集、视频分析和脚本创作。"
+        description={
+          <>
+            确认企业画像，作为采集和创作的依据。{' '}
+            <HelpTip title="画像中的产品、应用场景、卖点与关键词会用于情报采集、视频分析和脚本创作；画像完成后创建行业采集配置即可开始采集。" />
+          </>
+        }
         extra={
           directory.canCreate && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+            <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
               新建企业工作空间
             </Button>
           )

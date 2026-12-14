@@ -1,6 +1,6 @@
 /**
  * @file 企业画像状态判断与请求构造
- * @description 判断画像是否在生成中（需要轮询）、入库审批页链接与当前版本是否已提交；新建画像表单（官网缺少协议时补 https://）、画像编辑表单与行业采集配置建议确认表单和请求体之间的转换，并给出中文校验提示；纯函数。
+ * @description 判断画像是否在生成中（需要轮询）、画像页的下一步、入库审批页链接与当前版本是否已提交；新建画像表单（官网缺少协议时补 https://）、画像编辑表单与行业采集配置建议确认表单和请求体之间的转换，并给出中文校验提示；纯函数。
  */
 import {
   type CreateEnterpriseProfileRequest,
@@ -23,6 +23,20 @@ export function isProfileGenerating(profile: Pick<EnterpriseProfile, 'status'>):
 
 export function buildApprovalLink(candidateId: string): string {
   return `/knowledge-approvals?status=all&candidate=${candidateId}`
+}
+
+/**
+ * 画像页的下一步：生成中等待、失败时重新生成；已完成时进入行业采集配置，
+ * 由这份画像创建过配置时改为查看
+ */
+export type ProfileNextStep = 'wait' | 'regenerate' | 'create-topic' | 'view-topics'
+
+export function profileNextStep(
+  profile: Pick<EnterpriseProfile, 'status' | 'content' | 'topicId'>,
+): ProfileNextStep {
+  if (profile.status === EnterpriseProfileStatus.GENERATING) return 'wait'
+  if (profile.status === EnterpriseProfileStatus.FAILED || !profile.content) return 'regenerate'
+  return profile.topicId ? 'view-topics' : 'create-topic'
 }
 
 /** 当前内容版本已提交过入库审批 */

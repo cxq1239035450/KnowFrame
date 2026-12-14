@@ -1,6 +1,6 @@
 /**
  * @file 应用导航配置
- * @description 按运营流程组织菜单和可搜索的功能入口，解析情报及知识库子视图，保留页签参数。
+ * @description 按运营流程（采集准备 → 情报洞察 → 内容创作 → 审核与知识）组织菜单和可搜索的功能入口，解析情报及知识库子视图，保留页签参数；旧的工作室成片 / 发布地址改写到「成片与发布」页。
  */
 import { type IntelTab, parseIntelTab } from '@/features/intel/hooks/useIntelParams'
 
@@ -11,9 +11,34 @@ export const VIDEO_ANALYSIS_PATH = '/video-analysis'
 export const VIDEO_STUDIO_PATH = '/video-studio'
 export const VIDEO_PRODUCTION_PATH = '/video-production'
 export const VIDEO_EDITING_PATH = '/video-editing'
+export const VIDEO_PUBLISHING_PATH = '/video-publishing'
+export const ASSET_LIBRARY_PATH = '/asset-library'
 export const KNOWLEDGE_PATH = '/knowledge'
 export const KNOWLEDGE_GRAPH_URL = `${KNOWLEDGE_PATH}?tab=graph`
 export const APPROVALS_PATH = '/knowledge-approvals'
+
+const LEGACY_STUDIO_TABS: Readonly<Record<string, string>> = {
+  videos: 'videos',
+  rate: 'videos',
+  summary: 'videos',
+  publish: 'publish',
+}
+
+/**
+ * 工作室旧的成片列表、评分与发布标签已拆到独立页面；返回新地址（保留其他参数），
+ * 不需要改写时返回 undefined
+ */
+export function legacyRedirect(url: string): string | undefined {
+  const [pathname = url, query = ''] = url.split('?')
+  if (pathname.replace(/\/+$/, '') !== VIDEO_STUDIO_PATH) return undefined
+  const params = new URLSearchParams(query)
+  const tab = LEGACY_STUDIO_TABS[params.get('tab') ?? '']
+  if (!tab) return undefined
+  params.set('tab', tab)
+  params.delete('render')
+  params.delete('summaryRender')
+  return `${VIDEO_PUBLISHING_PATH}?${params.toString()}`
+}
 
 export interface PageDefinition {
   path: string
@@ -25,9 +50,11 @@ export const PAGES: readonly PageDefinition[] = [
   { path: INTEL_PATH, title: '情报中心' },
   { path: ENTERPRISE_PATH, title: '企业画像' },
   { path: VIDEO_ANALYSIS_PATH, title: '视频分析' },
-  { path: VIDEO_STUDIO_PATH, title: '视频工作室' },
-  { path: VIDEO_PRODUCTION_PATH, title: '生成视频' },
+  { path: VIDEO_STUDIO_PATH, title: '脚本创作' },
+  { path: VIDEO_PRODUCTION_PATH, title: '视频生成' },
   { path: VIDEO_EDITING_PATH, title: '视频剪辑' },
+  { path: VIDEO_PUBLISHING_PATH, title: '成片与发布' },
+  { path: ASSET_LIBRARY_PATH, title: '素材库' },
   { path: KNOWLEDGE_PATH, title: '知识库' },
   { path: APPROVALS_PATH, title: '入库审批' },
 ]
@@ -65,6 +92,16 @@ const intelLeaf = (tab: IntelTab): NavNode => ({
 export const NAV_TREE: readonly NavNode[] = [
   { key: HOME_PATH, label: '首页', icon: 'home' },
   {
+    key: 'group:prepare',
+    label: '采集准备',
+    icon: 'settings',
+    children: [
+      { key: ENTERPRISE_PATH, label: '企业画像' },
+      intelLeaf('topics'),
+      intelLeaf('collections'),
+    ],
+  },
+  {
     key: 'group:insight',
     label: '情报洞察',
     icon: 'insight',
@@ -76,9 +113,11 @@ export const NAV_TREE: readonly NavNode[] = [
     icon: 'create',
     children: [
       { key: VIDEO_ANALYSIS_PATH, label: '视频分析' },
-      { key: VIDEO_STUDIO_PATH, label: '视频工作室' },
-      { key: VIDEO_PRODUCTION_PATH, label: '生成视频' },
+      { key: VIDEO_STUDIO_PATH, label: '脚本创作' },
+      { key: VIDEO_PRODUCTION_PATH, label: '视频生成' },
       { key: VIDEO_EDITING_PATH, label: '视频剪辑' },
+      { key: VIDEO_PUBLISHING_PATH, label: '成片与发布' },
+      { key: ASSET_LIBRARY_PATH, label: '素材库' },
     ],
   },
   {
@@ -89,16 +128,6 @@ export const NAV_TREE: readonly NavNode[] = [
       { key: APPROVALS_PATH, label: '入库审批' },
       { key: KNOWLEDGE_PATH, label: '知识库' },
       { key: KNOWLEDGE_GRAPH_URL, label: '知识图谱' },
-    ],
-  },
-  {
-    key: 'group:settings',
-    label: '采集与设置',
-    icon: 'settings',
-    children: [
-      intelLeaf('collections'),
-      intelLeaf('topics'),
-      { key: ENTERPRISE_PATH, label: '企业画像' },
     ],
   },
 ]

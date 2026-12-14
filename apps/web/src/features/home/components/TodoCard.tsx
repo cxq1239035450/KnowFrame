@@ -1,12 +1,12 @@
 /**
  * @file 待处理事项卡片
- * @description 按紧急程度列出待办，可交给助手或前往对应功能处理。标题不截断，长列表在卡片内部滚动。
+ * @description 按紧急程度列出待办，可交给助手或前往对应功能的具体子视图处理。标题不截断，长列表在卡片内部滚动。
  */
 import { CheckCircleOutlined, RobotOutlined } from '@ant-design/icons'
 import { APP_SECTION_LABELS, type DashboardTodo } from '@knowframe/shared'
 import { Badge, Button, Card, Flex, Tag, Tooltip, Typography, theme } from 'antd'
 import { useNavigate } from 'react-router'
-import { sectionPath, TODO_LEVEL_META, todoPrompt } from '../home'
+import { dashboardLink, TODO_LEVEL_META, todoPrompt } from '../home'
 
 interface TodoCardProps {
   todos: readonly DashboardTodo[]
@@ -56,11 +56,7 @@ export function TodoCard({ todos, onAskAgent }: TodoCardProps): React.JSX.Elemen
                       交给助手
                     </Button>
                   </Tooltip>
-                  <Button
-                    size="small"
-                    type="link"
-                    onClick={() => navigate(sectionPath(todo.section))}
-                  >
+                  <Button size="small" type="link" onClick={() => navigate(dashboardLink(todo))}>
                     去处理
                   </Button>
                 </Flex>

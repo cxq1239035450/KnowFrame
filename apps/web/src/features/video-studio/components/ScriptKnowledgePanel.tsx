@@ -3,7 +3,7 @@
  * @description 按需展开脚本创作思路、画像、爆款规律和知识库引用，保留来源与版本。
  */
 import type { VideoGeneration } from '@knowframe/shared'
-import { Collapse, Flex, Tag, Tooltip, Typography } from 'antd'
+import { Flex, Tag, Tooltip, Typography } from 'antd'
 import {
   type CreativeRefKind,
   type CreativeRefView,
@@ -95,23 +95,10 @@ export function ScriptKnowledgePanel({
 }: {
   generation: VideoGeneration
 }): React.JSX.Element {
-  const sourceCount = listReferencedSources(generation).length
-
   return (
-    <Collapse
-      size="small"
-      items={[
-        {
-          key: 'basis',
-          label: `创作依据与参考资料（${sourceCount}）`,
-          children: (
-            <Flex vertical gap={12}>
-              <CreativeBasis generation={generation} />
-              <SourceList generation={generation} />
-            </Flex>
-          ),
-        },
-      ]}
-    />
+    <Flex vertical gap={16}>
+      <CreativeBasis generation={generation} />
+      <SourceList generation={generation} />
+    </Flex>
   )
 }

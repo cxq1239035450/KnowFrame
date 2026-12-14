@@ -96,10 +96,19 @@ export function clearWorkspaceAccess(): void {
   try {
     sessionStorage.removeItem(ACCESS_KEY)
     sessionStorage.removeItem(WORKSPACE_KEY)
-    // 退出时只清理当前应用的企业页签，不影响同域其他应用。
+    // 退出时清除当前标签页中各企业的创作草稿，不影响同域其他应用。
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const key = sessionStorage.key(i)
-      if (key?.startsWith('knowframe.page-tabs:')) sessionStorage.removeItem(key)
+      if (
+        key &&
+        [
+          'knowframe.page-tabs:',
+          'knowframe.video-brief:',
+          'knowframe.video-edit:',
+          'knowframe.video-production:',
+        ].some(prefix => key.startsWith(prefix))
+      )
+        sessionStorage.removeItem(key)
     }
   } catch {
     // 无法访问浏览器存储时仍应展示登录界面。

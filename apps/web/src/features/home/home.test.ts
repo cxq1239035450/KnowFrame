@@ -1,6 +1,6 @@
 /**
  * @file 首页纯函数测试
- * @description 验证看板趋势匹配、最近会话筛选、功能页路由映射、Agent 回答进行中与可重新回答的判断，待处理事项交给 Agent 时的指令与日期格式。
+ * @description 验证看板趋势匹配、最近会话筛选、功能页路由映射、看板数字与待办落到具体子视图、Agent 回答进行中与可重新回答的判断，待处理事项交给 Agent 时的指令与日期格式。
  */
 import {
   AppSection,
@@ -19,6 +19,7 @@ import {
   isReplyPending,
   sectionPath,
   todoPrompt,
+  dashboardLink,
 } from './home'
 
 function message(overrides: Partial<AssistantMessage>): AssistantMessage {
@@ -84,6 +85,33 @@ describe('filterConversations', () => {
 describe('sectionPath', () => {
   it('功能页映射到同名路由', () => {
     expect(sectionPath(AppSection.KNOWLEDGE_APPROVALS)).toBe('/knowledge-approvals')
+  })
+})
+
+describe('dashboardLink', () => {
+  it('已知标识落到具体子视图与筛选', () => {
+    expect(dashboardLink({ key: 'intel.failedCollections', section: AppSection.INTEL })).toBe(
+      '/intel?tab=collections',
+    )
+    expect(dashboardLink({ key: 'intel.failedPersonas', section: AppSection.INTEL })).toBe(
+      '/intel?tab=personas',
+    )
+    expect(
+      dashboardLink({
+        key: 'knowledge.pendingCandidates',
+        section: AppSection.KNOWLEDGE_APPROVALS,
+      }),
+    ).toBe('/knowledge-approvals?status=pending')
+    expect(
+      dashboardLink({ key: 'knowledge.failedCandidates', section: AppSection.KNOWLEDGE_APPROVALS }),
+    ).toBe('/knowledge-approvals?status=failed')
+    expect(
+      dashboardLink({ key: 'video.failedPublications', section: AppSection.VIDEO_STUDIO }),
+    ).toBe('/video-publishing?tab=publish')
+  })
+
+  it('未知标识回到功能页', () => {
+    expect(dashboardLink({ key: 'intel.newMetric', section: AppSection.INTEL })).toBe('/intel')
   })
 })
 

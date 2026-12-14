@@ -1,73 +1,43 @@
 /**
- * @file 脚本操作
- * @description 重新生成脚本或跳转至镜头生成和已有素材的剪辑页。
+ * @file 脚本审核操作
+ * @description 提交和重试脚本审核，允许失败或中断任务按原始输入重新生成。跨页入口由任务面板提供。
  */
 import type { VideoGeneration } from '@knowframe/shared'
-import { App, Button, Flex } from 'antd'
-import { useNavigate } from 'react-router'
-import { videoWorkflowUrl } from '../video-workflow'
+import { App, Button } from 'antd'
 import { getErrorMessage } from '@/lib/request'
 import { useRegenerateVideoScript, useRetryScriptReview } from '../api/video-studio.api'
-import type { GenerationActions } from '../generation-status'
+import { getGenerationActions } from '../generation-status'
 import { ScriptReviewPanel } from './ScriptReviewPanel'
 
-interface ScriptActionsProps {
-  generation: VideoGeneration
-  actions: GenerationActions
-  onProduce: (generationId: string) => void
-}
-
-export function ScriptActions({
-  generation,
-  actions,
-  onProduce,
-}: ScriptActionsProps): React.JSX.Element {
+export function ScriptActions({ generation }: { generation: VideoGeneration }): React.JSX.Element {
   const { message } = App.useApp()
-  const navigate = useNavigate()
+  const actions = getGenerationActions(generation)
   const review = useRetryScriptReview()
   const regenerate = useRegenerateVideoScript()
-  const disabled = actions.disabled || regenerate.isPending
-
-  const handleRetry = async (): Promise<void> => {
+  const disabled =
+    actions.disabled || generation.scriptReview.running || review.isPending || regenerate.isPending
+  const retry = async (): Promise<void> => {
+    if (disabled) return
     try {
       if (actions.editable) await review.mutateAsync(generation.id)
-      else await regenerate.mutateAsync({ id: generation.id, body: {} })
+      else
+        await regenerate.mutateAsync({ id: generation.id, body: { attempt: generation.attempt } })
     } catch (error) {
-      message.error(`提交失败：${getErrorMessage(error)}`)
+      message.error(getErrorMessage(error))
     }
   }
-
+  if (!actions.editable)
+    return (
+      <Button type="primary" loading={regenerate.isPending} disabled={disabled} onClick={retry}>
+        {actions.rescriptLabel}
+      </Button>
+    )
   return (
-    <Flex vertical gap={8}>
-      {actions.editable && (
-        <ScriptReviewPanel
-          generation={generation}
-          disabled={disabled}
-          reviewing={review.isPending}
-          onReview={handleRetry}
-        />
-      )}
-      <Flex gap={8} wrap>
-        {actions.editable && (
-          <Button
-            type="primary"
-            disabled={actions.disabled}
-            onClick={() => onProduce(generation.id)}
-          >
-            准备素材与分镜
-          </Button>
-        )}
-        {(generation.edit || generation.renderId) && (
-          <Button onClick={() => void navigate(videoWorkflowUrl('edit', generation.id))}>
-            去视频剪辑
-          </Button>
-        )}
-        {!actions.editable && (
-          <Button loading={regenerate.isPending} disabled={disabled} onClick={handleRetry}>
-            {actions.rescriptLabel}
-          </Button>
-        )}
-      </Flex>
-    </Flex>
+    <ScriptReviewPanel
+      generation={generation}
+      disabled={disabled}
+      reviewing={review.isPending}
+      onReview={retry}
+    />
   )
 }

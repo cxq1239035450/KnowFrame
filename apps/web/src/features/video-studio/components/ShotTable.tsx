@@ -1,109 +1,156 @@
 /**
- * @file 镜头规划表
- * @description 调整画面与镜头边界，用于生成素材。起点由上一段推导，最后一段固定到视频结尾。
+ * @file 镜头规划
+ * @description 调节分镜时间与智能分组边界，按章分页导航长视频分镜，支持拆分与删除，按需加载大屏资源编辑器。
  */
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
-import { VIDEO_MAX_SHOT_VISUAL, VIDEO_MAX_SHOTS, type VideoShot } from '@knowframe/shared'
-import { Button, Flex, Input, InputNumber, Table } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
-import { addShot, chainShots, formatSec, removeShot, type ShotDraft, updateShot } from '../shots'
+import { PlusOutlined } from '@ant-design/icons'
+import {
+  VIDEO_MAX_SHOTS,
+  VIDEO_SEGMENT_MAX_SEC,
+  videoChapterRanges,
+  type VideoReferenceImage,
+  type VideoClipSegment,
+  VideoClipSplitMode,
+} from '@knowframe/shared'
+import { Button, Flex, Select, Typography } from 'antd'
+import { lazy, Suspense, useState } from 'react'
+import {
+  addShot,
+  chainShots,
+  formatSec,
+  removeShot,
+  type ShotDraft,
+  updateShot,
+  setGroupStart,
+} from '../shots'
+import { ShotRowCard } from './ShotRowCard'
+
+const ShotEditor = lazy(() =>
+  import('./ShotEditor').then(module => ({ default: module.ShotEditor })),
+)
 
 interface ShotTableProps {
+  generationId: string
+  references: VideoReferenceImage[]
+  uploading: boolean
+  firstFrameOnly: boolean
+  hasProductSheet?: boolean
+  segments: VideoClipSegment[]
+  splitMode: VideoClipSplitMode
   shots: ShotDraft[]
   durationSec: number
   disabled: boolean
   onChange: (shots: ShotDraft[]) => void
 }
 
-type ShotRow = VideoShot & { index: number }
-
 export function ShotTable({
   shots,
   durationSec,
   disabled,
   onChange,
+  splitMode,
+  ...assets
 }: ShotTableProps): React.JSX.Element {
-  const rows: ShotRow[] = chainShots(shots, durationSec).map((shot, index) => ({ ...shot, index }))
-  const lastIndex = rows.length - 1
-  const patch = (index: number, value: Partial<ShotDraft>): void =>
-    onChange(updateShot(shots, index, value))
-
-  const columns: ColumnsType<ShotRow> = [
-    {
-      title: '时间',
-      key: 'range',
-      width: 96,
-      render: (_, row) => `${formatSec(row.startSec)}–${formatSec(row.endSec)}`,
-    },
-    {
-      title: '结束(秒)',
-      dataIndex: 'endSec',
-      width: 104,
-      render: (endSec: number, row) => (
-        <InputNumber
-          size="small"
-          min={0.1}
-          max={durationSec}
-          step={0.1}
-          value={endSec}
-          disabled={disabled || row.index === lastIndex}
-          onChange={value => patch(row.index, { endSec: value ?? endSec })}
-        />
-      ),
-    },
-    {
-      title: '画面与运镜',
-      dataIndex: 'visual',
-      render: (visual: string, row) => (
-        <Input.TextArea
-          size="small"
-          autoSize={{ minRows: 1, maxRows: 4 }}
-          value={visual}
-          placeholder="主体、景别和镜头运动，例如从全景缓慢推近铭牌"
-          maxLength={VIDEO_MAX_SHOT_VISUAL}
-          disabled={disabled}
-          onChange={event => patch(row.index, { visual: event.target.value })}
-        />
-      ),
-    },
-    {
-      title: '',
-      key: 'action',
-      width: 48,
-      render: (_, row) => (
-        <Button
-          size="small"
-          type="text"
-          danger
-          aria-label="删除分段"
-          icon={<DeleteOutlined />}
-          disabled={disabled || shots.length === 1}
-          onClick={() => onChange(removeShot(shots, row.index))}
-        />
-      ),
-    },
-  ]
+  const [editor, setEditor] = useState<{ index: number; resourceName?: string }>()
+  const rows = chainShots(shots, durationSec)
+  const [position, setPosition] = useState(0)
+  const chapters = videoChapterRanges(durationSec)
+  const pages: Array<{ index: number; label: string }> = []
+  let previous = -1
+  for (const [i, shot] of rows.entries()) {
+    const chapter = chapters.findIndex(c => shot.startSec < c.endSec)
+    if (previous !== chapter || i - (pages.at(-1)?.index ?? 0) >= 8) {
+      pages.push({
+        index: i,
+        label:
+          (durationSec > VIDEO_SEGMENT_MAX_SEC ? '第 ' + (chapter + 1) + ' 章 · ' : '') +
+          formatSec(shot.startSec) +
+          ' 起 · 镜头 ' +
+          (i + 1),
+      })
+      previous = chapter
+    }
+  }
+  const page = Math.max(
+    0,
+    pages.findLastIndex(p => p.index <= Math.min(position, rows.length - 1)),
+  )
+  const first = pages[page]?.index ?? 0
+  const max = shots.length >= VIDEO_MAX_SHOTS
 
   return (
-    <Flex vertical gap={8}>
-      <Table
-        scroll={{ x: 480 }}
-        rowKey="index"
-        size="small"
-        columns={columns}
-        dataSource={rows}
-        pagination={false}
-      />
-      <div>
-        <Button
-          size="small"
-          icon={<PlusOutlined />}
-          disabled={disabled || shots.length >= VIDEO_MAX_SHOTS}
-          onClick={() => onChange(addShot(shots, durationSec))}
-        >
-          添加分段
-        </Button>
-      </div>
+    <Flex vertical gap={10}>
+      {pages.length > 1 && (
+        <Flex gap={8} align="center" wrap>
+          <Button disabled={!page} onClick={() => setPosition(pages[page - 1]!.index)}>
+            上一组
+          </Button>
+          <Select
+            aria-label="分镜导航"
+            style={{ flex: 1, minWidth: 190 }}
+            value={first}
+            options={pages.map(p => ({ label: p.label, value: p.index }))}
+            onChange={setPosition}
+          />
+          <Button disabled={!pages[page + 1]} onClick={() => setPosition(pages[page + 1]!.index)}>
+            下一组
+          </Button>
+          <Typography.Text type="secondary">共 {rows.length} 镜</Typography.Text>
+        </Flex>
+      )}
+      {rows.slice(first, pages[page + 1]?.index).map((shot, local) => {
+        const index = first + local
+        return (
+          <ShotRowCard
+            key={index}
+            index={index}
+            shot={shot}
+            nextShot={rows[index + 1]}
+            rows={rows}
+            segments={assets.segments}
+            references={assets.references}
+            splitMode={splitMode}
+            firstFrameOnly={assets.firstFrameOnly}
+            hasProductSheet={assets.hasProductSheet}
+            disabled={disabled}
+            maxReached={max}
+            canRemove={shots.length > 1}
+            onGroupStartChange={checked => onChange(setGroupStart(shots, index, checked))}
+            onEndSecChange={endSec => onChange(updateShot(shots, index, { endSec }))}
+            onOmitProductSheetChange={omit =>
+              onChange(updateShot(shots, index, { omitProductSheet: omit ? true : undefined }))
+            }
+            onVisualChange={visual => onChange(updateShot(shots, index, { visual }))}
+            onOpenEditor={resourceName => setEditor({ index, resourceName })}
+            onSplit={() => onChange(addShot(shots, durationSec, index))}
+            onRemove={() => onChange(removeShot(shots, index))}
+          />
+        )
+      })}
+      {editor && (
+        <Suspense fallback={<Typography.Text type="secondary">正在打开大屏编辑…</Typography.Text>}>
+          <ShotEditor
+            {...assets}
+            initialIndex={editor.index}
+            initialResource={editor.resourceName}
+            onClose={() => setEditor(undefined)}
+            shots={shots}
+            durationSec={durationSec}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        </Suspense>
+      )}
+      <Button
+        type="dashed"
+        icon={<PlusOutlined />}
+        disabled={disabled || max}
+        onClick={() => {
+          setPosition(shots.length)
+          onChange(addShot(shots, durationSec))
+        }}
+      >
+        添加分镜
+      </Button>
     </Flex>
   )
 }

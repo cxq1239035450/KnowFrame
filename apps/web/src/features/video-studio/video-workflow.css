@@ -1,4 +1,4 @@
-/* 视频制作共用的步骤导航、表单布局、参考图与字幕校对区。 */
+/* 视频创作共用的流程页头、表单布局、参考图与字幕校对区。 */
 .video-workflow {
   max-width: 100%;
   color: #52617a;
@@ -57,9 +57,46 @@ a.video-step:focus-visible {
   background: #eaf1ff;
   color: #164bbf;
 }
+.video-step[data-state='done'] .video-step-number {
+  border-color: #8fb0f5;
+  color: #1d54d4;
+  background: #eaf1ff;
+}
+.video-step[data-state='blocked'] {
+  color: #8594ab;
+  cursor: not-allowed;
+}
 
-.video-task-picker {
+.video-workflow-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
   margin-bottom: 16px;
+  padding: 8px 12px;
+  border: 1px solid #e3e8f0;
+  border-radius: 10px;
+  background: white;
+}
+.video-workflow-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+.video-workflow-task > .ant-typography-ellipsis {
+  min-width: 0;
+}
+.video-workflow-header > .video-workflow {
+  flex: 1 1 auto;
+}
+.video-workflow-next {
+  margin-inline-start: auto;
+}
+.video-render-current > td {
+  background: #f5f8ff;
 }
 
 .video-brief-start {
@@ -204,8 +241,9 @@ a.video-step:focus-visible {
   .video-submit-bar > .ant-btn {
     flex: auto;
   }
-  .video-task-picker > .ant-btn {
-    margin-inline-start: 0 !important;
+  .video-workflow-next {
+    margin-inline-start: 0;
+    flex: auto;
   }
   .video-cue {
     padding: 8px;

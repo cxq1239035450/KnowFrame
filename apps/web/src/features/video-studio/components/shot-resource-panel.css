@@ -1,0 +1,154 @@
+/* 分镜编辑器深色资源侧栏，跟随外层滚动，缩略图选中与键盘焦点独立呈现。 */
+.shot-resource-panel {
+  color: #eee;
+  background: #1e1e29;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.shot-resource-panel .srp-header {
+  padding: 12px 12px 12px 18px;
+  gap: 10px;
+  border-bottom: 1px solid #ffffff12;
+}
+.shot-resource-panel .srp-header strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.shot-resource-panel .srp-header button {
+  margin-left: auto;
+}
+.shot-resource-panel .srp-caption {
+  color: #b0afbe;
+  font-size: 12px;
+}
+.shot-resource-panel .srp-content,
+.shot-resource-panel .srp-images {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.shot-resource-panel .srp-content {
+  padding: 18px 18px 0;
+}
+.shot-resource-panel .srp-images {
+  gap: 8px;
+}
+.shot-resource-panel .srp-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.shot-resource-panel .srp-kinds .srp-kind-person {
+  --kind-color: #37d59d;
+}
+.shot-resource-panel .srp-kinds .srp-kind-prop {
+  --kind-color: #56aeff;
+}
+.shot-resource-panel .srp-kinds .srp-kind-scene {
+  --kind-color: #ffb347;
+}
+.shot-resource-panel .srp-kinds .ant-radio-button-wrapper {
+  padding: 0;
+  text-align: center;
+  border: 1px solid #ffffff21;
+  border-radius: 7px;
+  background: #ffffff06;
+  color: #dddce8;
+  white-space: nowrap;
+}
+.shot-resource-panel .srp-kinds .ant-radio-button-wrapper::before {
+  display: none;
+}
+.shot-resource-panel .srp-kinds .anticon {
+  color: var(--kind-color);
+}
+.shot-resource-panel .srp-kinds .ant-radio-button-wrapper-checked {
+  border-color: var(--kind-color);
+  color: var(--kind-color);
+  background: color-mix(in srgb, var(--kind-color) 12%, transparent);
+}
+.shot-resource-panel label[for] {
+  display: block;
+  margin-bottom: 7px;
+}
+.shot-resource-panel [role='alert'] {
+  color: #ff989b;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.shot-resource-panel .srp-thumbnails {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.shot-resource-panel .srp-thumbnails button {
+  position: relative;
+  cursor: pointer;
+  padding: 0;
+  border: 2px solid transparent;
+  background: #16161d;
+  border-radius: 8px;
+  overflow: hidden;
+  aspect-ratio: 1.64;
+}
+.shot-resource-panel .srp-thumbnails button:hover:not(:disabled) {
+  border-color: #ab99ff;
+}
+.shot-resource-panel .srp-thumbnails button[aria-pressed='true'] {
+  border-color: #8569ff;
+}
+.shot-resource-panel .srp-thumbnails button:disabled {
+  cursor: not-allowed;
+}
+.shot-resource-panel .srp-thumbnails button:focus-visible,
+.shot-resource-panel .srp-preview:focus-visible {
+  outline: 2px solid #b9a8ff;
+  outline-offset: 2px;
+}
+.shot-resource-panel .srp-thumbnails .anticon {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  border-radius: 6px 0 0;
+  padding: 3px;
+  font-size: 12px;
+  background: #7457ed;
+  color: #fff;
+}
+.shot-resource-panel .srp-thumbnails img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.shot-resource-panel .srp-preview {
+  background: #14141b;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.shot-resource-panel .srp-preview img {
+  height: clamp(102px, 18vh, 160px);
+  object-fit: contain;
+}
+.shot-resource-panel .srp-file .srp-caption {
+  margin-right: 8px;
+}
+.shot-resource-panel .srp-actions {
+  display: flex;
+  gap: 8px;
+  padding: 18px;
+}
+.shot-resource-panel .srp-actions button {
+  flex: 1;
+}
+.shot-resource-panel .srp-actions .ant-btn-primary:not(:disabled) {
+  background: #7457ed;
+}
+.shot-resource-panel .srp-actions .ant-btn-primary:not(:disabled):hover {
+  background: #846af5;
+}
+.shot-resource-panel .srp-remove {
+  padding: 12px;
+  border-top: 1px solid #ffffff12;
+}

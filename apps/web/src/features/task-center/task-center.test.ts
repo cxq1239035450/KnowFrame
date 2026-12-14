@@ -41,10 +41,10 @@ describe('taskLink', () => {
     expect(link(TaskActivityKind.TREND_SUMMARY)).toBe('/intel?tab=collections&collection=x1')
     expect(link(TaskActivityKind.AUDIENCE_PERSONA)).toBe('/intel?tab=personas')
     expect(link(TaskActivityKind.VIDEO_ANALYSIS)).toBe('/video-analysis?analysis=x1')
-    expect(link(TaskActivityKind.VIDEO_SCRIPT)).toBe('/video-studio?tab=generate&generation=x1')
-    expect(link(TaskActivityKind.VIDEO_RENDER)).toBe('/video-studio?tab=generate&generation=x1')
+    expect(link(TaskActivityKind.VIDEO_SCRIPT)).toBe('/video-studio?generation=x1')
+    expect(link(TaskActivityKind.VIDEO_RENDER)).toBe('/video-studio?generation=x1')
     expect(link(TaskActivityKind.VIDEO_PUBLICATION)).toBe(
-      '/video-studio?tab=publish&publishRender=x1',
+      '/video-publishing?tab=publish&publishRender=x1',
     )
     expect(link(TaskActivityKind.KNOWLEDGE_ASSESSMENT, 'a b')).toBe(
       '/knowledge-approvals?candidate=a%20b',

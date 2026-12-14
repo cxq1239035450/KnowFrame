@@ -1,10 +1,13 @@
 /**
  * @file 入库审批工作区
- * @description 入库审批页的主体：当前企业的筛选栏（状态、来源）、勾选后出现的批量审批栏、候选列表与候选详情抽屉。持有分页与勾选状态，筛选或翻页时清空勾选；只能勾选当前页的待审批候选，列表刷新后已不是待审批的候选自动从勾选中去掉。抽屉中的“通过并看下一条”按当前页顺序找下一条待审批候选。
+ * @description 入库审批页的主体：当前企业的筛选栏（状态、来源）、勾选后出现的批量审批栏、候选列表与候选详情抽屉。持有分页与勾选状态，筛选或翻页时清空勾选；只能勾选当前页的待审批候选，列表刷新后已不是待审批的候选自动从勾选中去掉。抽屉中的“通过并看下一条”按当前页顺序找下一条待审批候选。待审批为空时提示已全部处理，主按钮进入知识库。
  */
+import { ArrowRightOutlined } from '@ant-design/icons'
 import { KnowledgeCandidateStatus } from '@knowframe/shared'
-import { Alert, Card, Flex } from 'antd'
+import { Alert, Button, Card, Empty, Flex } from 'antd'
 import { useState } from 'react'
+import { Link } from 'react-router'
+import { KNOWLEDGE_URL } from '@/lib/flow-links'
 import { useWorkspace } from '@/lib/workspace-context'
 import { getErrorMessage } from '@/lib/request'
 import { useKnowledgeCandidates, useKnowledgeCandidateStats } from '../api/knowledge-approvals.api'
@@ -82,6 +85,17 @@ export function ApprovalWorkspace({ params }: { params: ApprovalParams }): React
           }}
           onSelectionChange={setSelectedIds}
           onOpen={params.openCandidate}
+          emptyText={
+            status === KnowledgeCandidateStatus.PENDING ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="待审批的候选已全部处理">
+                <Link to={KNOWLEDGE_URL}>
+                  <Button type="primary">
+                    去知识库 <ArrowRightOutlined />
+                  </Button>
+                </Link>
+              </Empty>
+            ) : undefined
+          }
         />
       </Flex>
       <CandidateDrawer

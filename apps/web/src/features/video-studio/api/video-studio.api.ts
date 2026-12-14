@@ -1,9 +1,11 @@
 /**
- * @file 视频工作室接口与 Query hooks
+ * @file 视频创作接口与 Query hooks
  * @description 封装工作室的生成任务、脚本审核、定向优化、剪辑合成与成片管理请求，任务执行中自动轮询并刷新相关缓存。
  */
 import {
+  type IntelTopic,
   IntelTopicSchema,
+  type PageResult,
   pageResultSchema,
   type RegenerateVideoScriptRequest,
   type ProductionReviewRequest,
@@ -11,16 +13,31 @@ import {
   type ComposeVideoRequest,
   type RenderVideoRequest,
   type UpdateVideoPublishCopyRequest,
+  type UploadVideoRenderResult,
   UploadVideoRenderResultSchema,
+  type VideoClip,
+  type VideoClipPlan,
+  type VideoGeneration,
   VideoGenerationSchema,
+  type VideoGenerationListQuery,
   VideoClipListSchema,
+  VideoClipPlanSchema,
+  type VideoRender,
   VideoRenderSchema,
+  type VideoStudioMeta,
   VideoStudioMetaSchema,
 } from '@knowframe/shared'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseMutationResult,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
 import { request } from '@/lib/request'
-import type { StudioTab } from '../hooks/useStudioParams'
+import type { PublishingTab } from '../hooks/usePublishingParams'
 import { videoPublicationKeys } from './video-publication.api'
 import { shouldPollGeneration } from '../generation-status'
 
@@ -42,7 +59,8 @@ export const videoStudioKeys = {
   meta: ['video-studio', 'meta'] as const,
   generations: ['video-generations'] as const,
   generationLists: ['video-generations', 'list'] as const,
-  generationList: (query: PageQuery) => [...videoStudioKeys.generationLists, query] as const,
+  generationList: (query: VideoGenerationListQuery) =>
+    [...videoStudioKeys.generationLists, query] as const,
   generation: (id: string) => [...videoStudioKeys.generations, 'detail', id] as const,
   renders: ['video-renders'] as const,
   renderList: (query: PageQuery) => [...videoStudioKeys.renders, 'list', query] as const,
@@ -51,7 +69,7 @@ export const videoStudioKeys = {
 }
 
 /** 行业下拉：全部行业采集配置（含停用的，旧配置下审批过的画像与规律仍可使用） */
-export function useIndustryTopics() {
+export function useIndustryTopics(): UseQueryResult<PageResult<IntelTopic>> {
   return useQuery({
     queryKey: videoStudioKeys.topics,
     queryFn: ({ signal }) =>
@@ -59,7 +77,11 @@ export function useIndustryTopics() {
   })
 }
 
-export function useVideoClips(id: string, running: boolean, attempt: number) {
+export function useVideoClips(
+  id: string,
+  running: boolean,
+  attempt: number,
+): UseQueryResult<VideoClip[]> {
   return useQuery({
     queryKey: ['video-clips', id, attempt],
     queryFn: ({ signal }) =>
@@ -68,7 +90,7 @@ export function useVideoClips(id: string, running: boolean, attempt: number) {
   })
 }
 
-export function useVideoStudioMeta() {
+export function useVideoStudioMeta(): UseQueryResult<VideoStudioMeta> {
   return useQuery({
     queryKey: videoStudioKeys.meta,
     queryFn: ({ signal }) =>
@@ -77,19 +99,22 @@ export function useVideoStudioMeta() {
   })
 }
 
-export function useVideoGenerations(query: PageQuery) {
+export function useVideoGenerations(
+  query: VideoGenerationListQuery,
+  enabled = true,
+): UseQueryResult<PageResult<VideoGeneration>> {
   return useQuery({
     queryKey: videoStudioKeys.generationList(query),
+    enabled,
     queryFn: ({ signal }) =>
       request('/video-generations', { query: { ...query }, schema: GenerationPageSchema, signal }),
-    placeholderData: keepPreviousData,
     refetchInterval: ({ state }) =>
-      state.data?.items.some(item => item.running) ? POLL_INTERVAL_MS : false,
+      state.data?.items.some(shouldPollGeneration) ? POLL_INTERVAL_MS : false,
   })
 }
 
 /** 执行结束（running 由 true 变 false）时刷新生成记录与成片列表 */
-export function useVideoGeneration(id: string | undefined) {
+export function useVideoGeneration(id: string | undefined): UseQueryResult<VideoGeneration> {
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: videoStudioKeys.generation(id ?? ''),
@@ -99,7 +124,7 @@ export function useVideoGeneration(id: string | undefined) {
     refetchInterval: ({ state }) =>
       state.data && shouldPollGeneration(state.data) ? POLL_INTERVAL_MS : false,
   })
-  const running = query.data?.running
+  const running = query.data && shouldPollGeneration(query.data)
   const wasRunning = useRef(false)
   useEffect(() => {
     if (wasRunning.current && running === false) {
@@ -114,7 +139,7 @@ export function useVideoGeneration(id: string | undefined) {
 
 function useGenerationStepMutation<T>(
   path: 'script' | 'revisions' | 'clip-runs' | 'compositions' | 'production-reviews',
-) {
+): UseMutationResult<VideoGeneration, Error, { id: string; body: T }> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: T }) =>
@@ -124,6 +149,7 @@ function useGenerationStepMutation<T>(
         schema: VideoGenerationSchema,
       }),
     onError: (_, { id }) => {
+      void queryClient.invalidateQueries({ queryKey: videoStudioKeys.generationLists })
       // 保存草稿与投递审核任务分两步执行，下发失败也要读取最新版本以便重试。
       void queryClient.invalidateQueries({ queryKey: videoStudioKeys.generation(id) })
     },
@@ -134,7 +160,7 @@ function useGenerationStepMutation<T>(
   })
 }
 
-export function useCreateVideoGeneration() {
+export function useCreateVideoGeneration(): UseMutationResult<VideoGeneration, Error, FormData> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (form: FormData) =>
@@ -146,27 +172,64 @@ export function useCreateVideoGeneration() {
   })
 }
 
-export function useRegenerateVideoScript() {
+export function useRegenerateVideoScript(): UseMutationResult<
+  VideoGeneration,
+  Error,
+  { id: string; body: RegenerateVideoScriptRequest }
+> {
   return useGenerationStepMutation<RegenerateVideoScriptRequest>('script')
 }
 
-export function useProductionReview() {
+export function useProductionReview(): UseMutationResult<
+  VideoGeneration,
+  Error,
+  { id: string; body: ProductionReviewRequest }
+> {
   return useGenerationStepMutation<ProductionReviewRequest>('production-reviews')
 }
 
-export function useVideoRevision() {
+export function useVideoRevision(): UseMutationResult<
+  VideoGeneration,
+  Error,
+  { id: string; body: VideoRevisionRequest }
+> {
   return useGenerationStepMutation<VideoRevisionRequest>('revisions')
 }
 
-export function useComposeVideo() {
+export function useComposeVideo(): UseMutationResult<
+  VideoGeneration,
+  Error,
+  { id: string; body: ComposeVideoRequest }
+> {
   return useGenerationStepMutation<ComposeVideoRequest>('compositions')
 }
 
-export function useGenerateClips() {
+/** 同一份审核内容只在确认弹窗内进行预估，不缓存上次的收费计划。 */
+export function useClipPlan(id: string, body: RenderVideoRequest): UseQueryResult<VideoClipPlan> {
+  return useQuery({
+    queryKey: ['video-clip-plan', id, body],
+    queryFn: ({ signal }) =>
+      request(`/video-generations/${id}/clip-preview`, {
+        method: 'POST',
+        body,
+        schema: VideoClipPlanSchema,
+        signal,
+      }),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useGenerateClips(): UseMutationResult<
+  VideoGeneration,
+  Error,
+  { id: string; body: RenderVideoRequest }
+> {
   return useGenerationStepMutation<RenderVideoRequest>('clip-runs')
 }
 
-export function useRetryScriptReview() {
+export function useRetryScriptReview(): UseMutationResult<VideoGeneration, Error, string> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) =>
@@ -180,7 +243,11 @@ export function useRetryScriptReview() {
   })
 }
 
-export function useUpdatePublishCopy() {
+export function useUpdatePublishCopy(): UseMutationResult<
+  VideoGeneration,
+  Error,
+  { id: string; body: UpdateVideoPublishCopyRequest }
+> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateVideoPublishCopyRequest }) =>
@@ -195,7 +262,7 @@ export function useUpdatePublishCopy() {
   })
 }
 
-export function useVideoRenders(query: PageQuery) {
+export function useVideoRenders(query: PageQuery): UseQueryResult<PageResult<VideoRender>> {
   return useQuery({
     queryKey: videoStudioKeys.renderList(query),
     queryFn: ({ signal }) =>
@@ -204,7 +271,7 @@ export function useVideoRenders(query: PageQuery) {
   })
 }
 
-export function useUploadVideoRender() {
+export function useUploadVideoRender(): UseMutationResult<UploadVideoRenderResult, Error, FormData> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (form: FormData) =>
@@ -218,12 +285,11 @@ export function useUploadVideoRender() {
 }
 
 /** 标签页保持挂载以保留表单输入，切换时刷新该页的数据。 */
-export function useStudioTabRefresh(): (tab: StudioTab) => void {
+export function usePublishingTabRefresh(): (tab: PublishingTab) => void {
   const queryClient = useQueryClient()
   return useCallback(
-    (tab: StudioTab) => {
-      const keys: Record<StudioTab, readonly unknown[]> = {
-        generate: videoStudioKeys.generationLists,
+    (tab: PublishingTab) => {
+      const keys: Record<PublishingTab, readonly unknown[]> = {
         videos: videoStudioKeys.renders,
         publish: videoPublicationKeys.all,
       }

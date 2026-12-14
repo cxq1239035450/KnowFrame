@@ -1,10 +1,10 @@
 /**
  * @file 行业采集配置列表
- * @description 分页展示行业采集配置：名称、关键词、Hashtag、版位、目标市场、内容语言（未限定显示“不限”）、启用开关（直接修改，停用后不参与定时采集）与编辑入口；没有删除操作。
+ * @description 分页展示行业采集配置：名称、关键词、Hashtag、版位、目标市场、内容语言（未限定显示“不限”）、启用开关（直接修改，停用后不参与定时采集）、立即采集（按该配置打开新建采集）与编辑入口；没有删除操作。空列表时提供“新增配置”按钮。
  */
-import { EditOutlined } from '@ant-design/icons'
+import { EditOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import type { IntelTopic } from '@knowframe/shared'
-import { Alert, App, Button, Flex, Switch, Table, Typography } from 'antd'
+import { Alert, App, Button, Empty, Flex, Switch, Table, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
@@ -14,11 +14,17 @@ import { PlacementTags, ValueTags } from './SocialTags'
 
 const PAGE_SIZE = 20
 
+interface IntelTopicTableProps {
+  onEdit: (topic: IntelTopic) => void
+  onCollect: (topic: IntelTopic) => void
+  onCreate: () => void
+}
+
 export function IntelTopicTable({
   onEdit,
-}: {
-  onEdit: (topic: IntelTopic) => void
-}): React.JSX.Element {
+  onCollect,
+  onCreate,
+}: IntelTopicTableProps): React.JSX.Element {
   const [page, setPage] = useState(1)
   const { message } = App.useApp()
   const { data, isFetching, error } = useIntelTopics({ page, pageSize: PAGE_SIZE })
@@ -84,11 +90,21 @@ export function IntelTopicTable({
     {
       title: '操作',
       key: 'action',
-      width: 80,
+      width: 170,
       render: (_, topic) => (
-        <Button type="link" size="small" icon={<EditOutlined />} onClick={() => onEdit(topic)}>
-          编辑
-        </Button>
+        <Flex gap={0}>
+          <Button
+            type="link"
+            size="small"
+            icon={<ThunderboltOutlined />}
+            onClick={() => onCollect(topic)}
+          >
+            立即采集
+          </Button>
+          <Button type="link" size="small" icon={<EditOutlined />} onClick={() => onEdit(topic)}>
+            编辑
+          </Button>
+        </Flex>
       ),
     },
   ]
@@ -112,7 +128,15 @@ export function IntelTopicTable({
           onChange: setPage,
           showSizeChanger: false,
         }}
-        locale={{ emptyText: '还没有行业采集配置，添加行业关键词与 Hashtag 后即可采集爆款内容' }}
+        locale={{
+          emptyText: (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有行业采集配置">
+              <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
+                新增配置
+              </Button>
+            </Empty>
+          ),
+        }}
       />
     </Flex>
   )

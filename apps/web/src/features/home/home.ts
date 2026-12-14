@@ -1,6 +1,6 @@
 /**
  * @file 首页展示配置与纯函数
- * @description 管理首页路由与状态文案、最近会话筛选、回答状态判断和待办指令。
+ * @description 管理首页路由（看板数字与待办按标识落到具体子视图）与状态文案、最近会话筛选、回答状态判断和待办指令。
  */
 import {
   APP_SECTION_LABELS,
@@ -18,6 +18,36 @@ import {
 /** 功能页标识与前端路由一一对应：/intel、/video-studio 等 */
 export function sectionPath(section: AppSection): string {
   return `/${section}`
+}
+
+/** 看板数字与待办的稳定标识 → 具体子视图；看板不返回记录 id，只能落到对应列表 */
+const DASHBOARD_LINKS: Readonly<Record<string, string>> = {
+  'intel.collections': '/intel?tab=collections',
+  'intel.items': '/intel?tab=news',
+  'intel.socialVideos': '/intel?tab=videos',
+  'intel.topics': '/intel?tab=topics',
+  'intel.failedCollections': '/intel?tab=collections',
+  'intel.failedReviews': '/intel?tab=collections',
+  'intel.failedSummaries': '/intel?tab=collections',
+  'intel.anomalousReviews': '/intel?tab=collections',
+  'intel.failedPersonas': '/intel?tab=personas',
+  'knowledge.entries': '/knowledge',
+  'knowledge.pendingCandidates': '/knowledge-approvals?status=pending',
+  'knowledge.conflictingCandidates': '/knowledge-approvals?status=pending',
+  'knowledge.failedCandidates': '/knowledge-approvals?status=failed',
+  'video.generations': '/video-studio?tasks=1',
+  'video.failedGenerations': '/video-studio?tasks=1',
+  'video.scripted': '/video-studio?tasks=1',
+  'video.renders': '/video-publishing?tab=videos',
+  'video.publications': '/video-publishing?tab=publish',
+  'video.failedPublications': '/video-publishing?tab=publish',
+  'video.analyses': '/video-analysis',
+  'video.failedAnalyses': '/video-analysis',
+}
+
+/** 首页数字与待办的跳转地址：已知标识落到具体子视图与筛选，未知标识回到功能页 */
+export function dashboardLink(item: Pick<DashboardMetric, 'key' | 'section'>): string {
+  return DASHBOARD_LINKS[item.key] ?? sectionPath(item.section)
 }
 
 export const SECTION_TAG_COLORS: Record<AppSection, string> = {

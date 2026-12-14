@@ -1,16 +1,18 @@
 /**
  * @file 外贸预设表单规则
- * @description 新建生成任务“外贸预设”模式的纯函数：按内容方向列出快捷卡片与全部预设、切换方向时挑选允许的预设、选择预设时预填的默认选项（呈现形式、节奏、语气、运镜、询盘动作、画面风格与建议时长），以及任务详情中外贸预设的摘要文字；默认值规则与服务端共用 shared 中的 resolveVideoTradeOptions。
+ * @description 新建生成任务的模式与创作模板对应关系（自由创作在前、为默认；外贸产品），以及“外贸产品”模式的纯函数：按内容方向列出快捷卡片与全部预设、切换方向时挑选允许的预设、选择预设时预填的默认选项（呈现形式、节奏、语气、运镜、询盘动作、画面风格与建议时长），以及任务详情中外贸预设的摘要文字；默认值规则与服务端共用 shared 中的 resolveVideoTradeOptions。
  */
 import {
   findVideoInquiryCta,
   findVideoTradePreset,
+  getVideoContentTemplate,
   resolveVideoTradeOptions,
   suggestVideoTradeDuration,
   VIDEO_CONTENT_DIRECTIONS,
   VIDEO_TRADE_PRESETS,
   type VideoCameraMotion,
   type VideoContentDirection,
+  VideoContentTemplate,
   type VideoInquiryCtaId,
   type VideoPace,
   type VideoPrimaryFormat,
@@ -22,10 +24,15 @@ import {
 
 export type GenerationMode = 'trade' | 'free'
 
-export const GENERATION_MODE_OPTIONS: { value: GenerationMode; label: string }[] = [
-  { value: 'trade', label: '外贸预设' },
-  { value: 'free', label: '自由创作' },
-]
+/** 表单模式对应的创作模板，名称取自 shared 的模板描述 */
+export const GENERATION_MODE_TEMPLATE: Record<GenerationMode, VideoContentTemplate> = {
+  free: VideoContentTemplate.FREE,
+  trade: VideoContentTemplate.TRADE_PRODUCT,
+}
+
+export const GENERATION_MODE_OPTIONS: { value: GenerationMode; label: string }[] = (
+  ['free', 'trade'] as const
+).map(value => ({ value, label: getVideoContentTemplate(GENERATION_MODE_TEMPLATE[value]).label }))
 
 /** 选择预设后预填到表单的字段 */
 export interface TradePresetDefaults {

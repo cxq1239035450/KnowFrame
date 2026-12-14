@@ -1,59 +1,79 @@
 /**
  * @file 产品三视图设定图面板
- * @description 生成视频页的“1. 产品三视图设定图”：展示当前选用的一张设定图（正面、侧面、背面画在同一张图上）与生成进度（含已等待时长），支持附修改意见重新生成、上传替换、查看并选用历史版本，并由人工确认；确认后才能在下方生成视频，换成其他版本会退回未确认。生成中由 hook 自动轮询。
+ * @description 查看、生成、上传、切换和跳过产品三视图，并可把当前版本存入素材库（Agent 生成的版本标注为 AI 生成）。审核与生成期间锁定修改操作，存入素材库不受限制。
  */
-import { CheckOutlined, HistoryOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
-import { VIDEO_IMAGE_MIME_TYPES, type VideoGeneration } from '@knowframe/shared'
-import { Alert, App, Button, Card, Flex, Result, Skeleton, Tag, Tooltip, Upload } from 'antd'
+import { CloudUploadOutlined, HistoryOutlined, ReloadOutlined } from '@ant-design/icons'
+import type { VideoGeneration } from '@knowframe/shared'
+import { Alert, App, Button, Card, Flex, Result, Skeleton } from 'antd'
 import { useState } from 'react'
-import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import {
   useConfirmProductViews,
   useGenerateProductViews,
-  useProductViews,
+  type useProductViews,
   useSelectProductView,
   useUploadProductView,
 } from '../api/product-views.api'
+import { useSaveProductViewToLibrary } from '../api/asset-library.api'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import {
   buildViewUploadForm,
-  checkConfirmable,
   formatWaited,
+  productViewErrorMessage,
   runningSince,
   selectableVersions,
-  validateViewImage,
 } from '../product-views'
 import { ProductViewCard } from './ProductViewCard'
-import { ProductViewHistoryModal } from './ProductViewHistoryModal'
-import { RegenerateViewsModal } from './RegenerateViewsModal'
+import { ProductViewsFallbackCard } from './ProductViewsFallbackCard'
+import { ProductViewUploadButton, ProductViewsStatusExtra } from './ProductViewsHeader'
+import { ProductViewsModals } from './ProductViewsModals'
 
 export function ProductViewsPanel({
   generation,
+  query,
+  onConfirmed,
+  locked,
 }: {
+  query: ReturnType<typeof useProductViews>
+  locked: boolean
+  onConfirmed: () => void
   generation: VideoGeneration
 }): React.JSX.Element {
   const { message } = App.useApp()
-  const { data: set, isLoading, error } = useProductViews(generation.id, generation.running)
+  const { data: set, isLoading, error, refetch } = query
   const generate = useGenerateProductViews()
   const upload = useUploadProductView()
   const select = useSelectProductView()
   const confirm = useConfirmProductViews()
   const [regenerating, setRegenerating] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  const [savingToLibrary, setSavingToLibrary] = useState(false)
+  const saveToLibrary = useSaveProductViewToLibrary()
   const waited = useElapsedSeconds(runningSince(set), Boolean(set?.running))
 
   const wrap = (body: React.ReactNode, extra?: React.ReactNode): React.JSX.Element => (
-    <Card title="1. 产品三视图设定图" size="small" extra={extra}>
+    <Card title="产品三视图" size="small" extra={extra}>
       {body}
     </Card>
   )
 
   if (isLoading) return wrap(<Skeleton active paragraph={{ rows: 6 }} />)
-  if (!set) return wrap(<Result status="error" title={getErrorMessage(error)} />)
+  if (!set || error)
+    return wrap(
+      <Result
+        status="error"
+        title={productViewErrorMessage(getErrorMessage(error))}
+        extra={<Button onClick={() => void refetch()}>重试</Button>}
+      />,
+    )
 
-  const busy = set.running || generate.isPending || upload.isPending || select.isPending
-  const confirmable = checkConfirmable(set)
+  const busy =
+    locked ||
+    confirm.isPending ||
+    set.running ||
+    generate.isPending ||
+    upload.isPending ||
+    select.isPending
   const versionCount = selectableVersions(set).length
 
   const run = async (action: () => Promise<unknown>, success: string): Promise<void> => {
@@ -61,7 +81,7 @@ export function ProductViewsPanel({
       await action()
       message.success(success)
     } catch (err) {
-      message.error(getErrorMessage(err))
+      message.error(productViewErrorMessage(getErrorMessage(err)))
     }
   }
 
@@ -71,60 +91,104 @@ export function ProductViewsPanel({
       setRegenerating(false)
     }, '已开始生成设定图，完成后自动刷新')
 
+  const submitSkip = (): void =>
+    void run(async () => {
+      const latest = await confirm.mutateAsync(
+        { generationId: generation.id, skipped: true },
+        { onError: () => void refetch() },
+      )
+      if (latest.confirmed && latest.skipped) onConfirmed()
+    }, '已确认本片无需产品三视图，进入分镜核对')
+
   const uploadButton = (label: string): React.JSX.Element => (
-    <Upload
-      accept={VIDEO_IMAGE_MIME_TYPES.join(',')}
-      showUploadList={false}
-      disabled={busy}
-      beforeUpload={file => {
-        const invalid = validateViewImage(file)
-        if (invalid) message.error(invalid)
-        else {
-          void run(
-            () =>
-              upload.mutateAsync({ generationId: generation.id, form: buildViewUploadForm(file) }),
-            '已上传并选用，请重新确认设定图',
+    <ProductViewUploadButton
+      label={label}
+      busy={busy}
+      uploading={upload.isPending}
+      onInvalid={reason => message.error(reason)}
+      onUploadFile={file =>
+        void run(
+          () => upload.mutateAsync({ generationId: generation.id, form: buildViewUploadForm(file) }),
+          '已上传并选用，请重新确认设定图',
+        )
+      }
+    />
+  )
+
+  const status = (
+    <ProductViewsStatusExtra
+      set={set}
+      busy={busy}
+      confirming={confirm.isPending}
+      onConfirm={viewId =>
+        void run(async () => {
+          const latest = await confirm.mutateAsync(
+            { generationId: generation.id, viewId },
+            { onError: () => void refetch() },
           )
-        }
-        return false
-      }}
-    >
-      <Button icon={<UploadOutlined />} disabled={busy} loading={upload.isPending}>
-        {label}
-      </Button>
-    </Upload>
+          if (latest.confirmed && latest.current?.id === viewId) onConfirmed()
+        }, '已确认设定图，可以核对分镜并送审')
+      }
+    />
   )
 
-  const status = set.confirmed ? (
-    <Tag color="success" icon={<CheckOutlined />}>
-      <Tooltip title={set.confirmedAt ? formatDateTime(set.confirmedAt) : undefined}>
-        已确认
-      </Tooltip>
-    </Tag>
-  ) : (
-    <Tag color="warning">待确认</Tag>
+  const modals = (
+    <ProductViewsModals
+      set={set}
+      busy={busy}
+      regenerating={regenerating}
+      generating={generate.isPending}
+      showHistory={showHistory}
+      selectingId={select.isPending ? select.variables?.viewId : undefined}
+      savingToLibrary={savingToLibrary}
+      savingPending={saveToLibrary.isPending}
+      onSubmitGenerate={submitGenerate}
+      onCloseRegenerate={() => setRegenerating(false)}
+      onSelectVersion={selectedId =>
+        void run(
+          () => select.mutateAsync({ generationId: generation.id, viewId: selectedId }),
+          '已切换，请重新确认设定图',
+        )
+      }
+      onCloseHistory={() => setShowHistory(false)}
+      onSubmitSaveToLibrary={body =>
+        saveToLibrary.mutateAsync({
+          generationId: generation.id,
+          viewId: set.current?.id ?? '',
+          body,
+        })
+      }
+      onCloseSaveToLibrary={() => setSavingToLibrary(false)}
+    />
   )
 
-  if (!set.current && set.history.length === 0 && !set.running) {
+  if (set.skipped || (!set.current && set.history.length === 0 && !set.running)) {
+    const viewId = set.current?.id
     return wrap(
-      <Result
-        status="info"
-        title={generation.running ? '脚本生成后会自动生成设定图' : '还没有产品三视图设定图'}
-        subTitle="设定图包含正面、侧面和背面，用于保持各镜头的产品外观一致。"
-        extra={
-          <Flex gap={8} justify="center" wrap>
-            <Button
-              type="primary"
-              loading={generate.isPending}
-              disabled={generation.running || busy}
-              onClick={() => submitGenerate('')}
-            >
-              生成设定图
-            </Button>
-            {uploadButton('上传设定图')}
-          </Flex>
-        }
-      />,
+      <>
+        <ProductViewsFallbackCard
+          set={set}
+          generationRunning={generation.running}
+          busy={busy}
+          generating={generate.isPending}
+          confirming={confirm.isPending}
+          versionCount={versionCount}
+          uploadButton={uploadButton}
+          onGenerate={() => (set.current ? setRegenerating(true) : submitGenerate(''))}
+          onSkip={submitSkip}
+          onUnskip={() =>
+            void run(async () => {
+              const latest = await confirm.mutateAsync(
+                { generationId: generation.id, ...(viewId && { viewId }), skipped: false },
+                { onError: () => void refetch() },
+              )
+              if (latest.confirmed && !latest.skipped) onConfirmed()
+            }, '已恢复使用三视图设定图')
+          }
+          onOpenHistory={() => setShowHistory(true)}
+        />
+        {modals}
+      </>,
       status,
     )
   }
@@ -138,59 +202,33 @@ export function ProductViewsPanel({
           title={`正在由本机 Agent 生成设定图，已等待 ${formatWaited(waited)}。通常需要 5–15 分钟，可以先离开本页。`}
         />
       )}
-      {!set.running && confirmable.ok && (
-        <Alert
-          type="warning"
-          showIcon
-          title="请检查设定图里正面、侧面、背面的产品外观是否一致、是否与实物相符，确认后才能生成视频。"
-        />
-      )}
-      <ProductViewCard set={set} />
-      <Flex gap={8} wrap>
-        <Tooltip title={confirmable.ok ? undefined : confirmable.reason}>
+      <ProductViewCard set={set}>
+        <Flex gap={8} wrap>
           <Button
-            type="primary"
-            icon={<CheckOutlined />}
-            disabled={!confirmable.ok || busy}
-            loading={confirm.isPending}
-            onClick={() =>
-              void run(() => confirm.mutateAsync(generation.id), '已确认设定图，可以生成视频了')
-            }
+            type={set.current?.imageUrl ? 'default' : 'primary'}
+            icon={<ReloadOutlined />}
+            disabled={busy}
+            onClick={() => setRegenerating(true)}
           >
-            确认设定图
+            重新生成
           </Button>
-        </Tooltip>
-        <Button icon={<ReloadOutlined />} disabled={busy} onClick={() => setRegenerating(true)}>
-          重新生成
-        </Button>
-        {uploadButton('上传替换')}
-        <Button
-          icon={<HistoryOutlined />}
-          disabled={versionCount === 0}
-          onClick={() => setShowHistory(true)}
-        >
-          历史版本{versionCount ? `（${versionCount}）` : ''}
-        </Button>
-      </Flex>
-      <RegenerateViewsModal
-        open={regenerating}
-        submitting={generate.isPending}
-        onSubmit={submitGenerate}
-        onClose={() => setRegenerating(false)}
-      />
-      <ProductViewHistoryModal
-        set={set}
-        open={showHistory}
-        disabled={busy}
-        selectingId={select.isPending ? select.variables?.viewId : undefined}
-        onSelect={viewId =>
-          void run(
-            () => select.mutateAsync({ generationId: generation.id, viewId }),
-            '已切换，请重新确认设定图',
-          )
-        }
-        onClose={() => setShowHistory(false)}
-      />
+          {uploadButton(set.current?.imageUrl ? '上传替换' : '上传三视图')}
+          <Button disabled={busy} loading={confirm.isPending} onClick={submitSkip}>
+            无需三视图
+          </Button>
+          {versionCount > 0 && (
+            <Button icon={<HistoryOutlined />} onClick={() => setShowHistory(true)}>
+              历史版本（{versionCount}）
+            </Button>
+          )}
+          {set.current?.imageUrl && (
+            <Button icon={<CloudUploadOutlined />} onClick={() => setSavingToLibrary(true)}>
+              存入素材库
+            </Button>
+          )}
+        </Flex>
+      </ProductViewCard>
+      {modals}
     </Flex>,
     status,
   )

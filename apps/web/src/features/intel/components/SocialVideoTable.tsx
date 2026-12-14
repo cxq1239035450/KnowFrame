@@ -179,7 +179,7 @@ interface SocialVideoTableProps {
   selectedId?: string
   size?: 'small' | 'middle'
   pageSize?: number
-  emptyText: string
+  emptyText: React.ReactNode
 }
 
 export function SocialVideoTable({

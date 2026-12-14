@@ -31,6 +31,7 @@ const BASE: VideoGeneration = {
   visualStyle: null,
   topicId: null,
   enterpriseProfileId: null,
+  contentTemplate: 'trade_product',
   trade: null,
   title: '标题',
   imageDescription: null,

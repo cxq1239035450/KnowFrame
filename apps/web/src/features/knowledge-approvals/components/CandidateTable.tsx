@@ -1,6 +1,6 @@
 /**
  * @file 入库候选列表
- * @description 分页展示入库候选：标题（打开详情）、来源、归属企业（没有归属的标为未归属，只能驳回）、双审结论（Agent 评估 + bot 校验合并）、状态与创建时间；筛选到单一状态时隐藏状态列。查看待审批或全部候选时可以勾选，只有待审批的候选可选。数据与分页由外层传入。
+ * @description 分页展示入库候选：标题（打开详情）、来源、归属企业（没有归属的标为未归属，只能驳回）、双审结论（Agent 评估 + bot 校验合并）、状态与创建时间；筛选到单一状态时隐藏状态列。查看待审批或全部候选时可以勾选，只有待审批的候选可选。数据、分页与空列表内容由外层传入。
  */
 import type { KnowledgeCandidate, KnowledgeCandidateSource } from '@knowframe/shared'
 import { Table, Tag, Typography } from 'antd'
@@ -24,6 +24,7 @@ interface CandidateTableProps {
   onPageChange: (page: number) => void
   onSelectionChange: (ids: string[]) => void
   onOpen: (id: string) => void
+  emptyText?: React.ReactNode
 }
 
 function buildColumns(
@@ -93,6 +94,7 @@ export function CandidateTable({
   onPageChange,
   onSelectionChange,
   onOpen,
+  emptyText = '没有符合条件的入库候选',
 }: CandidateTableProps): React.JSX.Element {
   const names = useProfileNames()
   return (
@@ -124,7 +126,7 @@ export function CandidateTable({
         showSizeChanger: false,
         hideOnSinglePage: true,
       }}
-      locale={{ emptyText: '没有符合条件的入库候选' }}
+      locale={{ emptyText }}
     />
   )
 }

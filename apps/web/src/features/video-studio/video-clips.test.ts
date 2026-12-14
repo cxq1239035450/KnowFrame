@@ -6,12 +6,10 @@ import { describe, expect, it } from 'vitest'
 import { type VideoClip, type VideoGeneration, WHOLE_VIDEO_SHOT_INDEX } from '@knowframe/shared'
 import {
   buildClipRenderFields,
-  canRegenerateClip,
   captionsLabel,
   clipAudioLabel,
   clipShotLabel,
   describeClipEngine,
-  describeClipRun,
   effectiveGuideMode,
   formatClipSpec,
   initialClipModes,
@@ -33,12 +31,6 @@ const clip = (id: string, status: VideoClip['status'], createdAt: string): Video
   audio: false,
 })
 describe('镜头素材展示', () => {
-  it('只有明确结束的任务可重新生成', () => {
-    for (const status of ['unknown', 'submitting', 'running', 'generated', 'pending'] as const)
-      expect(canRegenerateClip(clip('a', status, '1'))).toBe(false)
-    expect(canRegenerateClip(clip('a', 'succeeded', '1'))).toBe(true)
-    expect(canRegenerateClip(clip('a', 'failed', '1'))).toBe(true)
-  })
   it('规格优先取任务设置，其次服务端默认，最后 720P 与标准模型', () => {
     const generation = { clipResolution: null, clipModel: null } as VideoGeneration
     expect(initialClipSpec(generation, null)).toEqual({ resolution: '720P', model: 'happywan' })
@@ -114,24 +106,7 @@ describe('生成方式与引导方式', () => {
     expect(silent).not.toHaveProperty('generateClips')
   })
 
-  it('确认文案包含规格、方式、重做数量与声音设置', () => {
-    const base = {
-      regenerateClipIds: ['a', 'b'],
-      spec: SPEC,
-      modes: MODES,
-      audio: false,
-      hasFirstFrame: false,
-    }
-    const text = describeClipRun(base)
-    expect(text).toContain('720P · HappyWan 标准')
-    expect(text).toContain('整段一次生成')
-    expect(text).toContain('第一段参考图优先')
-    expect(text).toContain('2 个重做素材')
-    expect(text).toContain('静音')
-    expect(text).toContain('更改声音设置会按新设置生成新素材')
-    expect(text).toContain('不会重复计费')
-    expect(describeClipRun({ ...base, audio: true })).toContain('含原生声音')
-    expect(text).not.toContain('字幕')
+  it('生成引擎说明区分声音与字幕设置', () => {
     expect(describeClipEngine(true).description).toContain('环境音和动作声音')
     expect(describeClipEngine(false).title).toContain('静音')
     expect(clipAudioLabel(true)).toBe('有声')
@@ -146,4 +121,17 @@ describe('生成方式与引导方式', () => {
     expect(isSilentAndUncaptioned(false, true)).toBe(false)
     expect(isSilentAndUncaptioned(true, true)).toBe(false)
   })
+})
+it('同首镜不同末镜分别展示，当前分段只按完整起止范围筛选', () => {
+  const old = clip('solo', 'succeeded', '2026-12-09T00:00:00Z')
+  const shorter = { ...old, shotEndIndex: 1, id: 'shorter' }
+  const grouped = { ...old, shotEndIndex: 2, id: 'grouped' }
+  const newer = { ...grouped, id: 'newer', createdAt: '2026-12-11T00:00:00Z' }
+  const clips = [newer, shorter, old, grouped]
+  expect(latestClips(clips)).toEqual([old, shorter, newer])
+  expect(latestClips(clips, [{ shotIndex: 0, shotEndIndex: 2, startSec: 0, endSec: 12 }])).toEqual([
+    newer,
+  ])
+  expect(latestClips(clips, [{ shotIndex: 0, startSec: 0, endSec: 4 }])).toEqual([old])
+  expect(latestClips(clips, [{ shotIndex: -1, startSec: 0, endSec: 12 }])).toEqual([])
 })

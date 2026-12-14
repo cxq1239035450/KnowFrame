@@ -1,6 +1,6 @@
 /**
- * @file 外贸预设模式字段
- * @description 按内容方向选择外贸预设并展示说明。登记在同一表单内，交由外层表单处理联动。
+ * @file 外贸脚本方向与预设
+ * @description 将业务方向和可选预设并列展示。外层表单负责在方向改变时修正不再适用的预设。
  */
 import {
   VIDEO_CONTENT_DIRECTIONS,
@@ -24,12 +24,14 @@ export function TradeModeFields(): React.JSX.Element {
 
   return (
     <>
-      <Form.Item name="contentDirection" label="内容方向">
-        <Segmented<VideoContentDirection> block options={DIRECTION_OPTIONS} />
-      </Form.Item>
-      <Form.Item name="presetId" label="内容预设">
-        <TradePresetPicker direction={direction} />
-      </Form.Item>
+      <div className="video-brief-pair">
+        <Form.Item name="contentDirection" label="内容方向">
+          <Segmented<VideoContentDirection> block options={DIRECTION_OPTIONS} />
+        </Form.Item>
+        <Form.Item name="presetId" label="内容预设">
+          <TradePresetPicker direction={direction} />
+        </Form.Item>
+      </div>
       <TradePresetInfo presetId={presetId} />
     </>
   )

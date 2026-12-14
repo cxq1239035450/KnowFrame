@@ -4,6 +4,7 @@
  */
 import { Activity, type ComponentType, memo, useLayoutEffect, useRef } from 'react'
 import { Route, Routes } from 'react-router'
+import { AssetLibraryPage } from '@/pages/AssetLibraryPage'
 import { EnterprisePage } from '@/pages/EnterprisePage'
 import { HomePage } from '@/pages/HomePage'
 import { IntelPage } from '@/pages/IntelPage'
@@ -13,9 +14,11 @@ import { NotFoundPage } from '@/pages/NotFoundPage'
 import { VideoAnalysisPage } from '@/pages/VideoAnalysisPage'
 import { VideoProductionPage } from '@/pages/VideoProductionPage'
 import { VideoEditingPage } from '@/pages/VideoEditingPage'
+import { VideoPublishingPage } from '@/pages/VideoPublishingPage'
 import { VideoStudioPage } from '@/pages/VideoStudioPage'
 import {
   APPROVALS_PATH,
+  ASSET_LIBRARY_PATH,
   ENTERPRISE_PATH,
   HOME_PATH,
   INTEL_PATH,
@@ -23,6 +26,7 @@ import {
   VIDEO_ANALYSIS_PATH,
   VIDEO_PRODUCTION_PATH,
   VIDEO_EDITING_PATH,
+  VIDEO_PUBLISHING_PATH,
   VIDEO_STUDIO_PATH,
 } from './navigation'
 import type { PageTab } from './page-tabs'
@@ -35,6 +39,8 @@ const PAGE_COMPONENTS: Readonly<Record<string, ComponentType>> = {
   [VIDEO_STUDIO_PATH]: VideoStudioPage,
   [VIDEO_PRODUCTION_PATH]: VideoProductionPage,
   [VIDEO_EDITING_PATH]: VideoEditingPage,
+  [VIDEO_PUBLISHING_PATH]: VideoPublishingPage,
+  [ASSET_LIBRARY_PATH]: AssetLibraryPage,
   [KNOWLEDGE_PATH]: KnowledgePage,
   [APPROVALS_PATH]: KnowledgeApprovalsPage,
 }

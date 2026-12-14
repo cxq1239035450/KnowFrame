@@ -1,11 +1,12 @@
 /**
  * @file 生成表单取值与提交数据测试
- * @description 覆盖初始值（外贸预设模式、预设默认值、默认投放位置的推荐画幅）、选择投放位置时按模式预填的规格、multipart 表单字段的构造（含可选行业、企业画像、内容/画面风格、创作参数，以及外贸预设字段只在外贸预设模式发送），以及选择行业时预填的市场与语言。
+ * @description 覆盖初始值（默认自由创作、预填的外贸预设默认值、默认投放位置的推荐规格）、按模式发送的创作模板、选择投放位置时按模式预填的规格、multipart 表单字段的构造（含可选行业、企业画像、内容/画面风格、创作参数，以及外贸预设字段只在外贸预设模式发送），以及选择行业时预填的市场与语言。
  */
 import {
   DEFAULT_PUBLISH_PLACEMENT,
   findPublishPlacement,
   VideoContentDirection,
+  VideoContentTemplate,
   VideoTradePresetId,
 } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
@@ -16,8 +17,14 @@ import {
   getTopicDefaults,
   INITIAL_GENERATION_VALUES,
 } from './generation-form'
+import { getTradePresetDefaults } from './trade-preset-form'
 
 const FREE_VALUES: GenerationFormValues = { ...INITIAL_GENERATION_VALUES, mode: 'free' }
+const TRADE_VALUES: GenerationFormValues = {
+  ...INITIAL_GENERATION_VALUES,
+  mode: 'trade',
+  ...getTradePresetDefaults(VideoTradePresetId.PRODUCT_OVERVIEW),
+}
 const TRADE_ONLY_FIELDS = [
   'presetId',
   'contentDirection',
@@ -31,14 +38,19 @@ const TRADE_ONLY_FIELDS = [
 ]
 
 describe('INITIAL_GENERATION_VALUES', () => {
-  it('默认外贸预设模式：产品快速展示，时长取预设建议，画幅取默认投放位置的推荐值', () => {
+  it('默认自由创作：时长与画幅取默认投放位置的推荐值，不预填画面风格', () => {
     const recommended = findPublishPlacement(DEFAULT_PUBLISH_PLACEMENT)?.recommended
-    expect(INITIAL_GENERATION_VALUES.mode).toBe('trade')
+    expect(INITIAL_GENERATION_VALUES.mode).toBe('free')
+    expect(INITIAL_GENERATION_VALUES.durationSec).toBe(recommended?.durationSec)
+    expect(INITIAL_GENERATION_VALUES.aspectRatio).toBe(recommended?.aspectRatio)
+    expect(INITIAL_GENERATION_VALUES.visualStyle).toBe('')
+  })
+
+  it('外贸字段预先按产品快速展示填好，切换到外贸产品时可直接使用', () => {
     expect(INITIAL_GENERATION_VALUES.contentDirection).toBe(VideoContentDirection.PRODUCT)
     expect(INITIAL_GENERATION_VALUES.presetId).toBe(VideoTradePresetId.PRODUCT_OVERVIEW)
-    expect(INITIAL_GENERATION_VALUES.durationSec).toBe(10)
-    expect(INITIAL_GENERATION_VALUES.visualStyle).toBe('商业棚拍')
-    expect(INITIAL_GENERATION_VALUES.aspectRatio).toBe(recommended?.aspectRatio)
+    expect(TRADE_VALUES.durationSec).toBe(10)
+    expect(TRADE_VALUES.visualStyle).toBe('商业棚拍')
   })
 })
 
@@ -62,6 +74,7 @@ describe('buildGenerationFormData', () => {
     expect(form.has('topicId')).toBe(false)
     expect(form.has('enterpriseProfileId')).toBe(false)
     expect(form.has('mode')).toBe(false)
+    expect(form.get('contentTemplate')).toBe(VideoContentTemplate.FREE)
     expect(form.has('clipAudio')).toBe(false)
     expect(form.has('captionsEnabled')).toBe(false)
   })
@@ -93,20 +106,21 @@ describe('buildGenerationFormData', () => {
   it('外贸预设：发送预设字段与去除空白的目标采购商、核心信息，不发送内容风格', () => {
     const form = buildGenerationFormData(
       {
-        ...INITIAL_GENERATION_VALUES,
+        ...TRADE_VALUES,
         contentStyle: '痛点解决',
         targetBuyer: ' 北美水处理工程承包商 ',
         coreMessage: ' 316 不锈钢阀体 ',
       },
       undefined,
     )
+    expect(form.get('contentTemplate')).toBe(VideoContentTemplate.TRADE_PRODUCT)
     expect(form.get('presetId')).toBe(VideoTradePresetId.PRODUCT_OVERVIEW)
     expect(form.get('contentDirection')).toBe('product')
-    expect(form.get('primaryFormat')).toBe(INITIAL_GENERATION_VALUES.primaryFormat)
-    expect(form.get('pace')).toBe(INITIAL_GENERATION_VALUES.pace)
-    expect(form.get('tone')).toBe(INITIAL_GENERATION_VALUES.tone)
-    expect(form.get('cameraMotion')).toBe(INITIAL_GENERATION_VALUES.cameraMotion)
-    expect(form.get('ctaId')).toBe(INITIAL_GENERATION_VALUES.ctaId)
+    expect(form.get('primaryFormat')).toBe(TRADE_VALUES.primaryFormat)
+    expect(form.get('pace')).toBe(TRADE_VALUES.pace)
+    expect(form.get('tone')).toBe(TRADE_VALUES.tone)
+    expect(form.get('cameraMotion')).toBe(TRADE_VALUES.cameraMotion)
+    expect(form.get('ctaId')).toBe(TRADE_VALUES.ctaId)
     expect(form.get('targetBuyer')).toBe('北美水处理工程承包商')
     expect(form.get('coreMessage')).toBe('316 不锈钢阀体')
     expect(form.get('visualStyle')).toBe('商业棚拍')
@@ -116,7 +130,7 @@ describe('buildGenerationFormData', () => {
   it('外贸预设：空白目标采购商与核心信息不发送，缺失的选项按预设默认值补全', () => {
     const form = buildGenerationFormData(
       {
-        ...INITIAL_GENERATION_VALUES,
+        ...TRADE_VALUES,
         presetId: VideoTradePresetId.QUALITY_INSPECTION,
         contentDirection: undefined,
         primaryFormat: undefined,

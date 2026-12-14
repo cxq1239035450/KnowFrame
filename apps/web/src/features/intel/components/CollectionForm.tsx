@@ -1,6 +1,6 @@
 /**
  * @file 热点资讯采集表单
- * @description 可选关联一个行业采集配置（选中后预填关键词、市场与语言，仍可修改），使用当前企业画像，填写关键词（最多 10 个）、目标市场与内容语言，发起一次热点资讯采集批次（只采集行业动态）；创建成功后通知上层打开该批次。
+ * @description 可选关联一个行业采集配置（选中后预填关键词、市场与语言，仍可修改），使用当前企业画像，填写关键词（最多 10 个）、目标市场与内容语言，发起一次热点资讯采集批次（只采集行业动态）；可由上层传入初始值（立即采集、重新采集）；创建成功后通知上层打开该批次。
  */
 import {
   INTEL_MAX_KEYWORDS,
@@ -27,8 +27,11 @@ const INITIAL_VALUES: CollectionFormValues = {
 
 export function CollectionForm({
   onCreated,
+  preset,
 }: {
   onCreated: (collection: IntelCollection) => void
+  /** 表单初始值，如从行业采集配置或原批次带入 */
+  preset?: Partial<CollectionFormValues>
 }): React.JSX.Element {
   const [form] = Form.useForm<CollectionFormValues>()
   const { message } = App.useApp()
@@ -61,7 +64,7 @@ export function CollectionForm({
     <Form
       form={form}
       layout="vertical"
-      initialValues={INITIAL_VALUES}
+      initialValues={{ ...INITIAL_VALUES, ...preset }}
       onFinish={handleFinish}
       disabled={create.isPending}
     >

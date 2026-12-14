@@ -1,0 +1,162 @@
+/* 创作素材和脚本设置的双栏表单、图片拖放与预设选择，窄屏调整为单栏。 */
+.video-brief-form {
+  container-type: inline-size;
+}
+
+.video-brief-form .video-brief-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  align-items: start;
+}
+
+.video-brief-pair,
+.video-brief-specs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.video-brief-specs {
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+}
+
+.video-brief-form .ant-form-item-label {
+  padding-bottom: 5px;
+}
+
+.video-brief-form .ant-form-item {
+  min-width: 0;
+  margin-bottom: 14px;
+}
+
+.video-brief-form .ant-card-body > .video-brief-pair:last-child > .ant-form-item {
+  margin-bottom: 0;
+}
+
+.video-brief-ratio {
+  min-width: 0;
+  position: relative;
+}
+.video-brief-ratio > .ant-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 0;
+  font-size: 12px;
+}
+.video-brief-form .video-brief-copy {
+  position: relative;
+  margin-bottom: 30px;
+}
+
+.video-brief-copy .video-brief-example {
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 1;
+}
+
+.video-brief-image {
+  margin-bottom: 16px;
+}
+
+.video-brief-form .video-brief-image .ant-upload-drag {
+  background-color: #f8faff;
+  border-color: #bdcde8;
+}
+
+.video-brief-image .video-brief-picture {
+  color: #255ee8;
+  font-size: 24px;
+}
+
+.video-brief-note.ant-typography,
+.video-brief-image .ant-typography-secondary,
+.video-brief-option .ant-typography,
+.video-brief-advanced.ant-typography,
+.video-brief-outline .ant-typography {
+  font-size: 12px;
+}
+
+.video-brief-form .ant-card .ant-collapse-extra {
+  max-width: 60%;
+}
+
+.video-brief-outline {
+  display: grid;
+  gap: 3px;
+  padding: 9px 12px;
+  background-color: #f2f6fd;
+  color: #345079;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.video-brief-outline .ant-alert {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.video-brief-form .video-submit-bar > .ant-alert {
+  margin-bottom: 10px;
+}
+
+.video-brief-option {
+  white-space: normal;
+  line-height: 1.5;
+  padding-block: 3px;
+}
+
+.video-brief-presets.ant-select-dropdown {
+  width: min(340px, calc(100vw - 36px));
+  max-width: calc(100vw - 36px);
+}
+
+.video-brief-placement {
+  max-width: min(360px, calc(100vw - 64px));
+}
+
+.video-brief-placement ul {
+  margin-block: 8px;
+  padding-left: 18px;
+}
+
+@container (width < 860px) {
+  .video-brief-form .video-brief-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (width < 470px) {
+  .video-brief-specs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .video-brief-specs > :first-child {
+    grid-column: 1 / -1;
+  }
+  .video-brief-actions {
+    width: 100%;
+  }
+  .video-brief-actions > .ant-btn-primary {
+    flex: 1;
+  }
+}
+
+@container (width < 370px) {
+  .video-brief-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .video-brief-form .ant-card-body > .video-brief-pair:last-child > .ant-form-item:first-child {
+    margin-bottom: 14px;
+  }
+  .video-brief-form .ant-card .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding-block: 8px;
+  }
+  .video-brief-form .ant-card .ant-card-head-title {
+    flex: none;
+  }
+}

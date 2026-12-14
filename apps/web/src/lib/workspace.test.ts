@@ -127,6 +127,9 @@ it('访问密钥使用 Bearer 请求头，退出只清除应用相关会话，�
     [WORKSPACE_HEADER]: A.id,
   })
   sessionStorage.setItem(scope.workspaceStorageKey('knowframe.page-tabs'), 'tab')
+  for (const prefix of ['video-brief', 'video-production', 'video-edit']) {
+    sessionStorage.setItem('knowframe.' + prefix + ':' + A.id + ':g1', 'draft')
+  }
   sessionStorage.setItem('other', 'preserved')
   scope.changeWorkspaceAccess()
   expect([...records]).toEqual([['other', 'preserved']])

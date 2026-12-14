@@ -1,11 +1,9 @@
 /**
- * @file 镜头生成选项与进度
- * @description 选择模型、生成方式、引导方式与素材原声，展示生成进度和付费重做选项。
+ * @file 镜头生成设置与分段预览
+ * @description 只负责镜头规格、生成方式、引导和原声，费用和重做范围在最终确认时按实际匹配结果展示。
  */
-import type { VideoGeneration } from '@knowframe/shared'
-import { Alert, Flex, Select, Skeleton, Typography } from 'antd'
-import { getErrorMessage } from '@/lib/request'
-import { useVideoClips } from '../api/video-studio.api'
+import type { VideoClipSegment, VideoShot } from '@knowframe/shared'
+import { Alert, Flex, Select, Typography } from 'antd'
 import {
   CLIP_MODEL_OPTIONS,
   CLIP_RESOLUTION_OPTIONS,
@@ -15,15 +13,13 @@ import {
 } from '../video-clips'
 import { ClipAudioSwitch } from './ClipAudioSwitch'
 import { ClipModeOptions } from './ClipModeOptions'
-import { ClipProgressTable } from './ClipProgressTable'
 
 interface Props {
-  generation: VideoGeneration
   /** 视频生成服务是否已配置；undefined 表示仍在读取 */
   available: boolean | undefined
   disabled: boolean
-  reviewed: boolean
-  selected: string[]
+  shots: VideoShot[]
+  segments: VideoClipSegment[]
   spec: ClipSpec
   modes: ClipModes
   audio: boolean
@@ -31,30 +27,24 @@ interface Props {
   onSpecChange: (spec: ClipSpec) => void
   onModesChange: (modes: ClipModes) => void
   onAudioChange: (audio: boolean) => void
-  onSelectionChange: (ids: string[]) => void
 }
 
 export function ClipGenerationOptions(props: Props): React.JSX.Element {
-  const { generation, available, selected, spec, modes, audio, hasFirstFrame } = props
-  const { onSelectionChange, onSpecChange, onModesChange, onAudioChange } = props
+  const { available, spec, modes, audio, hasFirstFrame } = props
+  const { onSpecChange, onModesChange, onAudioChange } = props
   const disabled = props.disabled || !available
-  const { data, isLoading, error } = useVideoClips(
-    generation.id,
-    generation.running,
-    generation.attempt,
-  )
   const notice = describeClipEngine(audio)
   return (
     <Flex vertical gap={12} style={{ marginBottom: 16 }}>
-      <Typography.Text strong>镜头生成</Typography.Text>
-      {available === false && (
-        <Alert
-          type="warning"
-          showIcon
-          title="视频生成服务未配置"
-          description="生成视频需要服务端配置 ComfyUI 视频生成服务（HappyWan 图生视频），配置后刷新页面即可生成。"
-        />
-      )}
+      <ClipModeOptions
+        shots={props.shots}
+        segments={props.segments}
+        modes={modes}
+        hasFirstFrame={hasFirstFrame}
+        disabled={props.disabled}
+        onChange={onModesChange}
+      />
+      <Typography.Text strong>生成参数</Typography.Text>
       <Flex gap={16} wrap align="center">
         <Flex gap={8} align="center">
           <Typography.Text>画质</Typography.Text>
@@ -79,32 +69,19 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
           />
         </Flex>
       </Flex>
-      <ClipModeOptions
-        modes={modes}
-        hasFirstFrame={hasFirstFrame}
-        disabled={disabled}
-        onChange={onModesChange}
-      />
       <ClipAudioSwitch
         checked={audio}
         disabled={disabled}
-        hint="开启后镜头素材带有与画面匹配的环境音和动作声音。关闭时生成静音素材。更改后会按新设置生成新素材。"
+        hint="更改声音后需按新设置生成素材。"
         onChange={onAudioChange}
       />
-      <Alert type="info" showIcon title={notice.title} description={notice.description} />
-      {error && (
-        <Alert type="error" showIcon title={`读取镜头进度失败：${getErrorMessage(error)}`} />
+      {available === false ? (
+        <Alert type="warning" showIcon title="生成服务暂不可用，可先调整分组并预览。" />
+      ) : (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {notice.description}
+        </Typography.Text>
       )}
-      {isLoading ? (
-        <Skeleton active paragraph={{ rows: 2 }} />
-      ) : data?.length ? (
-        <ClipProgressTable
-          clips={data}
-          selected={selected}
-          selectionDisabled={disabled || !props.reviewed}
-          onSelectionChange={onSelectionChange}
-        />
-      ) : null}
     </Flex>
   )
 }

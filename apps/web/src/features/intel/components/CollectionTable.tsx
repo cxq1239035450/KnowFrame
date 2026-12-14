@@ -1,21 +1,26 @@
 /**
  * @file 采集批次列表
- * @description 按类型（热点资讯 / 爆款内容）筛选、分页展示采集批次：检索词（关键词与 Hashtag，按钮形式，键盘可打开详情，悬停显示全部）与关联的行业采集配置、类型与触发方式、版位（爆款内容）或来源类型（热点资讯）、采集方式（不含引擎名）、状态、资料或内容数（新增数）、bot 结论与总分（采集成功但没有内容时显示“未搜到内容”并悬停说明原因，不显示待校验）、提交入库审批的数量与创建时间；有批次在采集或校验时自动刷新，点击行或检索词打开详情。
+ * @description 按类型（热点资讯 / 爆款内容）筛选、分页展示采集批次：检索词与关联的行业采集配置、类型与触发方式、版位或来源类型、采集方式（不含引擎名）、状态、资料或内容数（新增数）、bot 结论与总分、入库候选数（链接到入库审批）与创建时间；有批次在采集或校验时自动刷新，点击行或检索词打开详情。没有批次时提供“新建采集”按钮。单元格见 CollectionCells。
  */
-import { ReloadOutlined } from '@ant-design/icons'
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { IntelCollection, IntelCollectionKind } from '@knowframe/shared'
-import { Alert, Button, Flex, Segmented, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Empty, Flex, Segmented, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMemo, useState } from 'react'
-import { ScorecardTag } from '@/components/ScorecardTag'
 import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import { useIntelCollections } from '../api/intel.api'
-import { formatCollector, getEmptyCollectionHint } from '../intel-collection'
-import { INTEL_SOURCE_META } from '../intel-source'
+import { formatCollector } from '../intel-collection'
 import { COLLECTION_KIND_OPTIONS } from '../social-labels'
+import {
+  CandidateCountCell,
+  ItemCountCell,
+  ReviewCell,
+  ScopeTags,
+  TermsCell,
+} from './CollectionCells'
 import { CollectionStatusTag } from './CollectionStatusTag'
-import { KindTag, PlacementTags, TriggerTag } from './SocialTags'
+import { KindTag, TriggerTag } from './SocialTags'
 
 const PAGE_SIZE = 10
 
@@ -25,78 +30,6 @@ const KIND_FILTER_OPTIONS: { value: KindFilter; label: string }[] = [
   { value: ALL_KINDS, label: '全部' },
   ...COLLECTION_KIND_OPTIONS,
 ]
-
-function ScopeTags({ collection }: { collection: IntelCollection }): React.JSX.Element {
-  if (collection.kind === 'social') {
-    return <PlacementTags placements={collection.placements} />
-  }
-  return (
-    <Flex gap={4} wrap>
-      {collection.sourceTypes.map(type => (
-        <Tag key={type} color={INTEL_SOURCE_META[type].color}>
-          {INTEL_SOURCE_META[type].label}
-        </Tag>
-      ))}
-    </Flex>
-  )
-}
-
-function TermsCell({
-  collection,
-  onOpen,
-}: {
-  collection: IntelCollection
-  onOpen: (id: string) => void
-}): React.JSX.Element {
-  const terms = [...collection.keywords, ...collection.hashtags].join('、') || '（无检索词）'
-  return (
-    <Flex vertical gap={2} style={{ minWidth: 0 }}>
-      <Tooltip title={terms} placement="topLeft">
-        <Button
-          type="link"
-          size="small"
-          style={{ padding: 0, height: 'auto', maxWidth: '100%', justifyContent: 'flex-start' }}
-          onClick={event => {
-            event.stopPropagation()
-            onOpen(collection.id)
-          }}
-        >
-          <span style={ONE_LINE}>{terms}</span>
-        </Button>
-      </Tooltip>
-      <Typography.Text type="secondary" style={ONE_LINE}>
-        {collection.topicName ?? '未关联行业配置'}
-      </Typography.Text>
-    </Flex>
-  )
-}
-
-function ReviewCell({ collection }: { collection: IntelCollection }): React.JSX.Element {
-  const empty = getEmptyCollectionHint(collection)
-  if (!empty) return <ScorecardTag review={collection.review} />
-  return (
-    <Tooltip title={`${empty.reason}；${empty.advice}`}>
-      <Tag>未搜到内容</Tag>
-    </Tooltip>
-  )
-}
-
-function ItemCountCell({ collection }: { collection: IntelCollection }): React.JSX.Element {
-  const empty = getEmptyCollectionHint(collection)
-  const count = `${collection.itemCount}（${collection.newItemCount}）`
-  if (!empty) return <>{count}</>
-  return (
-    <Tooltip title={empty.reason}>
-      <Typography.Text type="secondary">{count}</Typography.Text>
-    </Tooltip>
-  )
-}
-
-const ONE_LINE: React.CSSProperties = {
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-}
 
 /** 各列宽度之和加检索词列的最小宽度；1440 宽屏下不出现横向滚动 */
 const TABLE_SCROLL_X = 1140
@@ -148,15 +81,26 @@ const buildColumns = (onOpen: (id: string) => void): ColumnsType<IntelCollection
     width: 120,
     render: (_, item) => <ReviewCell collection={item} />,
   },
-  { title: '入库候选', dataIndex: 'candidateCount', width: 84 },
+  {
+    title: '入库候选',
+    key: 'candidates',
+    width: 84,
+    render: (_, item) => <CandidateCountCell collection={item} />,
+  },
   { title: '创建时间', dataIndex: 'createdAt', width: 150, render: formatDateTime },
 ]
+
 interface CollectionTableProps {
   selectedId: string | undefined
   onOpen: (id: string) => void
+  onCreate: () => void
 }
 
-export function CollectionTable({ selectedId, onOpen }: CollectionTableProps): React.JSX.Element {
+export function CollectionTable({
+  selectedId,
+  onOpen,
+  onCreate,
+}: CollectionTableProps): React.JSX.Element {
   const [page, setPage] = useState(1)
   const [kind, setKind] = useState<KindFilter>(ALL_KINDS)
   const columns = useMemo(() => buildColumns(onOpen), [onOpen])
@@ -203,8 +147,13 @@ export function CollectionTable({ selectedId, onOpen }: CollectionTableProps): R
           showSizeChanger: false,
         }}
         locale={{
-          emptyText:
-            '还没有采集批次，点击右上角“新建采集”手动发起，或等待每日定时采集、创建任务后自动采集',
+          emptyText: (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有采集批次">
+              <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
+                新建采集
+              </Button>
+            </Empty>
+          ),
         }}
       />
     </Flex>

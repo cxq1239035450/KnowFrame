@@ -1,40 +1,68 @@
 /**
  * @file “成片列表”标签页
- * @description 分页展示成片与发布状态，支持预览、上传本地视频和发布，技术参数位于展开行。
+ * @description 成片与发布页的成片列表：分页展示成片与发布状态，行内发布、预览、返回来源任务，可上传本地视频；技术参数位于展开行，来源任务的成片高亮。没有成片时引导去视频剪辑。
  */
 import { ReloadOutlined, UploadOutlined } from '@ant-design/icons'
-import type { VideoRender } from '@knowframe/shared'
-import { Alert, Button, Card, Flex, Modal, Space, Table, Typography } from 'antd'
-import { useState } from 'react'
+import type { VideoPublication, VideoRender } from '@knowframe/shared'
+import { Alert, Button, Card, Empty, Flex, Modal, Space, Table, Typography } from 'antd'
+import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { VideoPlayer } from '@/components/VideoPlayer'
 import { getErrorMessage } from '@/lib/request'
+import { useBatchRenderPublications } from '../api/video-publication.api'
 import { useVideoRenders } from '../api/video-studio.api'
 import { renderDisplayName } from '../video-render'
+import { videoWorkflowUrl } from '../video-workflow'
 import { type PublishTarget, PublishRenderModal } from './PublishRenderModal'
 import { buildRenderColumns } from './render-list-columns'
 import { RenderTechDetails } from './RenderTechDetails'
 import { UploadRenderModal } from './UploadRenderModal'
+import '../video-workflow.css'
 
 const PAGE_SIZE = 20
 
 interface RenderListTabProps {
+  /** 来源任务，对应的成片高亮，空列表引导到该任务的剪辑 */
+  generationId?: string
   onViewPublications: (renderId: string) => void
 }
 
-export function RenderListTab({ onViewPublications }: RenderListTabProps): React.JSX.Element {
+export function RenderListTab({
+  generationId,
+  onViewPublications,
+}: RenderListTabProps): React.JSX.Element {
+  const navigate = useNavigate()
   const [page, setPage] = useState(1)
   const [previewing, setPreviewing] = useState<VideoRender>()
   const [uploading, setUploading] = useState(false)
   const [publishing, setPublishing] = useState<PublishTarget>()
   const { data, isFetching, error, refetch } = useVideoRenders({ page, pageSize: PAGE_SIZE })
+  const renderIds = useMemo(() => (data?.items ?? []).map(item => item.id), [data?.items])
+  const publications = useBatchRenderPublications(renderIds)
+  const publicationsByRender = useMemo(() => {
+    if (!publications.data) return undefined
+    const grouped = new Map<string, VideoPublication[]>()
+    for (const item of publications.data.items) {
+      const list = grouped.get(item.renderId) ?? []
+      list.push(item)
+      grouped.set(item.renderId, list)
+    }
+    return grouped
+  }, [publications.data])
 
   const columns = buildRenderColumns({
     onPreview: setPreviewing,
+    onOpenTask: id => void navigate(videoWorkflowUrl('edit', id)),
+    currentGenerationId: generationId ?? undefined,
+    publicationsByRender,
+    publicationsLoading: publications.isLoading,
+    publicationsFailed: Boolean(publications.error),
     onPublish: render =>
       setPublishing({
         renderId: render.id,
         title: renderDisplayName(render),
         generationId: render.generationId,
+        renderCreatedAt: render.createdAt,
       }),
   })
 
@@ -47,12 +75,7 @@ export function RenderListTab({ onViewPublications }: RenderListTabProps): React
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void refetch()}>
             刷新
           </Button>
-          <Button
-            size="small"
-            type="primary"
-            icon={<UploadOutlined />}
-            onClick={() => setUploading(true)}
-          >
+          <Button size="small" icon={<UploadOutlined />} onClick={() => setUploading(true)}>
             上传视频
           </Button>
         </Space>
@@ -68,7 +91,10 @@ export function RenderListTab({ onViewPublications }: RenderListTabProps): React
           columns={columns}
           dataSource={data?.items}
           loading={isFetching && !data}
-          scroll={{ x: 690 }}
+          scroll={{ x: 770 }}
+          rowClassName={render =>
+            generationId && render.generationId === generationId ? 'video-render-current' : ''
+          }
           expandable={{ expandedRowRender: render => <RenderTechDetails render={render} /> }}
           pagination={{
             current: page,
@@ -77,7 +103,18 @@ export function RenderListTab({ onViewPublications }: RenderListTabProps): React
             onChange: setPage,
             showSizeChanger: false,
           }}
-          locale={{ emptyText: '还没有成片。在「视频剪辑」中合成，或点击右上角上传视频。' }}
+          locale={{
+            emptyText: (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有成片。">
+                <Button
+                  type="primary"
+                  onClick={() => void navigate(videoWorkflowUrl('edit', generationId))}
+                >
+                  去视频剪辑
+                </Button>
+              </Empty>
+            ),
+          }}
         />
       </Flex>
       <Modal

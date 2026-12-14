@@ -33,6 +33,7 @@ export interface PublishTarget {
   renderId: string
   title: string
   generationId: string | null
+  renderCreatedAt?: string
 }
 
 interface PublishRenderModalProps {
@@ -156,6 +157,11 @@ export function PublishRenderModal({
     Boolean(target) &&
     (publications.isLoading || (Boolean(target?.generationId) && generation.isLoading))
   const isMock = meta?.publisherEngine.id === 'mock'
+  const copyModifiedAfterRender = Boolean(
+    target?.renderCreatedAt &&
+      generation.data?.updatedAt &&
+      Date.parse(generation.data.updatedAt) - Date.parse(target.renderCreatedAt) > 5_000,
+  )
 
   return (
     <Modal
@@ -193,6 +199,13 @@ export function PublishRenderModal({
                 ? `发布方式：${meta.publisherEngine.label}。演示用，不会真的发布到平台，链接与数据均为模拟。`
                 : `发布方式：${meta.publisherEngine.label}`
             }
+          />
+        )}
+        {copyModifiedAfterRender && (
+          <Alert
+            type="info"
+            showIcon
+            title="该成片生成后任务脚本或发布文案曾有更新，请核对下方默认带出的文案与 Hashtag 是否与本版成片一致。"
           />
         )}
         {publications.error && (

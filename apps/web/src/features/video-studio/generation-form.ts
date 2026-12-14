@@ -1,6 +1,6 @@
 /**
  * @file 生成表单取值与提交数据
- * @description 构造两种创作模式的脚本请求，按行业和投放位置预填市场、语言及规格。
+ * @description 构造两种创作模式（默认自由创作，或外贸产品）的脚本请求并带上对应的创作模板，按行业和投放位置预填市场、语言及规格。
  */
 import {
   DEFAULT_OUTPUT_LANGUAGE,
@@ -11,6 +11,7 @@ import {
   type PublishPlacement,
   resolveVideoTradeOptions,
   VIDEO_DEFAULT_ASPECT_RATIO,
+  VIDEO_DEFAULT_DURATION_SEC,
   VideoContentDirection,
   type VideoAspectRatio,
   type VideoCameraMotion,
@@ -21,7 +22,11 @@ import {
   VideoTradePresetId,
 } from '@knowframe/shared'
 import { getPlacementDefaults } from './publish-options'
-import { type GenerationMode, getTradePresetDefaults } from './trade-preset-form'
+import {
+  GENERATION_MODE_TEMPLATE,
+  type GenerationMode,
+  getTradePresetDefaults,
+} from './trade-preset-form'
 
 /** 选择行业后预填该行业采集配置的市场与语言（语言不限时不改动），让画像与爆款规律尽量精确匹配 */
 export function getTopicDefaults(topic: {
@@ -46,7 +51,7 @@ export function getPlacementChangeDefaults(
 }
 
 export interface GenerationFormValues {
-  /** 创建方式，只用于前端切换表单，不发送给服务端 */
+  /** 创建方式，提交时转换为创作模板 contentTemplate */
   mode: GenerationMode
   /** 行业采集配置 id；选择后优先参考该行业已审批的画像与爆款规律 */
   topicId?: string
@@ -81,8 +86,9 @@ export interface ImageAttachment {
 const DEFAULT_SPEC = getPlacementDefaults(DEFAULT_PUBLISH_PLACEMENT)
 const DEFAULT_PRESET_ID = VideoTradePresetId.PRODUCT_OVERVIEW
 
+/** 默认自由创作；外贸字段预先按默认预设填好，切换到外贸产品时直接可用 */
 export const INITIAL_GENERATION_VALUES: GenerationFormValues = {
-  mode: 'trade',
+  mode: 'free',
   placement: DEFAULT_PUBLISH_PLACEMENT,
   market: DEFAULT_PUBLISH_MARKET,
   outputLanguage: DEFAULT_OUTPUT_LANGUAGE,
@@ -91,6 +97,8 @@ export const INITIAL_GENERATION_VALUES: GenerationFormValues = {
   contentDirection: VideoContentDirection.PRODUCT,
   presetId: DEFAULT_PRESET_ID,
   ...getTradePresetDefaults(DEFAULT_PRESET_ID),
+  durationSec: DEFAULT_SPEC?.durationSec ?? VIDEO_DEFAULT_DURATION_SEC,
+  visualStyle: '',
 }
 
 function appendTradeFields(form: FormData, values: GenerationFormValues): void {
@@ -123,6 +131,7 @@ export function buildGenerationFormData(
 ): FormData {
   const form = new FormData()
   const isTrade = values.mode === 'trade'
+  form.append('contentTemplate', GENERATION_MODE_TEMPLATE[values.mode])
   const inputText = values.inputText?.trim()
   if (inputText) form.append('inputText', inputText)
   const contentStyle = values.contentStyle?.trim()

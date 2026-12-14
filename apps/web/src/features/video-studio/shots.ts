@@ -1,12 +1,15 @@
 /**
  * @file 镜头规划与生成请求
- * @description 维护分镜连续性并构造镜头和脚本请求。保留脚本提供的字幕初稿供剪辑页使用。
+ * @description 维护分镜连续性和手动分组边界，构造镜头和脚本请求。同步匹配正文中的图片资源，保留脚本字幕初稿供剪辑页使用。
  */
 import {
+  videoResourceCatalog,
+  syncShotResources,
   type RegenerateVideoScriptRequest,
   type RenderVideoRequest,
   VIDEO_MAX_SHOTS,
   type VideoShot,
+  type VideoShotResource,
 } from '@knowframe/shared'
 import type { BuildResult } from './build-result'
 
@@ -15,6 +18,10 @@ export interface ShotDraft {
   endSec: number
   caption: string
   visual: string
+  resources?: VideoShotResource[]
+  entryGuide?: VideoShot['entryGuide']
+  startNewGroup?: boolean
+  omitProductSheet?: boolean
 }
 
 export interface ScriptDraft {
@@ -32,33 +39,101 @@ export function formatSec(value: number): string {
 
 export function toShotDrafts(shots: readonly VideoShot[], durationSec: number): ShotDraft[] {
   if (shots.length === 0) return [{ endSec: durationSec, caption: '', visual: '' }]
-  return shots.map(({ endSec, caption, visual }) => ({ endSec, caption, visual }))
+  return shots.map(
+    (
+      { endSec, caption, visual, resources, startNewGroup, entryGuide, omitProductSheet },
+      index,
+    ) => ({
+      endSec,
+      caption,
+      visual,
+      ...(resources?.length && { resources }),
+      ...(entryGuide && { entryGuide }),
+      ...(omitProductSheet && { omitProductSheet: true }),
+      ...(index > 0 && startNewGroup && { startNewGroup: true }),
+    }),
+  )
 }
 
 export function chainShots(drafts: readonly ShotDraft[], durationSec: number): VideoShot[] {
   let startSec = 0
   return drafts.map((draft, index) => {
     const endSec = index === drafts.length - 1 ? durationSec : roundTenth(draft.endSec)
-    const shot = { startSec, endSec, caption: draft.caption, visual: draft.visual }
+    const shot = {
+      startSec,
+      endSec,
+      caption: draft.caption,
+      visual: draft.visual,
+      ...(draft.resources?.length && { resources: draft.resources }),
+      ...(draft.entryGuide && { entryGuide: draft.entryGuide }),
+      ...(draft.omitProductSheet && { omitProductSheet: true }),
+      ...(index > 0 && draft.startNewGroup && { startNewGroup: true }),
+    }
     startSec = endSec
     return shot
   })
 }
 
-/** 新分段从最后一段的中点切开，保证时间轴仍然覆盖整条视频 */
-export function addShot(drafts: readonly ShotDraft[], durationSec: number): ShotDraft[] {
+/** 当末镜只剩 0.1 秒时选择最长可拆分镜头，避免形成零时长分镜。 */
+export function addShot(
+  drafts: readonly ShotDraft[],
+  durationSec: number,
+  index?: number,
+): ShotDraft[] {
   if (drafts.length >= VIDEO_MAX_SHOTS) return [...drafts]
-  const lastStart = drafts.length > 1 ? (drafts[drafts.length - 2]?.endSec ?? 0) : 0
-  const split = roundTenth((lastStart + durationSec) / 2)
-  const head = drafts.map((draft, index) =>
-    index === drafts.length - 1 ? { ...draft, endSec: split } : draft,
-  )
-  return [...head, { endSec: durationSec, caption: '', visual: '' }]
+  const shots = chainShots(drafts, durationSec)
+  const width = (shot: VideoShot): number => Math.round((shot.endSec - shot.startSec) * 10)
+  const last = shots.length - 1
+  const target =
+    index ??
+    (shots[last] && width(shots[last]) >= 2
+      ? last
+      : shots.reduce(
+          (best, shot, i) => (width(shot) > (shots[best] ? width(shots[best]) : 0) ? i : best),
+          -1,
+        ))
+  const shot = shots[target]
+  const original = drafts[target]
+  if (!shot || !original || width(shot) < 2) return [...drafts]
+  const split = roundTenth((shot.startSec + shot.endSec) / 2)
+  return [
+    ...drafts.slice(0, target),
+    { ...original, endSec: split },
+    { endSec: shot.endSec, caption: '', visual: '' },
+    ...drafts.slice(target + 1),
+  ]
 }
 
 export function removeShot(drafts: readonly ShotDraft[], index: number): ShotDraft[] {
   if (drafts.length <= 1) return [...drafts]
-  return drafts.filter((_, i) => i !== index)
+  const remaining = drafts.filter((_, i) => i !== index)
+  const end = drafts.at(-1)?.endSec
+  if (index === 0 && remaining[0]) {
+    const head = { ...remaining[0] }
+    delete head.entryGuide
+    remaining[0] = head
+  }
+  const next =
+    index === drafts.length - 1 && end !== undefined
+      ? updateShot(remaining, remaining.length - 1, { endSec: end })
+      : remaining
+  return syncShotResources(
+    next[0]?.startNewGroup ? setGroupStart(next, 0, false) : next,
+    videoResourceCatalog(drafts),
+  )
+}
+
+/** 首镜始终是第一段的开始，取消手动边界后交还给智能分组。 */
+export function setGroupStart(
+  drafts: readonly ShotDraft[],
+  index: number,
+  enabled: boolean,
+): ShotDraft[] {
+  return drafts.map((draft, i) => {
+    if (i !== index) return draft
+    const { startNewGroup: _, ...rest } = draft
+    return enabled && i > 0 ? { ...rest, startNewGroup: true } : rest
+  })
 }
 
 export function updateShot(
@@ -66,7 +141,8 @@ export function updateShot(
   index: number,
   patch: Partial<ShotDraft>,
 ): ShotDraft[] {
-  return drafts.map((draft, i) => (i === index ? { ...draft, ...patch } : draft))
+  const updated = drafts.map((draft, i) => (i === index ? { ...draft, ...patch } : draft))
+  return patch.visual === undefined ? updated : syncShotResources(updated)
 }
 
 export function validateShots(shots: readonly VideoShot[], durationSec: number): string | null {

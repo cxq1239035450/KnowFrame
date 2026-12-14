@@ -1,12 +1,12 @@
 /**
  * @file 页签栏 hook
- * @description 把页签状态与路由连起来：地址变化时打开或切换到对应页面的页签并记下地址（未知路径不建页签），页签列表按当前企业保存在 sessionStorage，刷新浏览器后恢复；提供切换、关闭、关闭其他、关闭全部与刷新操作，关闭当前页签时跳到相邻页签，刷新时页面重新挂载并让所有数据过期重取。
+ * @description 把页签状态与路由连起来：旧地址先替换为新地址（不为旧地址建页签），地址变化时打开或切换到对应页面的页签并记下地址（未知路径不建页签），页签列表按当前企业保存在 sessionStorage，刷新浏览器后恢复；提供切换、关闭、关闭其他、关闭全部与刷新操作，关闭当前页签时跳到相邻页签，刷新时页面重新挂载并让所有数据过期重取。
  */
 import { workspaceStorageKey } from '@/lib/workspace'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { findPage, HOME_PATH } from './navigation'
+import { findPage, HOME_PATH, legacyRedirect } from './navigation'
 import {
   closeAllPageTabs,
   closeOtherPageTabs,
@@ -22,11 +22,13 @@ import {
 const STORAGE_KEY = 'knowframe.page-tabs'
 
 function readStoredTabs(): PageTab[] {
+  let tabs: PageTab[]
   try {
-    return parseStoredPageTabs(sessionStorage.getItem(workspaceStorageKey(STORAGE_KEY)))
+    tabs = parseStoredPageTabs(sessionStorage.getItem(workspaceStorageKey(STORAGE_KEY)))
   } catch {
-    return parseStoredPageTabs(null)
+    tabs = parseStoredPageTabs(null)
   }
+  return tabs.map(tab => (legacyRedirect(tab.url) ? { ...tab, url: tab.path } : tab))
 }
 
 export interface PageTabsController {
@@ -47,18 +49,24 @@ export function usePageTabs(): PageTabsController {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const url = `${location.pathname}${location.search}`
-  const activePath = findPage(location.pathname)?.path
+  const redirect = legacyRedirect(url)
+  const activePath = findPage((redirect ?? url).split('?')[0] ?? '')?.path
   const [tabs, setTabs] = useState<PageTab[]>(() => {
     const stored = readStoredTabs()
-    return activePath ? openPageTab(stored, activePath, url, Date.now()) : stored
+    return activePath && !redirect ? openPageTab(stored, activePath, url, Date.now()) : stored
   })
   const [syncedUrl, setSyncedUrl] = useState(url)
 
   // 在渲染时同步而不是放进 effect：否则切换页面的第一帧里新页面还没有页签，会闪一下 404
   if (syncedUrl !== url) {
     setSyncedUrl(url)
-    if (activePath) setTabs(previous => openPageTab(previous, activePath, url, Date.now()))
+    if (activePath && !redirect)
+      setTabs(previous => openPageTab(previous, activePath, url, Date.now()))
   }
+
+  useEffect(() => {
+    if (redirect) void navigate(redirect, { replace: true })
+  }, [navigate, redirect])
 
   useEffect(() => {
     try {

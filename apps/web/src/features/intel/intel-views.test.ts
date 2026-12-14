@@ -14,6 +14,13 @@ describe('INTEL_VIEW_META', () => {
     })
   })
 
+  it('页头说明保持一句话，较长的说明放在问号提示中', () => {
+    INTEL_TABS.forEach(tab => {
+      expect(INTEL_VIEW_META[tab].description.length).toBeLessThanOrEqual(30)
+      expect(INTEL_VIEW_META[tab].help).toBeTruthy()
+    })
+  })
+
   it('标题与导航名称一致', () => {
     expect(INTEL_TABS.map(tab => INTEL_VIEW_META[tab].title)).toEqual([
       '热点资讯',

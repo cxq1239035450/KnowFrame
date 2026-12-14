@@ -1,77 +1,59 @@
 /**
- * @file 外贸预设选择器
- * @description 外贸预设模式下按当前内容方向展示首屏快捷卡片（名称 + 用途，选中态使用主题色）与列出该方向全部预设的“更多预设”下拉框；作为受控组件放在 Form.Item 中使用，切换方向时的预设挑选由表单规则处理。
+ * @file 外贸脚本预设选择器
+ * @description 按方向展示全部预设并突出常用选项。可按名称、用途或素材搜索，选择前即可查看用途、时长与实拍要求。
  */
 import type { VideoContentDirection, VideoTradePresetId } from '@knowframe/shared'
-import { Col, Flex, Row, Select, Typography, theme } from 'antd'
-import { getDirectionPresets, getQuickPresets } from '../trade-preset-form'
+import { Flex, Select, Typography } from 'antd'
+import { getDirectionPresets } from '../trade-preset-form'
 
 interface TradePresetPickerProps {
   direction: VideoContentDirection
   value?: VideoTradePresetId
   onChange?: (value: VideoTradePresetId) => void
+  id?: string
 }
 
 export function TradePresetPicker({
   direction,
   value,
   onChange,
+  id,
 }: TradePresetPickerProps): React.JSX.Element {
-  const { token } = theme.useToken()
-  const quick = getQuickPresets(direction)
-  const options = getDirectionPresets(direction).map(preset => ({
-    value: preset.id,
-    label: preset.label,
-  }))
+  const options = getDirectionPresets(direction)
+    .sort((a, b) => Number(b.quick) - Number(a.quick))
+    .map(preset => ({
+      value: preset.id,
+      label: preset.label,
+      search: [preset.label, preset.purpose, preset.materials].join(' '),
+      preset,
+    }))
 
   return (
-    <Flex vertical gap={8}>
-      <Row gutter={[8, 8]}>
-        {quick.map(preset => {
-          const selected = preset.id === value
-          return (
-            <Col span={12} key={preset.id}>
-              <button
-                type="button"
-                aria-pressed={selected}
-                onClick={() => onChange?.(preset.id)}
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  padding: `${token.paddingXS}px ${token.paddingSM}px`,
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  borderRadius: token.borderRadius,
-                  border: `${token.lineWidth}px solid ${selected ? token.colorPrimary : token.colorBorder}`,
-                  background: selected ? token.colorPrimaryBg : token.colorBgContainer,
-                }}
-              >
-                <Typography.Text strong style={selected ? { color: token.colorPrimary } : {}}>
-                  {preset.label}
-                </Typography.Text>
-                <Typography.Paragraph
-                  type="secondary"
-                  style={{ margin: 0, fontSize: token.fontSizeSM }}
-                >
-                  {preset.purpose}
-                </Typography.Paragraph>
-              </button>
-            </Col>
-          )
-        })}
-      </Row>
-      <Flex gap={8} align="center">
-        <Typography.Text type="secondary" style={{ flex: 'none' }}>
-          更多预设
-        </Typography.Text>
-        <Select
-          style={{ flex: 1, minWidth: 0 }}
-          showSearch={{ optionFilterProp: 'label' }}
-          value={value}
-          options={options}
-          onChange={onChange}
-        />
-      </Flex>
-    </Flex>
+    <Select
+      id={id}
+      aria-label="内容预设"
+      showSearch={{ optionFilterProp: 'search' }}
+      placeholder="按用途搜索预设"
+      notFoundContent="没有匹配的预设，请更换关键词"
+      value={value}
+      options={options}
+      onChange={onChange}
+      virtual={false}
+      popupMatchSelectWidth={false}
+      classNames={{ popup: { root: 'video-brief-presets' } }}
+      listHeight={340}
+      optionRender={({ data: { preset } }) => (
+        <div className="video-brief-option">
+          <Flex align="center" gap={8} wrap>
+            <strong>{preset.label}</strong>
+            {preset.requiresLiveEvidence && (
+              <Typography.Text type="warning">需实拍</Typography.Text>
+            )}
+            <Typography.Text type="secondary">{preset.durationRange.join('–')} 秒</Typography.Text>
+          </Flex>
+          <Typography.Text type="secondary">{preset.purpose}</Typography.Text>
+        </div>
+      )}
+    />
   )
 }

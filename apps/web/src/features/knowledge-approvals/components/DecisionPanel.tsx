@@ -1,6 +1,6 @@
 /**
  * @file 人工审批
- * @description 待审批的候选可填写备注后通过（写入知识库；没有归属企业的候选不能通过，提示先创建企业画像）、通过后直接打开下一条待审批候选，或驳回（需二次确认）；已审批的候选展示审批结论、审批人、备注与时间。
+ * @description 待审批的候选可填写备注后通过（写入知识库；没有归属企业的候选不能通过，提示并链接到企业画像页）、通过后直接打开下一条待审批候选，或驳回（需二次确认）；已审批的候选展示审批结论、审批人、备注与时间，已入库的提供“查看知识条目”跳转到知识库并打开该条目。
  */
 import {
   KNOWLEDGE_CANDIDATE_MAX_NOTE,
@@ -8,8 +8,12 @@ import {
   type KnowledgeCandidate,
   KnowledgeCandidateDecision,
 } from '@knowframe/shared'
+import { ArrowRightOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Card, Flex, Input, Popconfirm, Tag, Typography } from 'antd'
 import { useState } from 'react'
+import { Link } from 'react-router'
+import { HelpTip } from '@/components/HelpTip'
+import { ENTERPRISE_URL, knowledgeEntryUrl } from '@/lib/flow-links'
 import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import { useDecideKnowledgeCandidate } from '../api/knowledge-approvals.api'
@@ -65,8 +69,12 @@ export function DecisionPanel({
               {candidate.decision.note}
             </Typography.Paragraph>
           )}
-          {candidate.entryId && (
-            <Typography.Text type="secondary">知识条目：{candidate.entryId}</Typography.Text>
+          {approved && candidate.entryId && (
+            <Link to={knowledgeEntryUrl(candidate.entryId, candidate.title)}>
+              <Button type="primary" size="small">
+                查看知识条目 <ArrowRightOutlined />
+              </Button>
+            </Link>
           )}
         </Flex>
       </Card>
@@ -89,8 +97,19 @@ export function DecisionPanel({
           <Alert
             type="warning"
             showIcon
-            title="该候选没有归属企业，不能通过入库，只能驳回"
-            description={`${KNOWLEDGE_PROFILE_REQUIRED_HINT}；创建后重新采集或重新分析，新的候选会自动归属企业。`}
+            title={
+              <Flex gap={6} align="center" wrap>
+                <span>该候选没有归属企业，不能通过入库，只能驳回</span>
+                <HelpTip
+                  title={`${KNOWLEDGE_PROFILE_REQUIRED_HINT}；创建后重新采集或重新分析，新的候选会自动归属企业。`}
+                />
+              </Flex>
+            }
+            action={
+              <Link to={ENTERPRISE_URL}>
+                <Button size="small">去创建企业画像</Button>
+              </Link>
+            }
           />
         )}
         <Input.TextArea

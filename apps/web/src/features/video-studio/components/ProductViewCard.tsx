@@ -1,23 +1,43 @@
 /**
  * @file 三视图设定图预览
- * @description 展示当前选用的三视图设定图（一张宽图包含正面、侧面、背面，保持原始比例并可点击放大）、来源与修改意见，以及最新一个版本的生成进度与失败原因；不负责任何操作按钮。
+ * @description 展示选用版本及最新进度。生成失败时保留已有图片，将面板传入的恢复操作放在错误旁，无图时不重复展示空状态。
  */
 import { type ProductViewSet, ProductViewSource, ProductViewStatus } from '@knowframe/shared'
 import { Alert, Empty, Flex, Image, Spin, Typography } from 'antd'
-import { latestAttempt } from '../product-views'
+import { latestAttempt, productViewErrorMessage } from '../product-views'
 
-export function ProductViewCard({ set }: { set: ProductViewSet }): React.JSX.Element {
+export function ProductViewCard({
+  set,
+  children,
+}: {
+  set: ProductViewSet
+  children?: React.ReactNode
+}): React.JSX.Element {
   const { current } = set
   const latest = latestAttempt(set)
   const unfinished =
     set.running ||
     latest?.status === ProductViewStatus.PENDING ||
     latest?.status === ProductViewStatus.RUNNING
-  const failed = latest?.status === ProductViewStatus.FAILED ? latest : null
+  const failed = !unfinished && latest?.status === ProductViewStatus.FAILED
+  const recovery = failed && (
+    <Alert
+      type={current?.imageUrl ? 'warning' : 'error'}
+      showIcon
+      title={current?.imageUrl ? '重新生成失败，已保留当前设定图' : '三视图生成失败'}
+      description={
+        <Flex vertical gap={12}>
+          <span>{productViewErrorMessage(latest.error)}</span>
+          {children}
+        </Flex>
+      }
+    />
+  )
+  if (recovery && !current?.imageUrl) return recovery
 
   return (
     <Flex vertical gap={8}>
-      <Spin spinning={unfinished} tip={current ? '正在生成新版本…' : '生成中…'}>
+      <Spin spinning={unfinished} description={current ? '正在生成新版本…' : '生成中…'}>
         <Flex
           align="center"
           justify="center"
@@ -39,7 +59,7 @@ export function ProductViewCard({ set }: { set: ProductViewSet }): React.JSX.Ele
           )}
         </Flex>
       </Spin>
-      {current && (
+      {current?.imageUrl && (
         <Typography.Text type="secondary">
           {current.source === ProductViewSource.UPLOADED
             ? '人工上传'
@@ -47,13 +67,7 @@ export function ProductViewCard({ set }: { set: ProductViewSet }): React.JSX.Ele
           {current.note ? ` · 意见：${current.note}` : ''}
         </Typography.Text>
       )}
-      {failed?.error && (
-        <Alert
-          type="error"
-          showIcon
-          title={current ? `最近一次重新生成失败：${failed.error}` : `生成失败：${failed.error}`}
-        />
-      )}
+      {recovery || children}
     </Flex>
   )
 }

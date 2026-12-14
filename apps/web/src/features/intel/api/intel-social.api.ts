@@ -60,7 +60,7 @@ export function useIntelTopicCatalog(enabledOnly = false) {
   })
 }
 
-function useIntelTopicMutation<T>(mutationFn: (input: T) => Promise<unknown>) {
+function useIntelTopicMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,

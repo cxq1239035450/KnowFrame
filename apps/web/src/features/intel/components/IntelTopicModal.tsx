@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置编辑弹窗
- * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）、启用状态、新采集内容自动拆解的补充维度（默认全部）与爆款内容检索策略（默认全部）；提交前在前端校验（至少一个关键词或 Hashtag），服务端错误（如名称重复 409）显示在弹窗内。
+ * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）、启用状态、新采集内容自动拆解的补充维度（默认全部）与爆款内容检索策略（默认全部）；提交前在前端校验（至少一个关键词或 Hashtag），服务端错误（如名称重复 409）显示在弹窗内；保存成功后把配置交给上层（用于提示立即采集）。
  */
 import {
   INTEL_TOPIC_MAX_HASHTAGS,
@@ -34,34 +34,38 @@ import {
 interface IntelTopicModalProps {
   /** 修改的配置；未提供时为新增 */
   topic?: IntelTopic
+  /** 保存成功后回传服务端返回的配置 */
+  onSaved?: (topic: IntelTopic) => void
   onClose: () => void
 }
 
-export function IntelTopicModal({ topic, onClose }: IntelTopicModalProps): React.JSX.Element {
+export function IntelTopicModal({
+  topic,
+  onSaved,
+  onClose,
+}: IntelTopicModalProps): React.JSX.Element {
   const [form] = Form.useForm<IntelTopicFormValues>()
   const { message } = App.useApp()
   const create = useCreateIntelTopic()
   const update = useUpdateIntelTopic()
   const mutation = topic ? update : create
 
-  /** 返回 false 表示前端校验未通过，已提示原因 */
-  const submit = async (values: IntelTopicFormValues): Promise<boolean> => {
+  /** 返回 undefined 表示前端校验未通过，已提示原因 */
+  const submit = async (values: IntelTopicFormValues): Promise<IntelTopic | undefined> => {
     if (topic) {
       const body = buildUpdateIntelTopicRequest(values)
       if (!body.ok) {
         message.error(body.error)
-        return false
+        return undefined
       }
-      await update.mutateAsync({ id: topic.id, body: body.value })
-    } else {
-      const body = buildCreateIntelTopicRequest(values)
-      if (!body.ok) {
-        message.error(body.error)
-        return false
-      }
-      await create.mutateAsync(body.value)
+      return update.mutateAsync({ id: topic.id, body: body.value })
     }
-    return true
+    const body = buildCreateIntelTopicRequest(values)
+    if (!body.ok) {
+      message.error(body.error)
+      return undefined
+    }
+    return create.mutateAsync(body.value)
   }
 
   const handleOk = async (): Promise<void> => {
@@ -72,8 +76,10 @@ export function IntelTopicModal({ topic, onClose }: IntelTopicModalProps): React
       return
     }
     try {
-      if (!(await submit(values))) return
+      const saved = await submit(values)
+      if (!saved) return
       message.success(topic ? '已保存行业采集配置' : '已新增行业采集配置')
+      onSaved?.(saved)
       onClose()
     } catch {
       // 服务端错误（如名称重复 409）由 mutation.error 显示在弹窗内

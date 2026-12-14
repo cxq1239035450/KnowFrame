@@ -67,7 +67,7 @@ function ReviewContent({
       <Flex align="center" justify="space-between" wrap gap={8}>
         <Flex align="center" gap={8}>
           <Typography.Text strong>
-            {production || reviewed ? '生成前审核' : 'Bot 脚本审核'}
+            {production || reviewed ? '生成前审核' : '脚本初审'}
           </Typography.Text>
           {review && !stale && (
             <Tag color={VERDICT_META[review.verdict].color}>
@@ -75,13 +75,13 @@ function ReviewContent({
             </Tag>
           )}
         </Flex>
-        {!busy && (production || !reviewed) && (
+        {!busy && !production && !reviewed && (
           <Button
             disabled={disabled || Boolean(reviewDisabledReason)}
             onClick={onReview}
             type={stale ? 'primary' : 'default'}
           >
-            {production ? '保存并审核' : review ? '重新审核' : '提交审核'}
+            {review ? '重新初审脚本' : '提交脚本初审'}
           </Button>
         )}
       </Flex>
@@ -103,7 +103,7 @@ function ReviewContent({
             <Typography.Text type="secondary">
               {generation.revisedTarget === VideoRevisionTarget.CAMERA ? '运镜' : '剧本'}已优化。
               可继续处理上次审核的其他建议，完成后请
-              {production ? '点击“保存并审核”' : '在生成视频页重新审核'}。
+              {production ? '点击“提交分镜审核”' : '在生成视频页重新审核'}。
             </Typography.Text>
           ) : stale ? (
             <Typography.Text type="secondary">

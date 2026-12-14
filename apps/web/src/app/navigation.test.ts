@@ -1,12 +1,13 @@
 /**
  * @file 应用导航配置测试
- * @description 覆盖页面匹配、按地址计算选中菜单与上级分组、两级菜单分组、页签标题与菜单跳转地址。
+ * @description 覆盖页面匹配、按地址计算选中菜单与上级分组、两级菜单分组、页签标题、菜单跳转地址与旧工作室地址改写。
  */
 import { describe, expect, it } from 'vitest'
 import {
   findPage,
   findShortcuts,
   KNOWLEDGE_GRAPH_URL,
+  legacyRedirect,
   NAV_GROUP_KEYS,
   NAV_TREE,
   navAncestors,
@@ -36,8 +37,11 @@ describe('navigation', () => {
     expect(findPage('/knowledge/')?.title).toBe('知识库')
     expect(findPage('/knowledge-approvals')?.title).toBe('入库审批')
     expect(findPage('/enterprise')?.title).toBe('企业画像')
-    expect(findPage('/video-production')?.title).toBe('生成视频')
+    expect(findPage('/video-production')?.title).toBe('视频生成')
+    expect(findPage('/video-studio')?.title).toBe('脚本创作')
+    expect(findPage('/video-publishing')?.title).toBe('成片与发布')
     expect(findPage('/video-editing')?.title).toBe('视频剪辑')
+    expect(findPage('/asset-library')?.title).toBe('素材库')
     expect(findPage('/knowledge/abc')).toBeUndefined()
     expect(findPage('/nope')).toBeUndefined()
   })
@@ -52,22 +56,28 @@ describe('navigation', () => {
     expect(navKeyFor('/nope', '')).toBeUndefined()
   })
 
-  it('菜单最多两级，按工作流分组', () => {
+  it('菜单最多两级，按工作流分组，采集准备按企业画像 → 行业采集配置 → 采集批次排列', () => {
     const depth = (nodes: typeof NAV_TREE): number =>
       Math.max(0, ...nodes.map(node => 1 + (node.children ? depth(node.children) : 0)))
     expect(depth(NAV_TREE)).toBe(2)
     expect(NAV_TREE.map(node => node.label)).toEqual([
       '首页',
+      '采集准备',
       '情报洞察',
       '内容创作',
       '审核与知识',
-      '采集与设置',
+    ])
+    const prepare = NAV_TREE.find(node => node.key === 'group:prepare')
+    expect(prepare?.children?.map(node => node.label)).toEqual([
+      '企业画像',
+      '行业采集配置',
+      '采集批次',
     ])
     expect(NAV_GROUP_KEYS).toHaveLength(4)
   })
 
   it('上级分组与菜单路径', () => {
-    expect(navAncestors('/intel?tab=topics')).toEqual(['group:settings'])
+    expect(navAncestors('/intel?tab=topics')).toEqual(['group:prepare'])
     expect(navTrail('/knowledge-approvals').map(node => node.label)).toEqual([
       '审核与知识',
       '入库审批',
@@ -79,8 +89,9 @@ describe('navigation', () => {
   it('页签标题：情报中心显示子视图名称，其他页面显示页面名称', () => {
     expect(pageTabLabel('/intel?tab=videos&video=v1')).toBe('爆款内容')
     expect(pageTabLabel('/intel')).toBe('热点资讯')
-    expect(pageTabLabel('/video-studio?tab=rate')).toBe('视频工作室')
-    expect(pageTabLabel('/video-production?generation=g1')).toBe('生成视频')
+    expect(pageTabLabel('/video-studio?generation=g1')).toBe('脚本创作')
+    expect(pageTabLabel('/video-production?generation=g1')).toBe('视频生成')
+    expect(pageTabLabel('/video-publishing?tab=publish')).toBe('成片与发布')
     expect(pageTabLabel('/video-editing?generation=g1')).toBe('视频剪辑')
     expect(pageTabLabel('/')).toBe('首页')
     expect(pageTabLabel('/nope')).toBeUndefined()
@@ -98,5 +109,31 @@ describe('navigation', () => {
       '/video-studio?tab=rate&render=r1',
     )
     expect(navTarget('/knowledge', undefined)).toBe('/knowledge')
+  })
+
+  it('内容创作按四步顺序排列，成片与发布紧跟视频剪辑', () => {
+    const create = NAV_TREE.find(node => node.key === 'group:create')
+    expect(create?.children?.map(node => node.label)).toEqual([
+      '视频分析',
+      '脚本创作',
+      '视频生成',
+      '视频剪辑',
+      '成片与发布',
+      '素材库',
+    ])
+  })
+
+  it('工作室旧的成片与发布地址改写到成片与发布页，保留其他参数', () => {
+    expect(legacyRedirect('/video-studio?tab=publish&publishRender=r1&generation=g1')).toBe(
+      '/video-publishing?tab=publish&publishRender=r1&generation=g1',
+    )
+    expect(legacyRedirect('/video-studio?tab=videos')).toBe('/video-publishing?tab=videos')
+    expect(legacyRedirect('/video-studio/?tab=rate&render=r1')).toBe('/video-publishing?tab=videos')
+    expect(legacyRedirect('/video-studio?tab=summary&summaryRender=r1')).toBe(
+      '/video-publishing?tab=videos',
+    )
+    expect(legacyRedirect('/video-studio?tab=generate&generation=g1')).toBeUndefined()
+    expect(legacyRedirect('/video-studio')).toBeUndefined()
+    expect(legacyRedirect('/intel?tab=videos')).toBeUndefined()
   })
 })

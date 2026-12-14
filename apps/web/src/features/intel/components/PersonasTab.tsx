@@ -1,6 +1,6 @@
 /**
  * @file 用户画像标签页
- * @description 按行业采集配置、版位、目标市场与内容语言筛选，以卡片网格展示每个分组的最新画像；有画像推断中时由 hook 轮询。可按当前筛选条件打开“生成画像”弹窗手动生成。画像均为 Agent 推断，提交入库审批后才写入知识库。
+ * @description 按行业采集配置、版位、目标市场与内容语言筛选，以卡片网格展示每个分组的最新画像；有画像推断中时由 hook 轮询。可按当前筛选条件打开“生成画像”弹窗手动生成。画像均为 Agent 推断，提交入库审批后才写入知识库（说明在页头问号提示中）。
  */
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { OutputLanguage, PublishMarket, SocialPlacement } from '@knowframe/shared'
@@ -125,11 +125,6 @@ export function PersonasTab({
           生成画像
         </Button>
       </Flex>
-      <Alert
-        type="info"
-        showIcon
-        title="用户画像由 Agent 根据各版位爆款内容的评论与互动推断，不是平台统计数据；画像提交入库审批，人工通过后才写入知识库。"
-      />
       {error && (
         <Alert type="error" showIcon title={`读取用户画像失败：${getErrorMessage(error)}`} />
       )}

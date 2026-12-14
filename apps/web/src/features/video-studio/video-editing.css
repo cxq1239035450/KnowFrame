@@ -1,0 +1,111 @@
+/* 视频剪辑的镜头播放器、版本选择、当前字幕和合成工具栏。 */
+.edit-workbench {
+  min-width: 0;
+}
+.edit-workbench .video-edit-grid {
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+  align-items: start;
+}
+.edit-player-frame {
+  --preview-height: clamp(210px, 36dvh, 390px);
+  margin-inline: auto;
+  position: relative;
+  border-radius: 8px;
+  background: #101826;
+  overflow: hidden;
+}
+.edit-player-frame video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.edit-player-caption {
+  position: absolute;
+  bottom: 24%;
+  inset-inline: 7%;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 86%;
+  color: white;
+  text-align: center;
+  background: #0009;
+  border-radius: 4px;
+  padding: 3px 8px;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  transform: translateY(50%);
+}
+.edit-player-caption[data-position='bottom'],
+.edit-player-caption[data-position='left'] {
+  bottom: 7%;
+  transform: none;
+}
+.edit-player-caption[data-position='left'] {
+  margin-inline: 0;
+  text-align: start;
+}
+.edit-player-caption[data-position='top'] {
+  top: 8%;
+  bottom: auto;
+  transform: none;
+}
+.edit-clock {
+  font-variant-numeric: tabular-nums;
+}
+.edit-slot {
+  display: grid;
+  grid-template-columns: minmax(122px, max-content) minmax(0, 1fr);
+  gap: 8px;
+}
+.edit-slot .ant-btn {
+  padding-inline: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.edit-workbench .video-caption-bars button[aria-current='time'] {
+  background: #255ee8;
+  color: #fff;
+}
+.edit-workbench .video-cue[data-active='true'] {
+  border-color: #9ebafa;
+  background: #f6f9ff;
+}
+.edit-workbench .video-cue[data-invalid='true'] {
+  border-color: #ffaaa2;
+  background: #fff7f6;
+}
+.edit-workbench .video-cue-list {
+  max-height: clamp(290px, 50dvh, 570px);
+}
+.edit-workbench .edit-output {
+  margin-top: 0;
+}
+.edit-audio-hint {
+  font-size: 12px;
+}
+@media (max-width: 1050px) {
+  .edit-workbench .video-edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px), (max-height: 600px) {
+  .edit-workbench .edit-output {
+    position: static;
+  }
+  .edit-player-frame {
+    --preview-height: clamp(200px, 32dvh, 340px);
+  }
+}
+@media (max-width: 520px) {
+  .edit-slot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .edit-workbench .video-version-list {
+    max-height: 245px;
+    gap: 14px !important;
+  }
+  .edit-workbench .edit-output .ant-btn-primary {
+    width: 100%;
+  }
+}

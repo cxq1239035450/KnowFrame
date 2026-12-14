@@ -8,12 +8,16 @@ import {
   VideoClipModel,
   VideoClipResolution,
   type VideoClipSplitMode,
-  VideoClipStatus,
+  type VideoClipSegment,
+  VIDEO_GROUP_TARGET_SEC,
+  VIDEO_GROUP_MAX_SEC,
+  type VideoClipStatus,
   type VideoClip,
   type VideoGeneration,
   type VideoStudioMeta,
   WHOLE_VIDEO_SHOT_INDEX,
 } from '@knowframe/shared'
+import { matchesRange } from './clip-segments'
 
 export const CLIP_STATUS_LABELS: Record<VideoClipStatus, string> = {
   pending: '等待提交',
@@ -67,16 +71,19 @@ export function formatClipSpec(spec: Pick<VideoClip, 'resolution' | 'model'>): s
   return parts.length ? parts.join(' · ') : '—'
 }
 
-export function canRegenerateClip(clip: VideoClip): boolean {
-  return clip.status === VideoClipStatus.SUCCEEDED || clip.status === VideoClipStatus.FAILED
-}
-
-export function latestClips(clips: VideoClip[]): VideoClip[] {
-  const latest = new Map<number, VideoClip>()
+/** 同一首镜可有不同的末镜，旧分段只能作为历史版本展示。 */
+export function latestClips(clips: VideoClip[], segments?: VideoClipSegment[]): VideoClip[] {
+  const latest = new Map<string, VideoClip>()
   for (const clip of [...clips].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-    if (!latest.has(clip.shotIndex)) latest.set(clip.shotIndex, clip)
+    if (segments?.length && !segments.some(segment => matchesRange(clip, segment))) continue
+    const key = clip.shotIndex + '-' + (clip.shotEndIndex ?? clip.shotIndex)
+    if (!latest.has(key)) latest.set(key, clip)
   }
-  return [...latest.values()].sort((a, b) => a.shotIndex - b.shotIndex)
+  return [...latest.values()].sort(
+    (a, b) =>
+      a.shotIndex - b.shotIndex ||
+      (a.shotEndIndex ?? a.shotIndex) - (b.shotEndIndex ?? b.shotIndex),
+  )
 }
 
 export function clipShotLabel(shotIndex: number): string {
@@ -89,25 +96,28 @@ export interface ClipModeMeta {
 }
 
 export const CLIP_SPLIT_MODE_META: Record<VideoClipSplitMode, ClipModeMeta> = {
+  smart: {
+    label: '智能分组（推荐）',
+    description: `相邻短镜头一起生成，下一段参考上一段末镜的画面描述。每段约 ${VIDEO_GROUP_TARGET_SEC} 秒，合并最长 ${VIDEO_GROUP_MAX_SEC} 秒。场景参考图切换或正文过长时自动分段。`,
+  },
   per_shot: {
-    label: '逐镜头拆分生成',
-    description: '每个镜头单独生成一段，再按时间轴拼接；每段画面更贴合各自的镜头描述。',
+    label: '逐镜头',
+    description: '每个镜头单独生成，适合分镜差异大、需要逐镜重做的视频。',
   },
   single: {
     label: '整段一次生成',
-    description: '所有镜头写进一条提示词，一次生成整段视频；镜头之间衔接更自然。',
+    description: '全部分镜写入同一条提示词。适合连续动作，修改任何一镜都需重做整段。',
   },
 }
 
 export const CLIP_GUIDE_MODE_META: Record<VideoClipGuideMode, ClipModeMeta> = {
   reference: {
     label: '参考图优先',
-    description:
-      '设定图和参考图一起交给模型；有首帧图时作为图1，提示词要求开头与之一致，但不保证完全相同。',
+    description: '各段使用设定图与参考图。上传的首帧图用于引导开头，画面可能略有不同。',
   },
   first_frame: {
     label: '首帧优先',
-    description: '首帧图严格作为第一段的开头画面，这一段不带参考图；之后各段仍使用设定图和参考图。',
+    description: '首帧图作为第一段的开头画面，该段不使用设定图与参考图。',
   },
 }
 
@@ -185,18 +195,4 @@ export function describeClipEngine(audio: boolean): { title: string; description
       (audio ? '生成与画面匹配的环境音和动作声音。' : '生成静音素材。') +
       '首帧图只作用于第一段。新素材、勾选重做或更改规格及参考图的镜头按服务商规则计费。',
   }
-}
-
-/** 提交镜头生成前的确认文案 */
-export function describeClipRun(input: ClipRenderInput): string {
-  const { spec, modes, regenerateClipIds, hasFirstFrame, audio } = input
-  const guide = effectiveGuideMode(modes.guideMode, hasFirstFrame)
-  return [
-    `按 ${spec.resolution} · ${CLIP_MODEL_LABELS[spec.model]}，${CLIP_SPLIT_MODE_META[modes.splitMode].label}，第一段${CLIP_GUIDE_MODE_META[guide].label}，${audio ? '含原生声音' : '静音'}。`,
-    `新素材、选中的 ${regenerateClipIds.length} 个重做素材，以及规格、生成方式、声音设置或参考图与已有素材不同的部分将调用付费服务；其余已有素材复用。`,
-    '更改声音设置会按新设置生成新素材，与当前设置相同的已有素材继续复用，不会重复计费。',
-    audio
-      ? '以确认的设定图和上传的参考图作为画面参考，素材带有与画面匹配的环境音和动作声音。'
-      : '以确认的设定图和上传的参考图作为画面参考，素材不带声音。',
-  ].join('')
 }

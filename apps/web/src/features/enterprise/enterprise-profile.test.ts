@@ -1,6 +1,6 @@
 /**
  * @file 企业画像状态判断与请求构造测试
- * @description 覆盖生成中判断、入库审批链接与当前版本是否已提交、名称与下拉选项文字、官网补全协议与新建请求校验、编辑表单与请求体的转换（清理空项、Hashtag 规范化、中文错误提示），以及行业采集配置建议确认。
+ * @description 覆盖生成中判断、画像页的下一步、入库审批链接与当前版本是否已提交、名称与下拉选项文字、官网补全协议与新建请求校验、编辑表单与请求体的转换（清理空项、Hashtag 规范化、中文错误提示），以及行业采集配置建议确认。
  */
 import {
   buildEnterpriseTopicSuggestion,
@@ -16,6 +16,7 @@ import {
   isCandidateCurrent,
   normalizeWebsite,
   profileDisplayName,
+  profileNextStep,
   profileOptionLabel,
   toProfileFormValues,
   toTopicFormValues,
@@ -39,6 +40,19 @@ const CONTENT: EnterpriseProfileContent = {
 }
 
 describe('画像状态', () => {
+  it('下一步：生成中等待，失败或没有内容时重新生成，完成后创建或查看行业采集配置', () => {
+    const topicId = '00000000-0000-4000-8000-000000000002'
+    expect(profileNextStep({ status: 'generating', content: CONTENT, topicId: null })).toBe('wait')
+    expect(profileNextStep({ status: 'failed', content: CONTENT, topicId })).toBe('regenerate')
+    expect(profileNextStep({ status: 'completed', content: null, topicId: null })).toBe(
+      'regenerate',
+    )
+    expect(profileNextStep({ status: 'completed', content: CONTENT, topicId: null })).toBe(
+      'create-topic',
+    )
+    expect(profileNextStep({ status: 'completed', content: CONTENT, topicId })).toBe('view-topics')
+  })
+
   it('入库审批链接与当前版本是否已提交', () => {
     expect(buildApprovalLink('c1')).toBe('/knowledge-approvals?status=all&candidate=c1')
     const candidateId = '00000000-0000-4000-8000-000000000001'
