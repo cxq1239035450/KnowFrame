@@ -50,8 +50,9 @@
 | --- | --- |
 | `intel` | `knowledge`（仅入库审批服务 `KnowledgeCandidateService`，采集结果不直接入库）、`enterprise`（仅企业画像查询服务 `EnterpriseProfileQueryService`） |
 | `knowledge` | 无 |
-| `video` | `knowledge`（仅检索服务 `KnowledgeSearchService` 与入库审批服务 `KnowledgeCandidateService`）、`enterprise`（仅企业画像查询服务 `EnterpriseProfileQueryService`） |
+| `video` | `knowledge`（仅检索服务 `KnowledgeSearchService` 与入库审批服务 `KnowledgeCandidateService`）、`enterprise`（仅企业画像查询服务 `EnterpriseProfileQueryService`）、`asset`（仅素材库服务 `AssetLibraryService`：手动存入、取用为参考图、读取审核说明） |
 | `enterprise` | `knowledge`（仅入库审批服务 `KnowledgeCandidateService`；对外只导出企业画像查询服务 `EnterpriseProfileQueryService`，供采集批次与视频分析结合画像） |
+| `asset` | 无（对外只导出素材库服务 `AssetLibraryService`；只接受调用方交来的图片与来源说明，不反向读取生成任务） |
 | `home` | `intel`、`knowledge`、`video`（看板使用各模块的首页概览服务 `*OverviewService`；对话工具只使用各模块导出的业务服务，写操作按风险分级：L1 低风险任务在用户明确指令下执行，L2 审批入库、渲染、发布只生成待确认单，用户确认后才执行；不对外导出服务） |
 
 - 模块之间只能使用对方 Nest Module `exports` 的 Service 和对方公开的事件定义（`*.events.ts`），禁止 import 对方的 entity、repository 或内部文件。
@@ -207,7 +208,7 @@ src/
 src/
 ├── app/            # 根组件、路由、布局
 ├── pages/          # 路由页面，只做组合，可以组合多个 feature
-├── features/       # 按业务划分：home、intel、enterprise、knowledge、knowledge-approvals、video-analysis、video-studio
+├── features/       # 按业务划分：home、intel、enterprise、knowledge、knowledge-approvals、video-analysis、video-studio、asset-library
 │   └── intel/
 │       ├── api/intel.api.ts   # 请求函数与 Query hooks
 │       ├── components/
