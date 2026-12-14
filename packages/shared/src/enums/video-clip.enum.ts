@@ -13,6 +13,17 @@ export const VideoClipStatus = {
 } as const
 export type VideoClipStatus = (typeof VideoClipStatus)[keyof typeof VideoClipStatus]
 
+/** 生成前按当前快照判断的执行动作，重做须由用户主动选择。 */
+export const VideoClipPlanAction = {
+  CREATE: 'create',
+  REUSE: 'reuse',
+  RESUME: 'resume',
+  REDO: 'redo',
+  FAILED: 'failed',
+  UNKNOWN: 'unknown',
+} as const
+export type VideoClipPlanAction = (typeof VideoClipPlanAction)[keyof typeof VideoClipPlanAction]
+
 /** ComfyUI 镜头生成画质，对应 HappyWan 节点的 resolution */
 export const VideoClipResolution = {
   P480: '480P',
@@ -30,6 +41,8 @@ export type VideoClipModel = (typeof VideoClipModel)[keyof typeof VideoClipModel
 
 /** 多镜头脚本的生成方式 */
 export const VideoClipSplitMode = {
+  /** 合并时间相邻的短镜头，在场景或手工指定的边界重新起段 */
+  SMART: 'smart',
   /** 每个镜头单独生成一段，再按时间轴拼接 */
   PER_SHOT: 'per_shot',
   /** 所有镜头写进一条提示词，一次生成整段 */
@@ -37,7 +50,7 @@ export const VideoClipSplitMode = {
 } as const
 export type VideoClipSplitMode = (typeof VideoClipSplitMode)[keyof typeof VideoClipSplitMode]
 
-/** 第一段的画面引导方式；之后各段始终使用参考图 */
+/** 第一段的画面引导方式；后续段可单独指定承接方式 */
 export const VideoClipGuideMode = {
   /** 三视图设定图与参考图交给模型参考；有首帧图时作为图1，提示词要求开头与之一致 */
   REFERENCE: 'reference',
@@ -45,6 +58,18 @@ export const VideoClipGuideMode = {
   FIRST_FRAME: 'first_frame',
 } as const
 export type VideoClipGuideMode = (typeof VideoClipGuideMode)[keyof typeof VideoClipGuideMode]
+
+/** 后续片段如何使用上一段画面。未设置时独立生成。 */
+export const VideoContinuation = { TAIL: 'tail', CONTEXT: 'context' } as const
+export type VideoContinuation = (typeof VideoContinuation)[keyof typeof VideoContinuation]
+
+export const VideoCaptionPosition = {
+  DEFAULT: 'default',
+  BOTTOM: 'bottom',
+  LEFT: 'left',
+  TOP: 'top',
+} as const
+export type VideoCaptionPosition = (typeof VideoCaptionPosition)[keyof typeof VideoCaptionPosition]
 
 /** 整段一次生成的素材记录的镜头序号 */
 export const WHOLE_VIDEO_SHOT_INDEX = -1

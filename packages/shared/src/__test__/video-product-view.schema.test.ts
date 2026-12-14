@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { PRODUCT_VIEW_MAX_NOTE } from '../constants/video-studio.constants'
 import {
+  ConfirmProductViewsRequestSchema,
   GenerateProductViewsRequestSchema,
   ProductViewItemSchema,
   ProductViewSetSchema,
@@ -55,6 +56,11 @@ describe('产品三视图设定图协议', () => {
     }
     expect(ProductViewSetSchema.safeParse(set).success).toBe(true)
     expect(ProductViewSetSchema.safeParse({ ...set, current: null }).success).toBe(true)
+    expect(ProductViewSetSchema.safeParse({ ...set, current: null, skipped: true }).success).toBe(
+      true,
+    )
+    expect(ConfirmProductViewsRequestSchema.parse({})).toEqual({})
+    expect(ConfirmProductViewsRequestSchema.parse({ skipped: true })).toEqual({ skipped: true })
     expect(ProductViewSetSchema.safeParse({ ...set, current: { front: item } }).success).toBe(false)
   })
 })

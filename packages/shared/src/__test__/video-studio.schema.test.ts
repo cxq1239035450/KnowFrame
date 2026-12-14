@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室 schema 测试
- * @description 验证生成任务表单（含行业、内容风格与画面风格）、风格预设、渲染请求、发布文案修改、创作依据、评分提交与评分汇总查询对合法与非法样例的校验结果，保证前后端契约稳定。
+ * @description 验证生成任务表单（含行业、内容风格与画面风格、创作模板与外贸预设的组合）、风格预设、渲染请求、发布文案修改、创作依据、评分提交与评分汇总查询对合法与非法样例的校验结果，保证前后端契约稳定。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -21,8 +21,10 @@ import {
   VIDEO_MAX_PUBLISH_COPY,
   VIDEO_MAX_STYLE,
   VIDEO_VISUAL_STYLE_PRESETS,
+  VideoContentTemplate,
   VideoCreativeBasisSchema,
   VideoRatingSummaryQuerySchema,
+  VideoTradePresetId,
 } from '../index'
 
 const RENDER_ID = '0b8f3c1e-2d4a-4c6b-9e8f-1a2b3c4d5e6f'
@@ -68,7 +70,9 @@ describe('CreateVideoGenerationRequestSchema', () => {
   })
 
   it('拒绝超出范围的时长和未知画幅', () => {
-    expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '46' }).success).toBe(false)
+    expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '1801' }).success).toBe(
+      false,
+    )
     expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '1' }).success).toBe(false)
     expect(CreateVideoGenerationRequestSchema.safeParse({ aspectRatio: '4:3' }).success).toBe(false)
   })
@@ -235,5 +239,40 @@ describe('VideoRatingSummaryQuerySchema', () => {
       until: '2026-01-01T00:00:00Z',
     })
     expect(result.success).toBe(false)
+  })
+})
+
+describe('CreateVideoGenerationRequestSchema 创作模板', () => {
+  const base = { inputText: '新品介绍' }
+
+  it('省略模板时通过校验，由服务端推断', () => {
+    const parsed = CreateVideoGenerationRequestSchema.parse(base)
+    expect(parsed.contentTemplate).toBeUndefined()
+  })
+
+  it('外贸产品可以选择外贸预设', () => {
+    const parsed = CreateVideoGenerationRequestSchema.parse({
+      ...base,
+      contentTemplate: VideoContentTemplate.TRADE_PRODUCT,
+      presetId: VideoTradePresetId.PRODUCT_OVERVIEW,
+    })
+    expect(parsed.contentTemplate).toBe(VideoContentTemplate.TRADE_PRODUCT)
+  })
+
+  it('自由创作不能带外贸预设', () => {
+    const result = CreateVideoGenerationRequestSchema.safeParse({
+      ...base,
+      contentTemplate: VideoContentTemplate.FREE,
+      presetId: VideoTradePresetId.PRODUCT_OVERVIEW,
+    })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues.map(issue => issue.path.join('.'))).toContain('presetId')
+  })
+
+  it('拒绝未知模板', () => {
+    expect(
+      CreateVideoGenerationRequestSchema.safeParse({ ...base, contentTemplate: 'documentary' })
+        .success,
+    ).toBe(false)
   })
 })

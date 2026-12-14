@@ -63,12 +63,16 @@ describe('CreateVideoPublicationsRequestSchema', () => {
 })
 
 describe('VideoPublicationListQuerySchema', () => {
-  it('默认第一页、按最近排序，查询字符串数字被转换', () => {
+  it('默认第一页、按最近排序，查询字符串数字与逗号分隔的 renderIds 被转换', () => {
     expect(VideoPublicationListQuerySchema.parse({ page: '2', pageSize: '10' })).toEqual({
       page: 2,
       pageSize: 10,
       sort: VideoPublicationSort.RECENT,
     })
+    expect(
+      VideoPublicationListQuerySchema.parse({ renderIds: `${RENDER_ID}, ${PUBLICATION_ID}` })
+        .renderIds,
+    ).toEqual([RENDER_ID, PUBLICATION_ID])
   })
 
   it('拒绝未知的排序与状态', () => {

@@ -50,6 +50,11 @@ describe('ComfyUI 镜头协议', () => {
       createdAt: '2026-12-10T00:00:00.000Z',
     }
     expect(VideoClipSchema.safeParse(clip).success).toBe(true)
+    expect(VideoClipSchema.parse({ ...clip, shotEndIndex: 3 }).shotEndIndex).toBe(3)
+    expect(VideoClipSchema.safeParse({ ...clip, shotEndIndex: 0 }).success).toBe(false)
+    expect(VideoClipSchema.safeParse({ ...clip, shotIndex: -1, shotEndIndex: 2 }).success).toBe(
+      false,
+    )
     expect(VideoClipSchema.safeParse({ ...clip, audio: true }).success).toBe(true)
     expect(VideoClipSchema.safeParse({ ...clip, audio: undefined }).success).toBe(false)
     expect(

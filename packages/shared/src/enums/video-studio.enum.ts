@@ -17,6 +17,10 @@ export const VideoGenerationStatus = {
 export type VideoGenerationStatus =
   (typeof VideoGenerationStatus)[keyof typeof VideoGenerationStatus]
 
+/** 当前已有内容可以打开的制作页面。 */
+export const VideoTaskDestination = { CLIPS: 'clips', EDIT: 'edit' } as const
+export type VideoTaskDestination = (typeof VideoTaskDestination)[keyof typeof VideoTaskDestination]
+
 /** 生成任务失败所在阶段 */
 export const VideoGenerationStage = {
   SCRIPT: 'script',

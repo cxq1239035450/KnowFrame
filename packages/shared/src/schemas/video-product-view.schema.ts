@@ -1,6 +1,6 @@
 /**
  * @file 产品三视图设定图 schema
- * @description 定义生成任务下产品三视图设定图（一张图包含正面、侧面、背面）的单个版本、当前选用版本与历史版本、确认状态，以及生成 / 重新生成、回选历史版本的请求结构；不暴露存储路径与 Agent 内部文件位置。
+ * @description 定义生成任务下产品三视图设定图（一张图包含正面、侧面、背面）的单个版本、当前选用版本与历史版本、确认状态，以及生成 / 重新生成、回选历史版本和确认指定图片的请求结构；不暴露存储路径与 Agent 内部文件位置。
  */
 import { z } from 'zod'
 import { PRODUCT_VIEW_MAX_NOTE } from '../constants/video-studio.constants'
@@ -36,6 +36,8 @@ export const ProductViewSetSchema = z.object({
   confirmedAt: z.iso.datetime().nullable(),
   /** 生成任务正在排队或执行 */
   running: z.boolean(),
+  /** 已确认本片无需产品三视图设定图（如企业实力、无单一固定产品场景） */
+  skipped: z.boolean().optional(),
 })
 export type ProductViewSet = z.infer<typeof ProductViewSetSchema>
 
@@ -57,3 +59,11 @@ export const SelectProductViewRequestSchema = z.object({
   viewId: z.uuid(),
 })
 export type SelectProductViewRequest = z.infer<typeof SelectProductViewRequestSchema>
+
+/** 绑定用户实际查看过的三视图版本或确认无需三视图，兼容旧版不带请求体的确认操作。 */
+export const ConfirmProductViewsRequestSchema = SelectProductViewRequestSchema.partial()
+  .extend({
+    skipped: z.boolean().optional(),
+  })
+  .prefault({})
+export type ConfirmProductViewsRequest = z.infer<typeof ConfirmProductViewsRequestSchema>

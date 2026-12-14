@@ -1,6 +1,6 @@
 /**
  * @file 外贸视频预设测试
- * @description 验证外贸预设元数据的完整性（17 个预设、6 张快捷卡片、默认画面风格存在于风格预设中、建议时长在允许范围内）、预设选项补全、建议时长挑选，以及新建任务表单中外贸字段与 45 秒时长上限的校验。
+ * @description 验证外贸预设元数据的完整性（17 个预设、6 张快捷卡片、默认画面风格存在于风格预设中、建议时长在允许范围内）、预设选项补全、建议时长挑选，以及新建任务表单中外贸字段与 成片时长上限的校验。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -164,8 +164,10 @@ describe('CreateVideoGenerationRequestSchema 外贸字段', () => {
     )
   })
 
-  it('时长上限为 45 秒', () => {
+  it('成片时长单独校验', () => {
     expect(CreateVideoGenerationRequestSchema.parse({ durationSec: '45' }).durationSec).toBe(45)
-    expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '46' }).success).toBe(false)
+    expect(CreateVideoGenerationRequestSchema.safeParse({ durationSec: '1801' }).success).toBe(
+      false,
+    )
   })
 })

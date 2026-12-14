@@ -90,8 +90,22 @@ const publicationFilters = {
   renderId: z.uuid().optional(),
 }
 
+const parseRenderIds = (value: unknown): unknown => {
+  if (typeof value === 'string') {
+    const ids = value
+      .split(',')
+      .map(id => id.trim())
+      .filter(Boolean)
+    return ids.length ? ids : undefined
+  }
+  return value
+}
+
 export const VideoPublicationListQuerySchema = PaginationQuerySchema.extend({
   ...publicationFilters,
+  pageSize: z.coerce.number().int().min(1).max(200).default(20),
+  /** 成片列表批量读取当前页多个成片的发布状态，避免逐行请求 */
+  renderIds: z.preprocess(parseRenderIds, z.array(z.uuid()).min(1).max(50).optional()),
   sort: z.enum(VideoPublicationSort).default(VideoPublicationSort.RECENT),
 })
 export type VideoPublicationListQuery = z.infer<typeof VideoPublicationListQuerySchema>

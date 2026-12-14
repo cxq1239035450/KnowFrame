@@ -1,13 +1,18 @@
 /**
  * @file 视频工作室常量
- * @description 生成参数范围、画幅像素、输入长度上限（含发布文案、Hashtag 与创作依据）、上传限制（成片时长上限 45 秒）、视频分析的标签与分镜数量范围，评分维度说明与预置标签，产品三视图设定图的修改意见与历史版本上限、参考图数量上限，以及内容风格与画面风格的预设；前后端共用同一份取值。
+ * @description 生成参数范围、画幅像素、输入长度上限（含发布文案、Hashtag 与创作依据）、上传限制（成片和单次请求分开校验）、视频分析的标签与分镜数量范围，评分维度说明与预置标签，产品三视图设定图的修改意见与历史版本上限、参考图数量上限，以及内容风格与画面风格的预设；前后端共用同一份取值。
  */
 import { RatingCriterionKey, VideoAspectRatio } from '../enums/video-studio.enum'
 
 export const VIDEO_DURATION_MIN_SEC = 2
-/** 成片时长上限与单段生成上限（HappyWan 节点 2–45 秒）一致；默认时长不变，45 秒需手动选择 */
-export const VIDEO_DURATION_MAX_SEC = 45
-export const VIDEO_DURATION_OPTIONS = [5, 8, 10, 15, 20, 30, 45] as const
+/** 模型只处理单段。成片、镜头及字幕使用独立的服务端资源保护上限。 */
+export const VIDEO_SEGMENT_MAX_SEC = 45
+export const VIDEO_DURATION_MAX_SEC = 1800
+export const VIDEO_CHAPTER_TARGET_SEC = 20
+export const VIDEO_MAX_CAPTIONS = 3600
+export const VIDEO_DURATION_OPTIONS = [
+  5, 8, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600,
+] as const
 export const VIDEO_DEFAULT_DURATION_SEC = 10
 export const VIDEO_DEFAULT_ASPECT_RATIO: VideoAspectRatio = VideoAspectRatio.PORTRAIT
 
@@ -22,9 +27,9 @@ export const VIDEO_ASPECT_DIMENSIONS: Record<VideoAspectRatio, { width: number; 
 export const VIDEO_MAX_INPUT_TEXT = 2000
 export const VIDEO_MAX_TITLE = 60
 export const VIDEO_MAX_SCRIPT = 6000
-export const VIDEO_MAX_SHOT_VISUAL = 500
+export const VIDEO_MAX_SHOT_VISUAL = 8000
 export const VIDEO_MAX_CAPTION = 84
-export const VIDEO_MAX_SHOTS = 8
+export const VIDEO_MAX_SHOTS = 900
 export const VIDEO_MAX_PROMPT = 4000
 export const VIDEO_MAX_NEGATIVE_PROMPT = 2000
 export const VIDEO_MAX_IMAGE_DESCRIPTION = 2000
@@ -117,7 +122,11 @@ export const RATING_SUMMARY_DEFAULT_LIMIT = 500
 export const RATING_SUMMARY_MAX_LIMIT = 1000
 
 /** 每个生成任务可上传的参考图上限（不含首帧图与三视图设定图） */
-export const VIDEO_MAX_REFERENCE_IMAGES = 6
+export const VIDEO_MAX_REFERENCE_IMAGES = 24
+/** 超过单段容量时只向模型发送本段点名的参考图。 */
+export const VIDEO_SEGMENT_REFERENCES = 6
+/** 参考图名称的字数上限，与分镜资源名称一致 */
+export const VIDEO_MAX_REFERENCE_NAME = 40
 /** 三视图生成时附带的修改意见上限 */
 export const PRODUCT_VIEW_MAX_NOTE = 500
 /** 三视图接口返回的历史版本上限 */

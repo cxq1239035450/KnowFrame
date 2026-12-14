@@ -111,7 +111,7 @@ describe('对话工具入参', () => {
     })
     expect(CreateVideoScriptToolArgsSchema.safeParse({ inputText: ' ' }).success).toBe(false)
     expect(
-      CreateVideoScriptToolArgsSchema.safeParse({ inputText: '防卡粮', durationSec: 120 }).success,
+      CreateVideoScriptToolArgsSchema.safeParse({ inputText: '防卡粮', durationSec: 1801 }).success,
     ).toBe(false)
     expect(CreateVideoScriptToolArgsSchema.parse({ inputText: '防卡粮', durationSec: 20 })).toEqual(
       { inputText: '防卡粮', durationSec: 20 },
