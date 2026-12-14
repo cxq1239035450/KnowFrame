@@ -1,6 +1,6 @@
 /**
  * @file Agent mock 适配器
- * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本定向修改和完整草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）；企业画像取提示词中的官网生成固定的工业设备企业画像；产品三视图设定图生成一张确定性的横向纯色占位 PNG。用于本地开发与测试。
+ * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本定向修改和完整草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）；企业画像取提示词中的官网生成固定的工业设备企业画像；产品三视图设定图生成一张确定性的横向纯色占位 PNG；素材拓展为前几个既不需实拍也不缺事实的分镜各建议一张场景参考图，生图返回按画幅比例的确定性纯色 PNG（继续优化时颜色随基础图与修改说明变化）。用于本地开发与测试。
  */
 import { createHash } from 'crypto'
 import { mkdir, writeFile } from 'fs/promises'
@@ -31,8 +31,13 @@ import type {
   CollectIntelResult,
   DraftVideoScriptInput,
   DraftVideoScriptResult,
+  GenerateMaterialImageInput,
+  GenerateMaterialImageResult,
   GenerateProductViewsInput,
   GenerateProductViewsResult,
+  ProposedMaterialNeed,
+  ProposeMaterialNeedsInput,
+  ProposeMaterialNeedsResult,
   StructuredOutputResult,
   StructuredTaskInput,
 } from '../agent.port'
@@ -60,6 +65,13 @@ const MOCK_DURATIONS: Record<SocialPlacement, number | null> = {
   [SocialPlacement.INSTAGRAM_POST]: null,
   [SocialPlacement.FACEBOOK_REELS]: 20,
   [SocialPlacement.FACEBOOK_VIDEO]: 180,
+}
+
+const MOCK_MATERIAL_NEEDS = 3
+const MOCK_MATERIAL_SIZES: Record<string, [number, number]> = {
+  '9:16': [72, 128],
+  '16:9': [128, 72],
+  '1:1': [96, 96],
 }
 
 const MOCK_CONTENT_TAGS = [
@@ -178,12 +190,26 @@ export class MockAgentAdapter implements AgentPort {
         durationMs: 0,
       }
     }
+    const seconds = input.chapterDurationSec
+    if (seconds)
+      return {
+        draft: {
+          shots: Array.from({ length: 4 }, (_, i) => ({
+            startSec: Math.round((seconds * i) / 4),
+            endSec: Math.round((seconds * (i + 1)) / 4),
+            visual: '模拟章节画面 ' + digest + ' ' + (i + 1),
+            caption: '镜头 ' + (i + 1),
+          })),
+        },
+        engine: this.engine.id,
+        durationMs: 0,
+      }
     // 分段时长由调用方按设定时长规范化，这里只给出相对顺序
     return {
       draft: {
         title: `模拟脚本 ${digest}`,
         imageDescription: input.image ? `参考图片（${input.image.extension}）` : '',
-        script: `0–1 秒：开场钩子\n1–2 秒：核心卖点\n2–3 秒：行动引导（${digest}）`,
+        script: `第 1 镜展示开场钩子\n第 2 镜突出核心卖点\n第 3 镜给出行动引导（${digest}）`,
         shots: [
           {
             startSec: 0,
@@ -507,6 +533,47 @@ export class MockAgentAdapter implements AgentPort {
       number,
     ]
     const image: ImageAsset = { bytes: encodeSolidPng(192, 64, rgb), extension: 'png' }
+    return { image, engine: this.engine.id, durationMs: 0 }
+  }
+
+  /** 为前几个既不需实拍、也不缺事实的分镜各建议一张场景参考图，名称避开已有参考图 */
+  async proposeMaterialNeeds(
+    input: ProposeMaterialNeedsInput,
+  ): Promise<ProposeMaterialNeedsResult> {
+    const taken = new Set(input.existingReferenceNames)
+    const items: ProposedMaterialNeed[] = []
+    for (const shot of input.shots) {
+      if (items.length >= Math.min(input.maxItems, MOCK_MATERIAL_NEEDS)) break
+      if (shot.liveFootage || shot.missingFacts) continue
+      let name = `场景参考${shot.index + 1}`
+      for (let n = 2; taken.has(name); n++) name = `场景参考${shot.index + 1}-${n}`
+      taken.add(name)
+      const visual = shot.visual.trim().slice(0, 200)
+      items.push({
+        shotIndexes: [shot.index],
+        purpose: `镜头 ${shot.index + 1} 的场景与氛围参考`,
+        prompt: visual ? `模拟画面参考：${visual}` : `镜头 ${shot.index + 1} 的画面参考`,
+        name,
+      })
+    }
+    return { items, engine: this.engine.id, durationMs: 0 }
+  }
+
+  /** 按画幅比例的纯色占位 PNG，颜色由提示词与画幅（继续优化时再加上基础图与修改说明）的哈希决定 */
+  async generateMaterialImage(
+    input: GenerateMaterialImageInput,
+  ): Promise<GenerateMaterialImageResult> {
+    const refine = input.refine
+      ? `|${createHash('sha256').update(input.refine.baseImage.bytes).digest('hex')}|${input.refine.instruction}`
+      : ''
+    const digest = digestOf(`${input.prompt}|${input.aspectRatio}${refine}`)
+    const rgb = [0, 2, 4].map(offset => parseInt(digest.slice(offset, offset + 2), 16)) as [
+      number,
+      number,
+      number,
+    ]
+    const [width, height] = MOCK_MATERIAL_SIZES[input.aspectRatio] ?? [96, 96]
+    const image: ImageAsset = { bytes: encodeSolidPng(width, height, rgb), extension: 'png' }
     return { image, engine: this.engine.id, durationMs: 0 }
   }
 

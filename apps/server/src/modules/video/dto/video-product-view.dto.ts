@@ -4,6 +4,7 @@
  */
 import { createZodDto } from 'nestjs-zod'
 import {
+  ConfirmProductViewsRequestSchema,
   GenerateProductViewsRequestSchema,
   ProductViewItemParamSchema,
   ProductViewSetSchema,
@@ -17,5 +18,7 @@ export class GenerateProductViewsRequestDto extends createZodDto(
 ) {}
 
 export class SelectProductViewRequestDto extends createZodDto(SelectProductViewRequestSchema) {}
+
+export class ConfirmProductViewsRequestDto extends createZodDto(ConfirmProductViewsRequestSchema) {}
 
 export class ProductViewItemParamDto extends createZodDto(ProductViewItemParamSchema) {}

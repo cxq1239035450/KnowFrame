@@ -1,7 +1,8 @@
 /**
  * @file 镜头合成器真实冒烟测试
- * @description RUN_CLIP_RENDER_SMOKE=1 时用本地 lavfi 生成一段带正弦音轨、一段无音轨的素材，验证 FfmpegClipComposer 逐镜头合成：开启声音时保留原声（无声素材静音补齐）、关闭声音时输出静音音轨，成片都有视频与音频流、尺寸与时长正确；整段素材铺满全片。不提交付费任务。
+ * @description 使用本地 lavfi 素材验证逐镜、合并与整段实片的尺寸、时长和原声。仅在 RUN_CLIP_RENDER_SMOKE=1 时运行，不提交外部任务。
  */
+import { Readable } from 'stream'
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -9,6 +10,7 @@ import { z } from 'zod'
 import { WHOLE_VIDEO_SHOT_INDEX } from '@knowframe/shared'
 import type { ClipComposeInput, ComposeClip } from '../compose/clip-composer'
 import { FfmpegClipComposer } from '../compose/ffmpeg-clip-composer'
+import { extractTailFrame } from '../media/tail-frame'
 import { runProcess } from '../media/process.util'
 
 const smokeIt = process.env.RUN_CLIP_RENDER_SMOKE === '1' ? it : it.skip
@@ -54,6 +56,20 @@ async function makeClip(dir: string, name: string, color: string, sine: boolean)
   return readFile(file)
 }
 
+smokeIt(
+  '从真实片段裁切时间点前提取 PNG 末帧',
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'clip-tail-test-'))
+    try {
+      const video = await makeClip(dir, 'source.mp4', 'blue', false)
+      const image = await extractTailFrame(video, 1360, 'ffmpeg')
+      expect(image.subarray(1, 4).toString()).toBe('PNG')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+  30000,
+)
 async function probe(dir: string, name: string, video: Buffer): Promise<Probe> {
   const file = join(dir, `${name}.mp4`)
   await writeFile(file, video)
@@ -73,10 +89,21 @@ async function probe(dir: string, name: string, video: Buffer): Promise<Probe> {
   return ProbeSchema.parse(JSON.parse(result.stdout) as unknown)
 }
 
-async function audioPeak(dir: string, name: string): Promise<number> {
+async function audioPeak(dir: string, name: string, atSec?: number): Promise<number> {
+  const range = atSec === undefined ? [] : ['-ss', String(atSec), '-t', '0.2']
   const result = await runProcess(
     'ffmpeg',
-    ['-hide_banner', '-i', join(dir, `${name}.mp4`), '-af', 'volumedetect', '-f', 'null', '-'],
+    [
+      '-hide_banner',
+      ...range,
+      '-i',
+      join(dir, `${name}.mp4`),
+      '-af',
+      'volumedetect',
+      '-f',
+      'null',
+      '-',
+    ],
     { label: '冒烟音量', cwd: dir, timeoutMs: 30_000 },
   )
   const match = /max_volume:\s*(-?[\d.]+|-inf) dB/.exec(result.outputTail)
@@ -92,7 +119,81 @@ function expectStreams(info: Probe, width: number, height: number, durationSec: 
 
 describe('真实镜头合成（FfmpegClipComposer）', () => {
   smokeIt(
-    '逐镜头合成：开启声音保留原声、关闭声音输出静音音轨；整段素材铺满全片',
+    '关闭原声后仍可本地包装，标题不延长原片，旁白不挤占下一句',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'kf-finish-'))
+      try {
+        const video = await makeClip(dir, 'plain.mp4', 'blue', false)
+        const synthesizeCues = jest
+          .fn()
+          .mockResolvedValueOnce([Buffer.alloc(22050)])
+          .mockResolvedValueOnce([Buffer.alloc(120000)])
+        const composer = new FfmpegClipComposer({
+          ffmpegPath: 'ffmpeg',
+          ffprobePath: 'ffprobe',
+          tts: { synthesize: jest.fn(), synthesizeCues },
+        })
+        const input = {
+          title: '标题%{n} / 演示',
+          jobKey: 'finish',
+          clips: [{ shotIndex: 0, hasAudio: false, video }],
+          shots: [{ startSec: 0, endSec: 2, caption: '测试', visual: 'v' }],
+          durationSec: 2,
+          aspectRatio: '16:9' as const,
+          audio: false,
+          burnCaptions: false,
+          finish: { titleCard: true, music: true, narration: true },
+        }
+        const result = await composer.compose(input)
+        expectStreams(await probe(dir, 'finish', result.video), 1280, 720, 2)
+        expect(await audioPeak(dir, 'finish')).toBeGreaterThan(-50)
+        await expect(composer.compose(input)).rejects.toThrow('第 1 条字幕')
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    30000,
+  )
+  smokeIt(
+    '120 秒、24 个素材流，跨 100 秒批次边界的字幕和音轨连续',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'kf-long-'))
+      try {
+        const source = await makeClip(dir, 'blue', 'blue', true)
+        const shots = Array.from({ length: 24 }, (_, i) => ({
+          startSec: i * 5,
+          endSec: i * 5 + 5,
+          caption: '',
+          visual: 'v',
+        }))
+        const composer = new FfmpegClipComposer({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' })
+        const info = await composer.composeFile(
+          {
+            shots,
+            clips: shots.map((_, shotIndex) => ({
+              shotIndex,
+              video: async () => Readable.from(source),
+              hasAudio: true,
+            })),
+            durationSec: 120,
+            aspectRatio: '16:9',
+            audio: true,
+            burnCaptions: true,
+            captions: [{ startSec: 99, endSec: 101, caption: '跨批字幕' }],
+            jobKey: 'long-test',
+          },
+          async file => probe(dir, 'result', await readFile(file.filePath)),
+        )
+        expectStreams(info, 1280, 720, 120)
+        expect(await audioPeak(dir, 'result', 100.5)).toBeGreaterThan(-30)
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    120000,
+  )
+  smokeIt(
+    '逐镜与分组合成裁切声画并保留或静音原声，整段素材铺满全片',
     async () => {
       const dir = await mkdtemp(join(tmpdir(), 'knowframe-compose-smoke-'))
       try {
@@ -118,6 +219,22 @@ describe('真实镜头合成（FfmpegClipComposer）', () => {
         expect(audible).toMatchObject({ width: 720, height: 1280, contentType: 'video/mp4' })
         expectStreams(await probe(dir, 'audible', audible.video), 720, 1280, 3)
         expect(await audioPeak(dir, 'audible')).toBeGreaterThan(-30)
+
+        const grouped = await composer.compose({
+          ...input,
+          shots: [
+            { ...input.shots[0]!, endSec: 0.6 },
+            { ...input.shots[0]!, startSec: 0.6, caption: '组内第二镜头' },
+            { ...input.shots[1]!, startNewGroup: true },
+          ],
+          clips: [
+            { ...clips[0]!, shotEndIndex: 1 },
+            { ...clips[1]!, shotIndex: 2 },
+          ],
+        })
+        expectStreams(await probe(dir, 'grouped', grouped.video), 720, 1280, 3)
+        expect(await audioPeak(dir, 'grouped', 0.9)).toBeGreaterThan(-30)
+        expect(await audioPeak(dir, 'grouped', 1.5)).toBeLessThan(-80)
 
         const silent = await composer.compose({
           ...input,

@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务控制器
- * @description 接收脚本、剧本或运镜定向优化、生成前审核、镜头与剪辑请求，异步任务通过详情轮询。
+ * @description 查询工作室任务，接收脚本、定向优化、审核、镜头与剪辑请求。预估仅返回镜头计划，正式提交后通过详情轮询。
  */
 import {
   Body,
@@ -39,6 +39,7 @@ import {
   VIDEO_MAX_TARGET_BUYER,
   VideoAspectRatio,
   VideoCameraMotion,
+  type VideoClipPlan,
   VideoContentDirection,
   type VideoGeneration,
   VideoInquiryCtaId,
@@ -56,9 +57,10 @@ import {
   RenderVideoRequestDto,
   UpdateVideoPublishCopyRequestDto,
   VideoGenerationDto,
+  VideoClipPlanDto,
   VideoGenerationPageDto,
   VideoRevisionRequestDto,
-  VideoStudioPageQueryDto,
+  VideoGenerationListQueryDto,
 } from '../dto/video-studio.dto'
 import { MediaDeliveryService } from './media-delivery.service'
 import { type UploadedImage, VideoGenerationService } from './video-generation.service'
@@ -71,10 +73,10 @@ export class VideoGenerationsController {
     private readonly mediaDelivery: MediaDeliveryService,
   ) {}
 
-  @ApiOperation({ summary: '生成任务列表，按创建时间倒序' })
+  @ApiOperation({ summary: '按状态、可进入的下一步和标题或文案查询生成任务，按创建时间倒序' })
   @ApiOkResponse({ type: VideoGenerationPageDto })
   @Get()
-  list(@Query() query: VideoStudioPageQueryDto): Promise<PageResult<VideoGeneration>> {
+  list(@Query() query: VideoGenerationListQueryDto): Promise<PageResult<VideoGeneration>> {
     return this.generationService.list(query)
   }
 
@@ -214,7 +216,20 @@ export class VideoGenerationsController {
     return this.generationService.revise(params.id, body)
   }
 
-  @ApiOperation({ summary: '审核完成后生成镜头素材，内容与审核版本不一致时返回 409' })
+  @ApiOperation({ summary: '按已审核的内容预估新生成、复用、重做或恢复的镜头，不保存和投递' })
+  @ApiOkResponse({ type: VideoClipPlanDto })
+  @HttpCode(HttpStatus.OK)
+  @Post(':id/clip-preview')
+  previewClips(
+    @Param() params: IdParamDto,
+    @Body() body: RenderVideoRequestDto,
+  ): Promise<VideoClipPlan> {
+    return this.generationService.previewClips(params.id, body)
+  }
+
+  @ApiOperation({
+    summary: '审核完成后调度镜头，可指定独立片段并发和生成后自动合成，审核版本不一致时返回 409',
+  })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
   @Post(':id/clip-runs')

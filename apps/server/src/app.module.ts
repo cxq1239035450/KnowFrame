@@ -1,6 +1,6 @@
 /**
  * @file 应用根模块
- * @description API 进程的根模块：注册基础设施、企业工作空间、限流、健康检查、五个业务模块（情报、知识库、视频、首页、企业画像），以及全局校验管道、响应拦截器、异常过滤器与中间件。
+ * @description API 进程的根模块：注册基础设施、企业工作空间、限流、健康检查、六个业务模块（情报、知识库、视频、首页、企业画像、素材库），以及全局校验管道、响应拦截器、异常过滤器与中间件。
  */
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common'
 import { ConditionalModule, ConfigService } from '@nestjs/config'
@@ -12,6 +12,7 @@ import { AllExceptionFilter } from '@filters/all-exception.filter'
 import { TransformInterceptor } from '@interceptors/transform.interceptor'
 import { LoggerMiddleware } from '@middlewares/logger.middleware'
 import { RequestIdMiddleware } from '@middlewares/request-id.middleware'
+import { AssetModule } from '@modules/asset/asset.module'
 import { EnterpriseModule } from '@modules/enterprise/enterprise.module'
 import { HomeModule } from '@modules/home/home.module'
 import { IntelModule } from '@modules/intel/intel.module'
@@ -41,6 +42,7 @@ import { WorkersModule } from './workers.module'
     VideoModule,
     HomeModule,
     EnterpriseModule,
+    AssetModule,
     ConditionalModule.registerWhen(WorkersModule, env =>
       EnvSchema.shape.API_RUN_WORKERS.parse(env.API_RUN_WORKERS),
     ),

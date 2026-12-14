@@ -66,6 +66,7 @@ export function toVideoGenerationView(
     visualStyle: entity.visualStyle ?? null,
     topicId: entity.topicId,
     enterpriseProfileId: entity.enterpriseProfileId ?? null,
+    contentTemplate: entity.contentTemplate,
     trade: entity.tradeOptions ?? null,
     title: entity.title,
     imageDescription: entity.imageDescription,

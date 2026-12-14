@@ -1,13 +1,19 @@
 /**
  * @file 镜头素材执行服务
- * @description 在独立队列生成和保存素材；先把宽高比超出模型范围的配图补边（见 clip-image-fitter），提交前持久化 submitting，图生视频与参考图生视频提交时从存储读取首帧或参考图（图片准备失败时退回 pending，可安全重提），重启后只核对已有提交；下载失败不重新付费生成。返回给合成器的素材带 hasAudio（取自生成快照 audio）。
+ * @description 在独立队列生成和保存素材，提交前持久化 submitting，重启后只核对已有提交，下载失败不重新付费生成。先查单再按上游依赖并发，生成与剪辑从同一快照读取范围和原声设置。
  */
+import { buffer } from 'stream/consumers'
 import { setTimeout as delay } from 'timers/promises'
 import { Inject, Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
-import { VideoClipStatus, VideoGenerationStatus } from '@knowframe/shared'
+import {
+  VIDEO_SEGMENT_MAX_SEC,
+  videoClipSegments,
+  VideoClipStatus,
+  VideoGenerationStatus,
+} from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { BusinessException } from '@exceptions/business.exception'
 import { IntegrationError } from '@integrations/integration.error'
@@ -26,13 +32,36 @@ import {
 import { VideoClipEntity } from '../entities/video-clip.entity'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { ComposeClip } from '../compose/clip-composer'
+import { toErrorMessage } from '../studio/video-studio.jobs'
+import { extractTailFrame, tailFrameKey } from '../media/tail-frame'
+import { sha256 } from '@utils/hash.util'
+import { scheduleClips } from './clip-scheduler'
 import { ClipImageFitter } from './clip-image-fitter'
+import { assertNewShotApproved } from './clip-selection'
 import type { ClipImageRef, ClipPlanAssets } from './clip-plan'
 import { VideoClipService } from './video-clip.service'
 
 const UNFINISHED_STATUSES = Object.values(VideoClipStatus).filter(
   status => status !== VideoClipStatus.SUCCEEDED,
 )
+
+const REUSED_CLIPS = new WeakSet<ComposeClip>()
+
+function composeClip(
+  row: VideoClipEntity,
+  video: ComposeClip['video'],
+  reused = false,
+): ComposeClip {
+  const clip: ComposeClip = {
+    clipId: row.id,
+    shotIndex: row.shotIndex,
+    shotEndIndex: row.request.shotEndIndex,
+    video,
+    hasAudio: row.request.audio === true,
+  }
+  if (reused) REUSED_CLIPS.add(clip)
+  return clip
+}
 
 @Injectable()
 export class VideoClipJobService {
@@ -50,23 +79,65 @@ export class VideoClipJobService {
   async generate(
     generation: VideoGenerationEntity,
     assets: ClipPlanAssets,
+    approvedNewShotIndices?: number[],
+    parallelism = 1,
   ): Promise<ComposeClip[]> {
-    const clips = await this.service.prepare(
-      generation,
-      await this.fitter.fitAssets(generation.id, assets),
+    await this.assertCurrent(generation)
+    const fittedAssets = await this.fitter.fitAssets(generation.id, assets)
+    await this.assertCurrent(generation)
+    if (
+      generation.durationSec > VIDEO_SEGMENT_MAX_SEC ||
+      videoClipSegments(generation.shots, generation.clipSplitMode).length > 8
     )
-    const result: ComposeClip[] = []
-    for (const clip of clips) {
-      await this.assertCurrent(generation)
-      const video = await this.execute(clip, generation)
-      result.push({
-        clipId: clip.id,
-        shotIndex: clip.shotIndex,
-        video,
-        hasAudio: clip.request.audio === true,
-      })
+      approvedNewShotIndices ??= []
+    const clips = await this.service.prepare(generation, fittedAssets, approvedNewShotIndices)
+    return scheduleClips<VideoClipEntity, ComposeClip>(
+      clips,
+      parallelism,
+      async (clip, previous, stopped) => {
+        await this.assertCurrent(generation)
+        const wasReused = clip.status === VideoClipStatus.SUCCEEDED && Boolean(clip.storageKey)
+        const video = await this.execute(
+          clip,
+          generation,
+          approvedNewShotIndices,
+          previous,
+          stopped,
+        )
+        return composeClip(
+          clip,
+          this.lazySource(clip, generation, clips.length) ?? video,
+          wasReused,
+        )
+      },
+    )
+  }
+
+  retainSelectedClipIds(
+    generation: VideoGenerationEntity,
+    generated: readonly ComposeClip[],
+    previousClipIds?: readonly string[],
+  ): Promise<{ clipIds: string[]; upgradedFromSilent: boolean }> {
+    return this.service.retainSelectedClipIds(
+      generation,
+      generated.map(clip => ({ ...clip, reused: REUSED_CLIPS.has(clip) })),
+      previousClipIds,
+    )
+  }
+
+  private lazySource(
+    row: VideoClipEntity,
+    generation: VideoGenerationEntity,
+    count: number,
+  ): ComposeClip['video'] | undefined {
+    const key = row.storageKey
+    if (!key || (count <= 8 && !(generation.durationSec > VIDEO_SEGMENT_MAX_SEC))) return
+    const storage = this.storage
+    return async () => {
+      const stream = await storage.getStream(key)
+      if (!stream) throw BusinessException.invalidState('原始镜头文件已丢失，请更换素材')
+      return stream
     }
-    return result
   }
 
   /** 剪辑只读已入库素材，存储丢失时禁止回退到付费生成。 */
@@ -75,9 +146,11 @@ export class VideoClipJobService {
     const sources = await this.service.editSources(generation, generation.edit)
     const clips: ComposeClip[] = []
     for (const row of sources) {
-      const video = row.storageKey && (await this.storage.get(row.storageKey))
+      const video =
+        this.lazySource(row, generation, sources.length) ??
+        (row.storageKey && (await this.storage.get(row.storageKey)))
       if (!video) throw BusinessException.invalidState('原始镜头文件已丢失，请更换素材')
-      clips.push({ shotIndex: row.shotIndex, video, hasAudio: row.request.audio === true })
+      clips.push(composeClip(row, video))
     }
     return clips
   }
@@ -110,7 +183,13 @@ export class VideoClipJobService {
     if (!current) throw BusinessException.invalidState('渲染已被新任务取代，停止提交后续镜头')
   }
 
-  private async execute(clip: VideoClipEntity, generation: VideoGenerationEntity): Promise<Buffer> {
+  private async execute(
+    clip: VideoClipEntity,
+    generation: VideoGenerationEntity,
+    approvedNewShotIndices: number[] | undefined,
+    previous: ComposeClip | undefined,
+    stopped: () => boolean,
+  ): Promise<Buffer> {
     const parsed = VideoGenRequestSchema.safeParse(clip.request)
     if (!parsed.success) throw BusinessException.invalidState('镜头请求快照无效，不能恢复')
     const request = parsed.data
@@ -122,18 +201,62 @@ export class VideoClipJobService {
       throw BusinessException.invalidState(clip.error ?? '镜头生成失败，请明确选择重新生成')
     let externalId = clip.externalId
     if (!externalId && clip.status === VideoClipStatus.PENDING) {
+      assertNewShotApproved(clip.shotIndex, approvedNewShotIndices, clip.request.shotEndIndex)
+      // 读取素材时尚未向模型提交请求，存储超时或进程中断都可以安全重试。
+      let assets: VideoGenAssets
+      try {
+        if (clip.request.previousClipId) {
+          const frame = request.firstFrame ?? request.references?.at(-1)
+          if (!previous || previous.clipId !== clip.request.previousClipId || !frame)
+            throw BusinessException.invalidState('上游素材尚未就绪，停止提交后段')
+          const from = generation.shots[previous.shotIndex]?.startSec
+          const to = generation.shots[previous.shotEndIndex ?? previous.shotIndex]?.endSec
+          if (
+            from === undefined ||
+            to === undefined ||
+            frame.key !==
+              tailFrameKey(
+                generation.id,
+                clip.request.previousClipId,
+                Math.round((to - from) * 1000),
+              )
+          )
+            throw BusinessException.invalidState('上游素材时长已变化，请重新预览')
+          let bytes = await this.storage.get(frame.key)
+          if (!bytes) {
+            bytes = await extractTailFrame(
+              typeof previous.video === 'function'
+                ? await buffer(await previous.video())
+                : previous.video,
+              Math.round((to - from) * 1000),
+              this.config.get('FFMPEG_PATH', { infer: true }),
+            )
+            await this.storage.put({ key: frame.key, body: bytes, contentType: 'image/png' })
+          }
+          frame.sha256 = sha256(bytes)
+        }
+        assets = await this.loadAssets(request)
+      } catch (error) {
+        await this.clips.update(
+          { id: clip.id, status: VideoClipStatus.PENDING },
+          { error: toErrorMessage(error) },
+        )
+        throw error
+      }
+      await this.assertCurrent(generation)
+      if (stopped()) throw BusinessException.invalidState('其他片段执行失败，暂停新提交')
       const claimed = await this.clips.update(
         { id: clip.id, status: VideoClipStatus.PENDING },
-        { status: VideoClipStatus.SUBMITTING },
+        {
+          status: VideoClipStatus.SUBMITTING,
+          error: null,
+          ...(clip.request.previousClipId && { request: { ...clip.request, ...request } }),
+        },
       )
       if (!claimed.affected)
         throw BusinessException.invalidState('镜头正在由另一个执行器提交，请稍后恢复')
       try {
-        externalId = await this.generator.submit(
-          request,
-          clip.requestKey,
-          await this.loadAssets(request),
-        )
+        externalId = await this.generator.submit(request, clip.requestKey, assets)
         await this.clips.update(
           { id: clip.id, status: VideoClipStatus.SUBMITTING },
           { externalId, status: VideoClipStatus.RUNNING, error: null },
@@ -158,7 +281,7 @@ export class VideoClipJobService {
           { id: clip.id, status: VideoClipStatus.SUBMITTING },
           {
             status: VideoClipStatus.UNKNOWN,
-            error: '提交结果待核对；再次合成会查询原任务，不会自动重复提交。',
+            error: '提交结果待核对。按原参数恢复生成会查询原任务，不会自动重复提交。',
           },
         )
         throw BusinessException.invalidState('镜头提交结果待核对，请稍后恢复查询')
@@ -171,10 +294,10 @@ export class VideoClipJobService {
           { id: clip.id, status: In(UNFINISHED_STATUSES) },
           {
             status: VideoClipStatus.UNKNOWN,
-            error: '队列与最近历史中未找到原提交，请在 ComfyUI 核对；自动重提已阻止。',
+            error: '未找到原提交，请在原视频生成服务核对；自动重提已阻止。',
           },
         )
-        throw BusinessException.invalidState('未能确认原镜头提交，请在 ComfyUI 核对后处理')
+        throw BusinessException.invalidState('未能确认原镜头提交，请在原视频生成服务核对后处理')
       }
       await this.clips.update(
         { id: clip.id, status: In(UNFINISHED_STATUSES) },
@@ -203,6 +326,7 @@ export class VideoClipJobService {
             { id: clip.id, status: In(UNFINISHED_STATUSES) },
             { storageKey, status: VideoClipStatus.SUCCEEDED, error: null },
           )
+          clip.storageKey = storageKey
           return video
         }
         if (state.status === VideoClipStatus.FAILED || state.status === VideoClipStatus.UNKNOWN) {
@@ -223,7 +347,7 @@ export class VideoClipJobService {
     }
     await this.clips.update(
       { id: clip.id, status: In(UNFINISHED_STATUSES) },
-      { error: '等待超时；原任务可能仍在执行，重新合成会继续查询。' },
+      { error: '等待超时，原任务可能仍在执行。按原参数恢复生成会继续查询。' },
     )
     throw BusinessException.invalidState('镜头生成等待超时，可恢复查询，不会重新付费提交')
   }

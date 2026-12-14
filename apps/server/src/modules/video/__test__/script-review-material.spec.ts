@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本校验材料测试
- * @description 验证交给 bot 的脚本校验材料包含制作要求（含内容风格、画面风格与不烧录字幕时的说明和校验要求）、用户素材、行业版位画像 [P1] 与爆款规律 [T1]、带编号的引用资料与分段、提示词、发布文案、Hashtag 与创作依据，外贸预设任务的预设结构、询盘动作、核心信息、实拍要求与对应的校验要求（自由创作不出现），以及没有画像、规律、引用资料和发布文案时的说明。
+ * @description 验证审核材料中的制作要求、素材、创作与引用依据、外贸预设和发布文案。核对实际分组的段内时间、衔接与模型图号。
  */
 import { VideoTradePresetId } from '@knowframe/shared'
 import {
@@ -57,6 +57,71 @@ const input: ScriptReviewMaterialInput = {
 }
 
 describe('buildScriptReviewMaterial', () => {
+  it('智能分组按段标注相对时间、跨段状态与实际模型图号，整组共用首帧规则', () => {
+    const imageId = 'f4c9069b-9f3d-4e2a-82ed-a749fee896e0'
+    const resources = [{ kind: 'prop' as const, name: '耳机', imageId }]
+    const grouped: ScriptReviewMaterialInput = {
+      ...input,
+      splitMode: 'smart',
+      hasFirstFrame: true,
+      referenceIds: [imageId],
+      assetEvidence: '参考图 1：耳机',
+      shots: [
+        { startSec: 0, endSec: 2, visual: '拿出耳机', caption: '', resources },
+        { startSec: 2, endSec: 6, visual: '拿起耳机', caption: '', resources },
+        {
+          startSec: 6,
+          endSec: 10,
+          visual: '戴上耳机',
+          caption: '',
+          resources,
+          startNewGroup: true,
+        },
+      ],
+    }
+    const text = buildScriptReviewMaterial(grouped)
+    expect(text).toContain('第 1 段 · 镜头 1–2')
+    expect(text).toContain('段内 2–6 秒')
+    expect(text).toContain('第 2 段 · 镜头 3（手动另起一段）')
+    expect(text).toContain('段内 0–4 秒')
+    expect(text).toContain('不要重演该段动作：「拿起耳机」')
+    expect(text.match(/模型图3/g)).toHaveLength(2)
+    expect(text.match(/模型图2/g)).toHaveLength(1)
+    expect(text).not.toContain(imageId)
+    const first = buildScriptReviewMaterial({ ...grouped, guideMode: 'first_frame' })
+    expect(first.match(/首帧优先，本段不发送参考图/g)).toHaveLength(2)
+    expect(first.match(/模型图2/g)).toHaveLength(1)
+  })
+  it('按视觉核验参考图和实际模型图片两套编号说明分镜资源，不带内部标识', () => {
+    const imageId = 'f4c9069b-9f3d-4e2a-82ed-a749fee896e0'
+    const bound: ScriptReviewMaterialInput = {
+      ...input,
+      hasFirstFrame: true,
+      referenceIds: [imageId],
+      assetEvidence: '参考图 1：耳机',
+      shots: input.shots.map(shot => ({
+        ...shot,
+        visual: '耳机特写',
+        resources: [
+          { kind: 'prop', name: '耳机', imageId, fileName: '不要泄露.png' },
+          { kind: 'scene', name: '商场', imageId },
+        ],
+      })),
+    }
+    const text = buildScriptReviewMaterial(bound)
+    expect(text).toContain('道具「耳机」对应参考图 1（模型图3）')
+    expect(text).toContain('道具「耳机」对应参考图 1（模型图2）')
+    expect(text).toContain('场景「商场」对应参考图 1（正文未引用）')
+    expect(text).not.toContain(imageId)
+    expect(text).not.toContain('不要泄露.png')
+    const first = buildScriptReviewMaterial({
+      ...bound,
+      guideMode: 'first_frame',
+      splitMode: 'single',
+    })
+    expect(first).toContain('首帧优先，本段不发送参考图')
+    expect(first).not.toContain('模型图')
+  })
   it('包含制作要求、素材、引用资料 [K1] 与分段 [S1]…', () => {
     const material = buildScriptReviewMaterial(input)
     expect(material).toContain('TikTok / TikTok 信息流（For You）')

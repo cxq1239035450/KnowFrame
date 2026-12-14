@@ -2,6 +2,8 @@
 
 提供 `/api/v1` REST API 和 OpenAPI 文档（`/api/docs`），承载全部业务逻辑。外部能力（Agent、bot 校验、大模型、TTS、视频生成、爬虫、存储、发布、Wiki）通过 `src/integrations` 中的接口接入，默认全部使用 mock 适配器。
 
+长片生产按任务选择 1–3 路并发，每个工作空间的执行器约束仍然生效。自动剪辑复用原任务编号。Windows 安装中文语音包后可在 API 与 worker 配置 `TTS_PROVIDER=sapi`，默认 mock 不输出旁白。详见 [视频模块](./src/modules/video/README.md)。
+
 ## 结构
 
 | 目录 | 说明 |
@@ -50,3 +52,11 @@ API 与 worker 使用 `kf_workspace` 的可更新视图，迁移 CLI 使用 `pub
 
 - 成功：`{ code: 200, msg, data, requestId }`
 - 失败：`{ code, errorCode, msg, data: null, details?, requestId, timestamp, path }`，`errorCode` 见 `@knowframe/shared` 的 `ErrorCode`。
+
+## 独立开发进程
+
+在仓库根目录分别启动 pnpm dev:api 和 pnpm dev:worker，后者读取源码并持续消费队列，无热重载。镜头生成恢复策略见 [video](src/modules/video/README.md)。
+
+## 长视频
+
+长片按章编写、分批审核和合成。企业单次新增生成秒数、镜头队列并发和合成批次可在 .env 配置，见 [视频模块](./src/modules/video/README.md#长片生产)。

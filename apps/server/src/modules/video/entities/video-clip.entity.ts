@@ -1,9 +1,9 @@
 /**
  * @file 镜头素材任务实体
- * @description 保存输入快照、外部任务引用和已下载素材；唯一 requestKey 与条件更新防止重复付费提交。
+ * @description 保存输入快照、上游素材版本、分组末镜下标、外部任务引用和已下载素材。分组信息仅供复用与剪辑，提交模型前由接入请求 schema 移除。
  */
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm'
-import type { VideoClipStatus } from '@knowframe/shared'
+import type { VideoClipStatus, VideoClipSegment } from '@knowframe/shared'
 import type { VideoGenRequest } from '@integrations/video-gen/video-gen.port'
 
 import { WorkspaceRow } from '@common/workspace/workspace-row'
@@ -23,7 +23,7 @@ export class VideoClipEntity extends WorkspaceRow {
   @Column({ type: 'varchar', length: 64, comment: '稳定提交键，明确重新生成时创建新键' })
   requestKey: string
   @Column({ type: 'jsonb', comment: '生成请求快照，含服务地址与固定工作流版本，不含密钥' })
-  request: VideoGenRequest
+  request: VideoGenRequest & Pick<VideoClipSegment, 'shotEndIndex'> & { previousClipId?: string }
   @Column({ type: 'varchar', length: 16, comment: '镜头素材状态，见 VideoClipStatus' })
   status: VideoClipStatus
   @Column({ type: 'varchar', length: 200, nullable: true, comment: 'ComfyUI prompt id' })

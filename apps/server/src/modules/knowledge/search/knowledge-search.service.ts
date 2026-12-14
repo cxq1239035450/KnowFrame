@@ -1,6 +1,6 @@
 /**
  * @file 知识检索服务
- * @description 按企业限定语义检索、画像与爆款规律的可见范围，返回附版本依据的当前知识。行业未指定的通用画像只在所属企业内参与匹配。
+ * @description 按企业限定语义检索、画像与爆款规律的可见范围，返回附版本依据的当前知识。SQL 始终带企业条件，没有当前工作空间也未指定企业时直接返回空结果，不存在跨企业共享的知识；行业未指定的通用画像只在所属企业内参与匹配。
  */
 import { Inject, Injectable } from '@nestjs/common'
 import { DataSource } from 'typeorm'
@@ -42,10 +42,10 @@ const SEARCH_ORDER = `
   ORDER BY v.embedding <=> $1::vector
   LIMIT $2`
 
-/** 按条目类型与归属企业拼出语义检索 SQL；$1 为查询向量、$2 为条数，过滤参数从 $3 依次追加 */
+/** 按条目类型与归属企业拼出语义检索 SQL；$1 为查询向量、$2 为条数，过滤参数从 $3 依次追加。企业条件必带 */
 export function buildSearchQuery(filters: {
   kinds: readonly KnowledgeEntryKind[] | null
-  profileId: string | null
+  profileId: string
 }): { sql: string; params: unknown[] } {
   const clauses: string[] = []
   const params: unknown[] = []
@@ -53,12 +53,9 @@ export function buildSearchQuery(filters: {
     params.push(filters.kinds)
     clauses.push(`e.kind = ANY($${params.length + 2})`)
   }
-  if (filters.profileId) {
-    params.push(filters.profileId)
-    clauses.push(`e.profile_id = $${params.length + 2}::uuid`)
-  }
-  const where = clauses.length ? `\n  WHERE ${clauses.join(' AND ')}` : ''
-  return { sql: `${SEARCH_SELECT}${where}${SEARCH_ORDER}`, params }
+  params.push(filters.profileId)
+  clauses.push(`e.profile_id = $${params.length + 2}::uuid`)
+  return { sql: `${SEARCH_SELECT}\n  WHERE ${clauses.join(' AND ')}${SEARCH_ORDER}`, params }
 }
 
 const PERSONA_SQL = `
@@ -69,7 +66,7 @@ const PERSONA_SQL = `
   FROM knowledge_entries e
   JOIN knowledge_versions v ON v.entry_id = e.id AND v.version = e.current_version
   WHERE e.kind = $1 AND v.metadata ->> 'placement' = ANY($2)
-    AND ($3::uuid IS NULL OR e.profile_id = $3::uuid)`
+    AND e.profile_id = $3::uuid`
 
 // topicId 参数为 null 时 = 比较结果为 null，只剩通用（未关联行业）的总结
 const TREND_SQL = `
@@ -84,7 +81,7 @@ const TREND_SQL = `
     AND jsonb_typeof(v.metadata -> 'placements') = 'array'
     AND v.metadata -> 'placements' ?| $2::text[]
     AND (v.metadata ->> 'topicId' IS NULL OR v.metadata ->> 'topicId' = $3)
-    AND ($5::uuid IS NULL OR e.profile_id = $5::uuid)
+    AND e.profile_id = $5::uuid
   ORDER BY v.created_at DESC
   LIMIT $4`
 
@@ -98,7 +95,7 @@ export interface PlacementPersonaQuery {
   language: OutputLanguage | null
   /** 行业采集配置 id；该行业的优先，其次通用，不取其他行业的。为空时只取通用的 */
   topicId?: string | null
-  /** 归属企业画像 id；缺省使用当前工作空间，未归属的条目不参与检索 */
+  /** 归属企业画像 id；缺省使用当前工作空间，两者都没有时不检索 */
   profileId?: string | null
 }
 
@@ -309,6 +306,7 @@ export class KnowledgeSearchService {
 
   async search(request: KnowledgeSearchRequest): Promise<KnowledgeSearchHit[]> {
     const profileId = workspaceProfileId(request.profileId)
+    if (!profileId) return []
     const [vector] = await this.llm.embed({
       texts: [request.query],
       dimensions: EMBEDDING_DIMENSIONS,
@@ -332,11 +330,12 @@ export class KnowledgeSearchService {
 
   /** 挑选与投放版位、市场、语言最匹配的已审批版位画像（当前版本）；没有该版位的画像时返回 null */
   async findPlacementPersona(input: PlacementPersonaQuery): Promise<PlacementPersonaHit | null> {
-    if (input.placements.length === 0) return null
+    const profileId = workspaceProfileId(input.profileId)
+    if (input.placements.length === 0 || !profileId) return null
     const rows: PersonaRow[] = await this.dataSource.query(PERSONA_SQL, [
       KnowledgeEntryKind.PERSONA,
       [...input.placements],
-      workspaceProfileId(input.profileId),
+      profileId,
     ])
     const [best] = rankPersonaCandidates(rows, input)
     if (!best) return null
@@ -358,13 +357,14 @@ export class KnowledgeSearchService {
 
   /** 挑选与行业、投放版位、市场、语言最匹配的已审批爆款规律总结（当前版本）；没有时返回 null */
   async findTrendSummary(input: PlacementPersonaQuery): Promise<TrendSummaryHit | null> {
-    if (input.placements.length === 0) return null
+    const profileId = workspaceProfileId(input.profileId)
+    if (input.placements.length === 0 || !profileId) return null
     const rows: TrendRow[] = await this.dataSource.query(TREND_SQL, [
       KnowledgeEntryKind.TREND,
       [...input.placements],
       input.topicId ?? null,
       TREND_SEARCH_LIMIT,
-      workspaceProfileId(input.profileId),
+      profileId,
     ])
     const [best] = rankTrendCandidates(rows, input)
     if (!best) return null

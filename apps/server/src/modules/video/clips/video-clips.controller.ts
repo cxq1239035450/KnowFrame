@@ -21,7 +21,7 @@ export class VideoClipsController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: '镜头生成进度与历史素材，最多返回最近 200 条' })
+  @ApiOperation({ summary: '镜头生成进度与历史素材（保留各分段最新状态、可用版本与当前剪辑所选版本）' })
   @ApiOkResponse({ type: VideoClipDto, isArray: true })
   list(@Param('id', ParseUUIDPipe) id: string): Promise<VideoClip[]> {
     return this.clips.list(id)

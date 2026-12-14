@@ -5,8 +5,8 @@
 import { IntegrationError } from '../integration.error'
 
 export class VideoGenSubmissionRejectedError extends IntegrationError {
-  constructor() {
-    super('video-gen', 'ComfyUI 拒绝工作流入队，请核对节点与输入后重新生成。', false)
+  constructor(message = 'ComfyUI 拒绝工作流入队，请核对节点与输入后重新生成。') {
+    super('video-gen', message, false)
   }
 }
 

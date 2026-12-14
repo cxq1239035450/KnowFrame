@@ -1,10 +1,11 @@
 /**
  * @file 视频工作室队列任务
- * @description 定义脚本、定向优化、镜头生成与剪辑合成的入队参数。每个步骤通过轮次和预期状态隔离。
+ * @description 定义脚本、定向优化、镜头生成与剪辑合成的入队参数。每个步骤通过轮次和预期状态隔离，镜头任务携带用户确认的可新提交范围。
  */
 import type { WorkspaceJobData } from '@common/workspace/workspace-job'
 import type { JobState } from 'bullmq'
 import {
+  type RenderVideoRequest,
   VideoGenerationStage,
   VideoGenerationStatus,
   type VideoRevisionRequest,
@@ -20,12 +21,15 @@ export interface StudioScriptJobData extends WorkspaceJobData {
   /** 提交时的 attempt；与生成任务当前 attempt 不一致的任务已过期，直接跳过 */
   attempt: number
   revisionNote?: string
-  /** 与整稿重写互斥。定向修改只提交一次文本任务，不触发自动修订或重画设定图。 */
+  /** 与整稿重写互斥。定向修改按批生成，统一保存，不触发自动修订或重画设定图。 */
   revision?: VideoRevisionRequest
 }
 
-/** 脚本修改在提交渲染时已保存到生成任务上，任务只携带定位信息 */
-export interface StudioRenderJobData extends WorkspaceJobData {
+/** 已保存的脚本通过任务定位，允许新提交的镜头范围只对本轮生效。 */
+export interface StudioRenderJobData
+  extends
+    WorkspaceJobData,
+    Pick<RenderVideoRequest, 'approvedNewShotIndices' | 'parallelism' | 'autoEdit'> {
   /** 旧队列任务无此字段，沿用一键生成并合成。 */
   operation?: RenderOperation
   generationId: string

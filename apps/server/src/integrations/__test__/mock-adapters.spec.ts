@@ -1,6 +1,6 @@
 /**
  * @file mock 适配器测试
- * @description 验证 mock 适配器的确定性与关键约束（向量维度与单位长度、采集结果含重复内容、脚本草稿确定性、画面代码写出目标文件、爆款内容、分版位用户画像与爆款规律总结按 JSON Schema 中的 enum 生成合法输出、企业画像输出合法且确定、脚本镜头不带视角与三视图设定图生成确定的 PNG，模拟发布的幂等、失败比例与随时间增长的视频数据等）。
+ * @description 验证 mock 适配器的确定性与关键约束（向量维度与单位长度、采集结果含重复内容、脚本草稿确定性、画面代码写出目标文件、爆款内容、分版位用户画像与爆款规律总结按 JSON Schema 中的 enum 生成合法输出、企业画像输出合法且确定、脚本镜头不带视角与三视图设定图生成确定的 PNG、素材需求建议跳过需实拍与待补充事实的镜头、素材图按画幅生成确定的 PNG，模拟发布的幂等、失败比例与随时间增长的视频数据等）。
  */
 import { readFile, mkdtemp, rm } from 'fs/promises'
 import { tmpdir } from 'os'
@@ -222,6 +222,52 @@ describe('MockAgentAdapter', () => {
     expect(other.image.bytes.equals(a.image.bytes)).toBe(false)
     const noted = await agent.generateProductViews({ ...input, note: '更亮' })
     expect(noted.image.bytes.equals(a.image.bytes)).toBe(false)
+  })
+
+  it('proposeMaterialNeeds 跳过需实拍与含待补充事实的镜头，名称避开已有参考图且结果确定', async () => {
+    const agent = new MockAgentAdapter()
+    const shot = (index: number, visual: string) => ({
+      index,
+      visual,
+      caption: '',
+      resourceNames: [],
+      liveFootage: visual.includes('【需实拍素材】'),
+      missingFacts: visual.includes('[待补充：'),
+    })
+    const input = {
+      idempotencyKey: 'k',
+      productDescription: '耳机',
+      shots: [
+        shot(0, '【需实拍素材】工厂车间'),
+        shot(1, '城市夜景中佩戴耳机'),
+        shot(2, '展示[待补充：认证证书]'),
+        shot(3, '办公桌上的耳机'),
+      ],
+      existingReferenceNames: ['场景参考2'],
+      maxItems: 8,
+      timeoutMs: 1_000,
+    }
+    const a = await agent.proposeMaterialNeeds(input)
+    expect(a).toEqual(await agent.proposeMaterialNeeds(input))
+    expect(a.items.map(item => item.shotIndexes)).toEqual([[1], [3]])
+    expect(a.items.map(item => item.name)).toEqual(['场景参考2-2', '场景参考4'])
+    expect((await agent.proposeMaterialNeeds({ ...input, maxItems: 1 })).items).toHaveLength(1)
+  })
+
+  it('generateMaterialImage 按画幅生成确定性的纯色 PNG，随提示词变化', async () => {
+    const agent = new MockAgentAdapter()
+    const input = {
+      idempotencyKey: 'k',
+      prompt: '夜景',
+      aspectRatio: '9:16',
+      references: [],
+      timeoutMs: 1_000,
+    }
+    const a = await agent.generateMaterialImage(input)
+    expect(a).toEqual(await agent.generateMaterialImage(input))
+    expect(sniffImage(a.image.bytes)?.extension).toBe('png')
+    const other = await agent.generateMaterialImage({ ...input, prompt: '日景' })
+    expect(other.image.bytes.equals(a.image.bytes)).toBe(false)
   })
 })
 

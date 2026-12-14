@@ -1,6 +1,6 @@
 /**
  * @file 生成前审核版本校验
- * @description 将送审的脚本、分镜和图片绑定到审核结果。定向修改可以继续选用上次建议，生成新镜头要重新审核。
+ * @description 审核版本包含脚本、分组边界、手动拆段和分镜资源对应的参考图；成片是否烧录字幕仅影响后期合成，不再让生成前审核失效，同时兼容历史审核摘要。
  */
 import {
   BotReviewStatus,
@@ -11,6 +11,8 @@ import {
 } from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
 import { sha256 } from '@utils/hash.util'
+import { assertShotResources } from '../clips/shot-resources'
+import { smartBoundaries } from '../clips/smart-segments'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { RenderReferenceImages } from '../references/reference-image.service'
 import { isProductViewsConfirmed } from '../views/product-view.jobs'
@@ -32,15 +34,34 @@ export function requireRevisionReview(
   return review
 }
 
-export function productionHash(
+function hashWithCaptionSlot(
   generation: VideoGenerationEntity,
   assets: RenderReferenceImages,
+  captionSlot: boolean,
 ): string {
   // PostgreSQL jsonb 可能重排对象键，按固定字段顺序编码镜头。
   const content = [
     generation.title,
     generation.script,
-    generation.shots.map(s => [s.startSec, s.endSec, s.visual, s.caption]),
+    generation.shots.map(s => [
+      s.startSec,
+      s.endSec,
+      s.visual,
+      s.caption,
+      ...(s.startNewGroup ? [true] : []),
+      ...(s.entryGuide ? [s.entryGuide] : []),
+      ...(s.omitProductSheet ? ['no-sheet'] : []),
+      ...(s.resources?.length
+        ? [
+            s.resources.map(item => [
+              item.kind,
+              item.name,
+              item.imageId,
+              assets.referenceIds?.indexOf(item.imageId) ?? -1,
+            ]),
+          ]
+        : []),
+    ]),
     generation.videoPrompt,
     generation.negativePrompt ?? '',
     generation.durationSec,
@@ -48,24 +69,41 @@ export function productionHash(
     generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
     generation.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
     generation.clipAudio ?? false,
-    generation.captionsEnabled ?? true,
+    captionSlot,
     generation.imageKey,
-    generation.productViewsConfirmedIds?.sheet,
+    generation.productViewsConfirmedIds?.skipped
+      ? 'skipped'
+      : generation.productViewsConfirmedIds?.sheet,
     assets.firstFrame?.sha256,
     assets.references.map(ref => ref.sha256),
+    ...(generation.clipSplitMode === VideoClipSplitMode.SMART
+      ? [smartBoundaries(generation.shots)]
+      : []),
   ]
   return sha256(Buffer.from(JSON.stringify(content)))
+}
+
+export function productionHash(
+  generation: VideoGenerationEntity,
+  assets: RenderReferenceImages,
+): string {
+  return hashWithCaptionSlot(generation, assets, true)
 }
 
 export function isProductionReviewed(
   generation: VideoGenerationEntity,
   assets: RenderReferenceImages,
 ): boolean {
+  const savedHash = generation.scriptReviewScorecard?.productionHash
   return (
     isProductViewsConfirmed(generation.productViewIds, generation.productViewsConfirmedIds) &&
     generation.scriptReviewStatus === BotReviewStatus.COMPLETED &&
     !generation.scriptReviewScorecard?.revisedTarget &&
-    generation.scriptReviewScorecard?.productionHash === productionHash(generation, assets)
+    Boolean(
+      savedHash &&
+        (savedHash === productionHash(generation, assets) ||
+          savedHash === hashWithCaptionSlot(generation, assets, false)),
+    )
   )
 }
 
@@ -73,6 +111,7 @@ export function requireProductionReview(
   generation: VideoGenerationEntity,
   assets: RenderReferenceImages,
 ): void {
+  assertShotResources(generation.shots, assets.referenceIds)
   if (!isProductionReviewed(generation, assets))
     throw BusinessException.invalidState('请先在生成视频页完成当前素材、剧本和运镜的 Bot 审核')
 }

@@ -54,12 +54,15 @@ const SORT_ORDER: Record<VideoPublicationSort, FindOptionsOrder<VideoPublication
 /** 同步数据时同时请求发布能力的条数，避免一次刷新全部时打满外部接口 */
 const SYNC_CONCURRENCY = 5
 
-function filtersOf(query: VideoPublicationStatsQuery): FindOptionsWhere<VideoPublicationEntity> {
+function filtersOf(
+  query: VideoPublicationStatsQuery & { renderIds?: readonly string[] },
+): FindOptionsWhere<VideoPublicationEntity> {
   const where: FindOptionsWhere<VideoPublicationEntity> = {}
   if (query.platform) where.platform = query.platform
   if (query.placement) where.placement = query.placement
   if (query.status) where.status = query.status
   if (query.renderId) where.renderId = query.renderId
+  else if (query.renderIds?.length) where.renderId = In([...query.renderIds])
   return where
 }
 

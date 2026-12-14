@@ -7,6 +7,7 @@
     "build": "nest build",
     "dev": "cross-env NODE_ENV=development nest start --watch --path tsconfig.dev.json",
     "start": "node dist/main",
+    "dev:worker": "cross-env NODE_ENV=development ts-node -T -r tsconfig-paths/register src/worker.ts",
     "start:worker": "node dist/worker",
     "storage:migrate-oss": "ts-node -P tsconfig.json -T -r tsconfig-paths/register src/integrations/storage/migrate-local.cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",

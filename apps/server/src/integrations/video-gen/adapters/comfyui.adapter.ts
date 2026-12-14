@@ -2,6 +2,7 @@
  * @file ComfyUI 视频生成适配器
  * @description ComfyUI 只执行生成；快照中默认模型与静音（audio 缺省）不写入，保持旧快照哈希；带首帧或参考图时先上传图片（按内容哈希命名并核对字节）再提交图生视频或参考图生视频工作流（上传失败可安全重试），v2 与图生视频结果由 KnowFrame 从受限厂商域名下载后交存储层管理，兼容 v1 文件恢复，付费提交不重试。
  */
+import { readVideoResult } from '../video-result'
 import { VideoClipModel, VideoClipResolution, VideoClipStatus } from '@knowframe/shared'
 import { IntegrationError } from '../../integration.error'
 import { createHash } from 'crypto'
@@ -26,6 +27,7 @@ import {
   hasRemoteResult,
 } from '../happywan-workflow'
 import {
+  HAPPYWAN_CAPABILITIES,
   VideoGenInputSchema,
   VideoGenRequestSchema,
   type VideoGenAssets,
@@ -59,6 +61,7 @@ export interface ComfyUiOptions {
 export class ComfyUiVideoGenAdapter implements VideoGenPort {
   readonly engine = { id: 'comfyui', label: 'ComfyUI · HappyWan 文生 / 图生 / 参考图生视频' }
   readonly defaults: VideoGenSpec
+  readonly capabilities = HAPPYWAN_CAPABILITIES
   private readonly baseUrl: string
 
   constructor(private readonly options: ComfyUiOptions) {
@@ -140,9 +143,7 @@ export class ComfyUiVideoGenAdapter implements VideoGenPort {
     }
     if (entry?.status?.completed && entry.status.status_str === 'success') {
       const output = entry.outputs[HAPPY_WAN_OUTPUT_NODE]
-      if (
-        hasRemoteResult(request.workflowVersion) ? output?.text?.[0] : output?.images?.length
-      ) {
+      if (hasRemoteResult(request.workflowVersion) ? output?.text?.[0] : output?.images?.length) {
         return { status: VideoClipStatus.GENERATED, providerTaskId }
       }
       return {
@@ -194,30 +195,7 @@ export class ComfyUiVideoGenAdapter implements VideoGenPort {
       if (!file.filename.toLowerCase().endsWith('.mp4')) throw this.error('生成产物不是 MP4', false)
       response = await this.fetch(`/view?${new URLSearchParams(file)}`)
     }
-    if (!response.body) throw this.error('视频下载为空', true)
-    const chunks: Uint8Array[] = []
-    let length = 0
-    const reader = response.body.getReader()
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        length += value.byteLength
-        if (length > this.options.maxVideoBytes) throw this.error('视频超过下载体积上限', false)
-        chunks.push(value)
-      }
-    } catch (error) {
-      await reader.cancel().catch(() => undefined)
-      if (error instanceof IntegrationError) throw error
-      throw this.error('视频下载中断，可重试下载', true)
-    } finally {
-      reader.releaseLock()
-    }
-    const video = Buffer.concat(chunks)
-    if (video.length < 12 || video.toString('ascii', 4, 8) !== 'ftyp') {
-      throw this.error('生成文件没有有效 MP4 文件头', false)
-    }
-    return video
+    return readVideoResult(response, this.options.maxVideoBytes)
   }
 
   private validateRequest(request: VideoGenRequest): void {
@@ -247,7 +225,10 @@ export class ComfyUiVideoGenAdapter implements VideoGenPort {
     if (request.firstFrame) {
       const bytes = assets?.firstFrame
       if (!bytes || !matchesDigest(bytes, request.firstFrame.sha256)) {
-        throw new VideoGenAssetError('首帧图片缺失或与生成快照不一致，请重新上传首帧图后再生成', false)
+        throw new VideoGenAssetError(
+          '首帧图片缺失或与生成快照不一致，请重新上传首帧图后再生成',
+          false,
+        )
       }
       return { firstFrame: await this.uploadImage(request.firstFrame, bytes, '首帧图片') }
     }
@@ -260,7 +241,10 @@ export class ComfyUiVideoGenAdapter implements VideoGenPort {
           return !bytes || !matchesDigest(bytes, ref.sha256)
         })
       ) {
-        throw new VideoGenAssetError('参考图缺失或与生成快照不一致，请重新上传参考图后再生成', false)
+        throw new VideoGenAssetError(
+          '参考图缺失或与生成快照不一致，请重新上传参考图后再生成',
+          false,
+        )
       }
       const references: string[] = []
       for (const [index, ref] of request.references.entries()) {

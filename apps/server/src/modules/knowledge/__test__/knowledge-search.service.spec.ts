@@ -1,6 +1,6 @@
 /**
  * @file 知识检索服务测试
- * @description 验证语义检索按条目类型与归属企业（排除未归属条目）限定范围时的 SQL 与参数、画像与爆款规律按归属企业限定、结果附引用依据，版位画像与爆款规律总结按行业（同行业 > 通用，排除其他行业）、版位优先级、匹配程度（版位 + 市场 + 语言 > 版位 + 市场 > 仅版位，全球通用优先）与时间挑选。
+ * @description 验证语义检索、画像与爆款规律始终按归属企业限定（没有企业时不查询）时的 SQL 与参数、结果附引用依据，版位画像与爆款规律总结按行业（同行业 > 通用，排除其他行业）、版位优先级、匹配程度（版位 + 市场 + 语言 > 版位 + 市场 > 仅版位，全球通用优先）与时间挑选。
  */
 import { KnowledgeEntryKind } from '@knowframe/shared'
 import { runInWorkspace } from '@common/workspace/workspace-context'
@@ -15,6 +15,7 @@ import {
 } from '../search/knowledge-search.service'
 
 const ENTRY_ID = '11111111-1111-4111-8111-111111111111'
+const PROFILE_ID = '00000000-0000-4000-8000-0000000000e1'
 
 const row = (overrides: Partial<PersonaRow>): PersonaRow => ({
   entryId: ENTRY_ID,
@@ -78,13 +79,25 @@ describe('KnowledgeSearchService.search', () => {
     })
   })
 
+  it('没有工作空间也未指定企业时不调用向量服务和数据库', async () => {
+    const llm = new MockLlmAdapter()
+    const embed = jest.spyOn(llm, 'embed')
+    const search = new KnowledgeSearchService(dataSource as never, llm)
+    const query = { placements: ['youtube-shorts'], market: 'us', language: null } as const
+    expect(await search.search({ query: '资料', topK: 3 })).toEqual([])
+    expect(await search.findPlacementPersona(query)).toBeNull()
+    expect(await search.findTrendSummary(query)).toBeNull()
+    expect(embed).not.toHaveBeenCalled()
+    expect(dataSource.query).not.toHaveBeenCalled()
+  })
+
   it('不传 kinds 时检索全部类型，结果附引用依据', async () => {
-    const hits = await service.search({ query: '耳机', topK: 3 })
+    const hits = await service.search({ query: '耳机', topK: 3, profileId: PROFILE_ID })
     const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]]
     expect(sql).not.toContain('e.kind')
+    expect(sql).toContain('WHERE e.profile_id = $3::uuid')
     expect(sql).toContain('ORDER BY v.embedding <=> $1::vector')
-    expect(params).toHaveLength(2)
-    expect(params[1]).toBe(3)
+    expect(params.slice(1)).toEqual([3, PROFILE_ID])
     expect(hits).toEqual([
       {
         entryId: ENTRY_ID,
@@ -103,11 +116,16 @@ describe('KnowledgeSearchService.search', () => {
   })
 
   it('传 kinds 时只在这些类型中检索，排序仍直接使用距离表达式', async () => {
-    await service.search({ query: '耳机', topK: 5, kinds: ['source', 'analysis', 'source'] })
+    await service.search({
+      query: '耳机',
+      topK: 5,
+      kinds: ['source', 'analysis', 'source'],
+      profileId: PROFILE_ID,
+    })
     const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]]
     expect(sql).toContain('WHERE e.kind = ANY($3)')
     expect(sql).toContain('ORDER BY v.embedding <=> $1::vector')
-    expect(params.slice(1)).toEqual([5, ['source', 'analysis']])
+    expect(params.slice(1)).toEqual([5, ['source', 'analysis'], PROFILE_ID])
   })
 
   it('传归属企业时只检索该企业的条目，参数按过滤条件依次编号', async () => {
@@ -310,7 +328,8 @@ describe('KnowledgeSearchService.findTrendSummary', () => {
     })
     const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]]
     expect(sql).toContain("v.metadata -> 'placements' ?| $2::text[]")
-    expect(sql).toContain('($5::uuid IS NULL OR e.profile_id = $5::uuid)')
+    expect(sql).toContain('AND e.profile_id = $5::uuid')
+    expect(sql).not.toContain('$5::uuid IS NULL')
     expect(params).toEqual([
       KnowledgeEntryKind.TREND,
       ['youtube-shorts'],
@@ -333,11 +352,16 @@ describe('KnowledgeSearchService.findTrendSummary', () => {
   it('不指定行业时传 null，没有版位或没有结果时返回 null', async () => {
     const dataSource = { query: jest.fn().mockResolvedValue([]) }
     const service = new KnowledgeSearchService(dataSource as never, new MockLlmAdapter())
-    const query = { placements: ['youtube-shorts'], market: 'us', language: null } as const
+    const query = {
+      placements: ['youtube-shorts'],
+      market: 'us',
+      language: null,
+      profileId: 'p-dqs',
+    } as const
     expect(await service.findTrendSummary(query)).toBeNull()
     const [, params] = dataSource.query.mock.calls[0] as [string, unknown[]]
     expect(params[2]).toBeNull()
-    expect(params[4]).toBeNull()
+    expect(params[4]).toBe('p-dqs')
     expect(await service.findTrendSummary({ ...query, placements: [] })).toBeNull()
     expect(dataSource.query).toHaveBeenCalledTimes(1)
   })
@@ -361,11 +385,12 @@ describe('KnowledgeSearchService.findPlacementPersona', () => {
       placements: ['tiktok-feed'],
       market: 'us',
       language: 'en',
+      profileId: 'p-dqs',
     })
     expect(dataSource.query).toHaveBeenCalledWith(expect.stringContaining('e.kind = $1'), [
       KnowledgeEntryKind.PERSONA,
       ['tiktok-feed'],
-      null,
+      'p-dqs',
     ])
     expect(hit).toMatchObject({
       entryId: ENTRY_ID,
@@ -391,14 +416,20 @@ describe('KnowledgeSearchService.findPlacementPersona', () => {
       profileId: 'p-dqs',
     })
     const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]]
-    expect(sql).toContain('($3::uuid IS NULL OR e.profile_id = $3::uuid)')
+    expect(sql).toContain('AND e.profile_id = $3::uuid')
+    expect(sql).not.toContain('$3::uuid IS NULL')
     expect(params[2]).toBe('p-dqs')
   })
 
   it('没有匹配的画像或没有版位时返回 null', async () => {
     const dataSource = { query: jest.fn().mockResolvedValue([]) }
     const service = new KnowledgeSearchService(dataSource as never, new MockLlmAdapter())
-    const query = { placements: ['tiktok-feed'], market: 'us', language: 'en' } as const
+    const query = {
+      placements: ['tiktok-feed'],
+      market: 'us',
+      language: 'en',
+      profileId: 'p-dqs',
+    } as const
     expect(await service.findPlacementPersona(query)).toBeNull()
     expect(await service.findPlacementPersona({ ...query, placements: [] })).toBeNull()
     expect(dataSource.query).toHaveBeenCalledTimes(1)

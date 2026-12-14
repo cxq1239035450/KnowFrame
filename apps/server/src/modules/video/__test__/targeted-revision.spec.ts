@@ -1,9 +1,11 @@
 /**
  * @file 视频定向优化测试
- * @description 验证修改范围与输出约束逐镜头绑定，两类优化只更新允许字段。覆盖越界拒绝、原稿保留和离线 Agent 的实际草稿格式。
+ * @description 验证逐镜修改范围、手动拆段保留与分组变化时剪辑失效。覆盖越界拒绝、原稿保留和离线 Agent 的实际草稿格式。
  */
 import {
   VIDEO_MAX_CAPTION,
+  applyDirection,
+  readDirection,
   VIDEO_MAX_SHOT_VISUAL,
   type VideoRevisionRequest,
 } from '@knowframe/shared'
@@ -54,6 +56,64 @@ const visuals = {
 }
 
 describe('定向优化', () => {
+  it('定向运镜保留全局设定与上游引导', () => {
+    const fixed = { 光线与色彩: '冷白' }
+    const saved = {
+      ...row,
+      videoPrompt: applyDirection(row.videoPrompt!, fixed),
+      shots: row.shots.map((shot, i) => (i === 1 ? { ...shot, entryGuide: 'tail' } : shot)),
+    }
+    const result = applyTargetedRevision(saved, camera, visuals)
+    expect(readDirection(result.videoPrompt!)).toEqual(fixed)
+    expect(result.shots[1]?.entryGuide).toBe('tail')
+  })
+  it('定向优化保留手动分组，只有分组边界变化时重置剪辑', () => {
+    const grouped = {
+      ...row,
+      clipSplitMode: 'smart' as const,
+      edit: { clipIds: ['old'], keepAudio: false, captionsEnabled: true, captions: [] },
+    }
+    const manual = {
+      ...grouped,
+      shots: grouped.shots.map((shot, i) => (i === 1 ? { ...shot, startNewGroup: true } : shot)),
+    }
+    expect(buildTargetedRevision(manual, camera).prompt).toContain('"startNewGroup":true')
+    const revised = applyTargetedRevision(manual, camera, visuals)
+    expect(revised.shots[1]?.startNewGroup).toBe(true)
+    expect(revised).not.toHaveProperty('edit')
+    expect(applyTargetedRevision(manual, script, captions).shots[1]?.startNewGroup).toBe(true)
+    const expanded = applyTargetedRevision(grouped, camera, {
+      ...visuals,
+      visuals: { S2: '景'.repeat(VIDEO_MAX_SHOT_VISUAL) },
+    })
+    expect(expanded.edit).toBeNull()
+  })
+  it('剧本及运镜优化保留分镜资源，提示词只包含名称与类别', () => {
+    const item = {
+      kind: 'prop' as const,
+      name: '铭牌',
+      imageId: '11111111-1111-4111-8111-111111111111',
+      fileName: '采购清单.jpg',
+    }
+    const bound = { ...row, shots: row.shots.map(shot => ({ ...shot, resources: [item] })) }
+    const one = {
+      ...row,
+      shots: row.shots.map((shot, i) =>
+        i === 0 ? { ...shot, visual: '铭牌全景', resources: [item] } : shot,
+      ),
+    }
+    expect(applyTargetedRevision(one, camera, visuals).shots.map(s => s.resources)).toEqual([
+      [item],
+      [item],
+      undefined,
+    ])
+    const { prompt } = buildTargetedRevision(bound, camera)
+    expect(prompt).toContain('"name":"铭牌"')
+    expect(prompt).not.toContain(item.imageId)
+    expect(prompt).not.toContain(item.fileName)
+    expect(applyTargetedRevision(bound, camera, visuals).shots[1]?.resources).toEqual([item])
+    expect(applyTargetedRevision(bound, script, captions).shots[1]?.resources).toEqual([item])
+  })
   it('全部沿用原稿或逐字重述原稿都不算优化成功', () => {
     const noChanges = '未产生修改，已保留原稿，请调整意见'
     const unchanged = { title: null, script: null, publishCopy: null, captions: { S2: null } }
@@ -74,6 +134,8 @@ describe('定向优化', () => {
   it('仅发送当前版本、选中意见和允许操作的镜头编号，不附带私有路径或整份审核', () => {
     const { prompt, outputSchema } = buildTargetedRevision(row, camera)
     expect(prompt).toContain(camera.revisionNote)
+    expect(prompt).toContain('沿用原有资源名称')
+    expect(prompt).toContain('不重复全片动作顺序或总时长')
     expect(prompt).toContain(row.videoPrompt)
     expect(prompt).toContain('不得')
     expect(prompt).toContain('实拍证明')

@@ -15,7 +15,9 @@ import {
   UploadVideoRenderResultSchema,
   UpsertVideoRatingRequestSchema,
   UpsertVideoRatingResultSchema,
+  VideoGenerationListQuerySchema,
   VideoGenerationSchema,
+  VideoClipPlanSchema,
   VideoRatingListQuerySchema,
   VideoRatingSchema,
   VideoRatingSummaryQuerySchema,
@@ -25,6 +27,8 @@ import {
   VideoStudioMetaSchema,
   pageResultSchema,
 } from '@knowframe/shared'
+
+export class VideoGenerationListQueryDto extends createZodDto(VideoGenerationListQuerySchema) {}
 
 export class VideoStudioPageQueryDto extends createZodDto(PaginationQuerySchema) {}
 
@@ -41,6 +45,8 @@ export class RegenerateVideoScriptRequestDto extends createZodDto(
 export class ComposeVideoRequestDto extends createZodDto(ComposeVideoRequestSchema) {}
 
 export class RenderVideoRequestDto extends createZodDto(RenderVideoRequestSchema) {}
+
+export class VideoClipPlanDto extends createZodDto(VideoClipPlanSchema) {}
 
 export class ProductionReviewRequestDto extends createZodDto(ProductionReviewRequestSchema) {}
 

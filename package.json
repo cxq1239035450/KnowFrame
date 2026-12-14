@@ -8,6 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "dev:api": "pnpm --filter @knowframe/server exec cross-env API_RUN_WORKERS=false pnpm -w dev",
+    "dev:worker": "pnpm --filter @knowframe/server dev:worker",
     "dev": "pnpm --filter @knowframe/shared build && pnpm --parallel --filter @knowframe/shared --filter @knowframe/server --filter @knowframe/web dev",
     "build": "pnpm --filter @knowframe/shared build && pnpm --filter @knowframe/server --filter @knowframe/web build",
     "lint": "eslint .",

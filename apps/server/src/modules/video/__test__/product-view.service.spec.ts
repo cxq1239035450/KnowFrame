@@ -1,20 +1,31 @@
 /**
  * @file 产品三视图设定图服务测试
- * @description 验证设定图的生成与重新生成（登记一张待生成的设定图、提交版本号、确定性 jobId、不自动重试、执行中返回 409、投递失败标记失败）、脚本完成后的首次自动生成、人工上传的校验与存储、切换历史版本、确认与确认后改动自动退回未确认（旧版按视角的确认不再有效）、并发修改冲突，以及供渲染读取已确认的设定图；使用内存仓储、假队列与 mock 存储。
+ * @description 验证设定图的生成与重新生成（登记一张待生成的设定图、提交版本号、确定性 jobId、不自动重试、执行中返回 409、投递失败标记失败）、脚本完成后的首次自动生成、人工上传的校验与存储、切换历史版本、确认与确认后改动自动退回未确认（旧版按视角的确认不再有效）、并发修改冲突、存入素材库的真实性标注，以及供渲染读取已确认的设定图；使用内存仓储、假队列与 mock 存储。
  */
 import { Logger } from '@nestjs/common'
 import {
+  AssetAuthenticity,
+  AssetSource,
   ErrorCode,
   ProductViewSource,
   ProductViewStatus,
   VIDEO_MAX_IMAGE_BYTES,
+  VideoContentDirection,
+  VideoGenerationStatus,
+  VideoTradePresetId,
 } from '@knowframe/shared'
 import { JobName } from '@enums/queue.enum'
+import { runInWorkspace } from '@common/workspace/workspace-context'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
+import { AssetLibraryService } from '@modules/asset/asset-library.service'
+import type { AssetEntity } from '@modules/asset/entities/asset.entity'
 import { sha256 } from '@utils/hash.util'
+import { encodeSolidPng } from '@utils/image.util'
+import { InMemoryRepository as AssetRepository } from '@utils/__test__/in-memory.fakes'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { VideoProductViewEntity } from '../entities/video-product-view.entity'
 import { INTERRUPTED_MESSAGE } from '../views/product-view.mapper'
+import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
 import { ProductViewService } from '../views/product-view.service'
 import { FakeQueue, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
 
@@ -35,6 +46,7 @@ describe('ProductViewService', () => {
   let generations: InMemoryRepository<VideoGenerationEntity>
   let views: InMemoryRepository<VideoProductViewEntity>
   let queue: FakeQueue
+  let clipQueue: FakeQueue
   let storage: MockStorageAdapter
   let service: ProductViewService
 
@@ -81,10 +93,87 @@ describe('ProductViewService', () => {
     views = new InMemoryRepository<VideoProductViewEntity>()
     queue = new FakeQueue()
     storage = new MockStorageAdapter()
-    service = new ProductViewService(generations as never, views as never, queue as never, storage)
+    clipQueue = new FakeQueue()
+    service = new ProductViewService(
+      generations as never,
+      views as never,
+      queue as never,
+      storage,
+      new VideoStudioActivityService(new FakeQueue() as never, clipQueue as never),
+      new AssetLibraryService(new AssetRepository<AssetEntity>() as never, storage),
+    )
   })
 
   afterEach(() => jest.restoreAllMocks())
+
+  describe('saveToLibrary', () => {
+    const inWorkspace = <T>(work: () => Promise<T>): Promise<T> =>
+      runInWorkspace('12745def-2687-4ee1-aa45-7364e4fbed53', work)
+
+    it('生成的版本固定标注为 AI 生成，按任务标题与版本命名', async () => {
+      const { generation, sheetId } = await seedSelected()
+      const { asset, created } = await inWorkspace(() =>
+        service.saveToLibrary(generation.id, sheetId, {
+          authenticity: AssetAuthenticity.REAL_PHOTO,
+        }),
+      )
+      expect(created).toBe(true)
+      expect(asset).toMatchObject({
+        name: '耳机 三视图第 1 版',
+        source: AssetSource.PRODUCT_VIEW,
+        sourceGenerationId: generation.id,
+        authenticity: AssetAuthenticity.AI_GENERATED,
+      })
+    })
+
+    it('上传的版本按用户选择标注真实性，可自定义名称', async () => {
+      const generation = seedGeneration({ title: null })
+      const bytes = encodeSolidPng(3, 3, [9, 9, 9])
+      const set = await service.upload(generation.id, { buffer: bytes, size: bytes.length })
+      const viewId = set.current!.id
+      const plain = await inWorkspace(() => service.saveToLibrary(generation.id, viewId, {}))
+      expect(plain.asset).toMatchObject({
+        name: '三视图上传版',
+        authenticity: AssetAuthenticity.UNKNOWN,
+      })
+      const other = seedGeneration()
+      const otherSet = await service.upload(other.id, IMAGE)
+      const named = await inWorkspace(() =>
+        service.saveToLibrary(other.id, otherSet.current!.id, {
+          name: '实拍三视图',
+          authenticity: AssetAuthenticity.REAL_PHOTO,
+        }),
+      )
+      expect(named.asset).toMatchObject({
+        name: '实拍三视图',
+        authenticity: AssetAuthenticity.REAL_PHOTO,
+      })
+    })
+
+    it('未生成成功或不存在的版本不能存入', async () => {
+      const generation = seedGeneration()
+      await service.generate(generation.id, {})
+      const pending = [...views.rows.values()][0]!
+      await expect(
+        inWorkspace(() => service.saveToLibrary(generation.id, pending.id, {})),
+      ).rejects.toMatchObject({ errorCode: ErrorCode.INVALID_STATE })
+      await expect(
+        service.saveToLibrary(generation.id, '00000000-0000-4000-8000-000000000000', {}),
+      ).rejects.toMatchObject({ errorCode: ErrorCode.NOT_FOUND })
+    })
+  })
+
+  it('镜头任务执行中禁止改选、替换或重生设定图，队列已中断则可操作', async () => {
+    const generation = seedGeneration({ status: VideoGenerationStatus.RENDERING, attempt: 2 })
+    clipQueue.states.set(generation.id + '-render-2', 'active')
+    await expect(service.upload(generation.id, IMAGE)).rejects.toThrow('正在进行')
+    await expect(service.generate(generation.id, {})).rejects.toThrow('正在进行')
+    await expect(service.select(generation.id, 'old')).rejects.toThrow('正在进行')
+    expect(queue.jobs).toHaveLength(0)
+    expect(views.rows.size).toBe(0)
+    clipQueue.states.clear()
+    await expect(service.upload(generation.id, IMAGE)).resolves.toMatchObject({ confirmed: false })
+  })
 
   describe('generate', () => {
     it('登记一张待生成的设定图、版本号加 1，按确定性 jobId 投递且不自动重试', async () => {
@@ -204,9 +293,17 @@ describe('ProductViewService', () => {
       expect(views.rows.size).toBe(1)
     })
 
-    it('已经生成或上传过（版本号不为 0）、生成任务不存在时不生成', async () => {
+    it('已经生成或上传过（版本号不为 0）、企业实力无产品原图或生成任务不存在时不自动生成', async () => {
       const generation = seedGeneration({ productViewRound: 2 })
       await service.startInitialQuietly(generation.id)
+      const companyTask = seedGeneration({
+        imageKey: null,
+        tradeOptions: {
+          presetId: VideoTradePresetId.COMPANY_OVERVIEW,
+          contentDirection: VideoContentDirection.COMPANY,
+        } as never,
+      })
+      await service.startInitialQuietly(companyTask.id)
       await service.startInitialQuietly('missing')
       expect(queue.add).not.toHaveBeenCalled()
       expect(views.rows.size).toBe(0)
@@ -337,6 +434,16 @@ describe('ProductViewService', () => {
       expect(reverted.confirmed).toBe(true)
     })
 
+    it('页面仍显示旧图时不确认其他标签页刚选用的新版本', async () => {
+      const { generation, sheetId } = await seedSelected()
+      const replacement = await seedSucceeded(generation.id)
+      await service.select(generation.id, replacement.id)
+      await expect(service.confirm(generation.id, { viewId: sheetId })).rejects.toThrow('已更换')
+      expect(generations.rows.get(generation.id)?.productViewsConfirmedIds).toBeNull()
+      const current = await service.confirm(generation.id, { viewId: replacement.id })
+      expect(current.confirmed).toBe(true)
+    })
+
     it('确认时版本号已被并发修改返回 INVALID_STATE', async () => {
       const { generation } = await seedSelected()
       jest.spyOn(generations, 'update').mockResolvedValueOnce({ affected: 0 })
@@ -344,6 +451,24 @@ describe('ProductViewService', () => {
         errorCode: ErrorCode.INVALID_STATE,
       })
       expect(generations.rows.get(generation.id)?.productViewsConfirmedIds).toBeNull()
+    })
+
+    it('支持确认无需产品三视图，跳过后 confirmedSheet 返回 undefined，重新上传或选用后恢复设定图模式', async () => {
+      const generation = seedGeneration()
+      const skipped = await service.confirm(generation.id, { skipped: true })
+      expect(skipped.confirmed).toBe(true)
+      expect(skipped.skipped).toBe(true)
+      await expect(service.confirmedSheet(generations.rows.get(generation.id)!)).resolves.toBeUndefined()
+
+      const uploaded = await service.upload(generation.id, IMAGE)
+      expect(uploaded.skipped).toBeUndefined()
+      expect(uploaded.confirmed).toBe(false)
+      const reconfirmed = await service.confirm(generation.id, { viewId: uploaded.current!.id })
+      expect(reconfirmed.confirmed).toBe(true)
+      expect(reconfirmed.skipped).toBeUndefined()
+      await expect(
+        service.confirmedSheet(generations.rows.get(generation.id)!),
+      ).resolves.toMatchObject({ extension: 'png' })
     })
   })
 

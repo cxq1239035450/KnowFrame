@@ -7,7 +7,7 @@ import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.po
 import { readImageSize, sniffImage, type ImageSize } from '@utils/image.util'
 import { sha256 } from '@utils/hash.util'
 import { ImagePadder } from '../media/image-padder'
-import { type ClipImageRef, type ClipPlanAssets } from './clip-plan'
+import { paddedImageKey, type ClipImageRef, type ClipPlanAssets } from './clip-plan'
 
 export const CLIP_IMAGE_MIN_RATIO = 0.4
 export const CLIP_IMAGE_MAX_RATIO = 2.5
@@ -41,7 +41,8 @@ export class ClipImageFitter {
     const references: ClipImageRef[] = []
     for (const ref of assets.references) references.push(await this.fit(generationId, ref))
     return {
-      sheet: await this.fit(generationId, assets.sheet),
+      ...assets,
+      ...(assets.sheet ? { sheet: await this.fit(generationId, assets.sheet) } : {}),
       references,
       ...(assets.firstFrame ? { firstFrame: await this.fit(generationId, assets.firstFrame) } : {}),
     }
@@ -53,7 +54,7 @@ export class ClipImageFitter {
     const size = readImageSize(bytes)
     const target = size && planAspectPad(size)
     if (!target) return ref
-    const key = `video-studio/clip-inputs/${generationId}/${ref.sha256}.${ref.extension}`
+    const key = paddedImageKey(generationId, ref)
     const cached = await this.storage.get(key)
     if (cached) return { key, sha256: sha256(cached), extension: ref.extension }
     const padded = await this.padder.pad({ bytes, extension: ref.extension, ...target })

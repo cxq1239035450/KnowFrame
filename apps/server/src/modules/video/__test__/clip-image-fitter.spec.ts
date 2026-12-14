@@ -67,7 +67,7 @@ describe('镜头参考图比例适配', () => {
     })
     expect(first.references).toEqual([square, unknown])
     expect(pad).toHaveBeenCalledWith(expect.objectContaining({ width: 30, height: 14 }))
-    expect(await storage.get(first.sheet.key)).toEqual(paddedBytes)
+    expect(await storage.get(first.sheet!.key)).toEqual(paddedBytes)
 
     const again = await fitter.fitAssets('gen-1', { sheet, references: [], firstFrame: square })
     expect(again.sheet).toEqual(first.sheet)
@@ -75,26 +75,41 @@ describe('镜头参考图比例适配', () => {
     expect(pad).toHaveBeenCalledTimes(1)
   })
 
-  smokeIt('本地 ffmpeg 把 3:1 的 JPEG 补边到 2.4:1', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'knowframe-pad-smoke-'))
-    try {
-      await runProcess(
-        'ffmpeg',
-        ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=300x100', '-frames:v', '1', 'wide.jpg'],
-        { label: '冒烟图片', cwd: dir, timeoutMs: 30_000 },
-      )
-      const bytes = await readFile(join(dir, 'wide.jpg'))
-      const size = readImageSize(bytes)
-      expect(size).toEqual({ width: 300, height: 100 })
-      const target = planAspectPad(size!)!
-      const padded = await new ImagePadder({ ffmpegPath: 'ffmpeg' }).pad({
-        bytes,
-        extension: 'jpg',
-        ...target,
-      })
-      expect(readImageSize(padded)).toEqual({ width: 300, height: 126 })
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
+  // 外部进程各自有 30 秒超时，整项测试需覆盖生成样图和补边两次启动。
+  smokeIt(
+    '本地 ffmpeg 把 3:1 的 JPEG 补边到 2.4:1',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'knowframe-pad-smoke-'))
+      try {
+        await runProcess(
+          'ffmpeg',
+          [
+            '-v',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=red:s=300x100',
+            '-frames:v',
+            '1',
+            'wide.jpg',
+          ],
+          { label: '冒烟图片', cwd: dir, timeoutMs: 30_000 },
+        )
+        const bytes = await readFile(join(dir, 'wide.jpg'))
+        const size = readImageSize(bytes)
+        expect(size).toEqual({ width: 300, height: 100 })
+        const target = planAspectPad(size!)!
+        const padded = await new ImagePadder({ ffmpegPath: 'ffmpeg' }).pad({
+          bytes,
+          extension: 'jpg',
+          ...target,
+        })
+        expect(readImageSize(padded)).toEqual({ width: 300, height: 126 })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    60_000,
+  )
 })

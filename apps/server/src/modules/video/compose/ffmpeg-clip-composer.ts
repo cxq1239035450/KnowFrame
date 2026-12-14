@@ -1,26 +1,39 @@
 /**
  * @file ffmpeg 镜头合成器
- * @description VIDEO_GEN_PROVIDER 不是 mock 时使用：在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕（不烧录时不查找字体）并保留或静音原生声音，读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
+ * @description 在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕和片头、混合配乐与定时旁白并保留或静音原生声音，交给调用者流式登记或读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
  */
+import { createWriteStream } from 'fs'
+import { pipeline } from 'stream/promises'
 import { randomUUID } from 'crypto'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Logger } from '@nestjs/common'
+import type { TtsPort } from '@integrations/tts/tts.port'
+import { finishVideo } from './finish-video'
+import { writeSpeech } from './local-soundtrack'
 import type { EngineInfo } from '@integrations/integration.types'
 import { findCaptionFont } from '../media/ffmpeg-plan'
 import { runProcess, type SpawnProcess } from '../media/process.util'
-import type { ClipComposeInput, ClipComposeResult, ClipComposer } from './clip-composer'
-import { buildComposePlan, type ComposePlanClip, needsCaptionFont } from './compose-plan'
+import type {
+  ClipComposeInput,
+  ClipComposeResult,
+  ClipComposer,
+  FileComposition,
+} from './clip-composer'
+import { composeBatches } from './compose-batches'
+import { type ComposePlanClip, needsCaptionFont } from './compose-plan'
 
 export const CLIP_COMPOSE_TIMEOUT_MS = 300_000
 const PROBE_TIMEOUT_MS = 30_000
 
 export interface FfmpegClipComposerOptions {
+  tts?: TtsPort
   ffmpegPath: string
   ffprobePath: string
   /** 字幕字体；留空时自动查找系统中文字体 */
   fontFile?: string
+  batchSize?: number
   timeoutMs?: number
 }
 
@@ -32,6 +45,9 @@ export interface FfmpegClipComposerDeps {
 }
 
 export class FfmpegClipComposer implements ClipComposer {
+  get narrationAvailable(): boolean {
+    return !!this.options.tts?.synthesizeCues && process.platform === 'win32'
+  }
   readonly engine: EngineInfo = {
     id: 'ffmpeg-compose',
     label: '本地 ffmpeg 镜头合成（拼接 + 字幕 + 原生声音）',
@@ -44,10 +60,21 @@ export class FfmpegClipComposer implements ClipComposer {
   ) {}
 
   async compose(input: ClipComposeInput): Promise<ClipComposeResult> {
+    return this.composeFile(input, async ({ filePath, ...details }) => ({
+      ...details,
+      video: await readFile(filePath),
+    }))
+  }
+
+  async composeFile<T>(
+    input: ClipComposeInput,
+    consume: (file: FileComposition) => Promise<T>,
+  ): Promise<T> {
     const started = Date.now()
-    const fontFile = needsCaptionFont(input.captions ?? input.shots, input.burnCaptions)
-      ? findCaptionFont(this.options.fontFile, this.deps.fileExists)
-      : undefined
+    const fontFile =
+      input.finish?.titleCard || needsCaptionFont(input.captions ?? input.shots, input.burnCaptions)
+        ? findCaptionFont(this.options.fontFile, this.deps.fileExists)
+        : undefined
     const safeKey = input.jobKey.replace(/[^A-Za-z0-9_-]/g, '')
     const workDir = join(
       this.deps.scratchRoot ?? tmpdir(),
@@ -55,42 +82,105 @@ export class FfmpegClipComposer implements ClipComposer {
     )
     await mkdir(workDir, { recursive: true })
     try {
+      // 启用旁白时先在视频重编码前完成配音与时窗校验，文案超长时立即失败返回，免去空耗数分钟视频编码
+      if (input.finish?.narration) {
+        await writeSpeech(join(workDir, 'voice.pcm'), input, this.options.tts)
+      }
       const clips: ComposePlanClip[] = []
       for (const [index, clip] of input.clips.entries()) {
         const path = join(workDir, `clip-${index}.mp4`)
-        await writeFile(path, clip.video)
+        if (typeof clip.video === 'function')
+          await pipeline(await clip.video(), createWriteStream(path))
+        else await writeFile(path, clip.video)
         const hasAudio = input.audio && clip.hasAudio && (await this.probeAudio(path, input, index))
-        clips.push({ path, shotIndex: clip.shotIndex, hasAudio })
+        clips.push({ path, shotIndex: clip.shotIndex, shotEndIndex: clip.shotEndIndex, hasAudio })
       }
       const outputPath = join(workDir, 'output.mp4')
-      const plan = buildComposePlan({
-        clips,
-        shots: input.shots,
-        captions: input.captions,
-        durationSec: input.durationSec,
-        aspectRatio: input.aspectRatio,
-        audio: input.audio,
-        burnCaptions: input.burnCaptions,
-        outputPath,
-        fontFile,
-      })
-      for (const file of plan.textFiles) {
-        await writeFile(join(workDir, file.name), file.content, 'utf8')
+      const batches = composeBatches(
+        {
+          clips,
+          shots: input.shots,
+          captions: input.captions,
+          captionPosition: input.captionPosition,
+          durationSec: input.durationSec,
+          aspectRatio: input.aspectRatio,
+          audio: input.audio,
+          burnCaptions: input.burnCaptions,
+          ...(input.finish?.titleCard && {
+            titleCard: {
+              title: input.title?.trim() || '视频',
+              totalDurationSec: input.durationSec,
+            },
+          }),
+          outputPath,
+          fontFile,
+        },
+        this.options.batchSize,
+      )
+      const run = async (args: string[], seconds: number): Promise<void> => {
+        await runProcess(this.options.ffmpegPath, args, {
+          label: 'ffmpeg 镜头合成',
+          cwd: workDir,
+          timeoutMs:
+            this.options.timeoutMs ?? Math.max(CLIP_COMPOSE_TIMEOUT_MS, Math.ceil(seconds * 3000)),
+          spawnProcess: this.deps.spawnProcess,
+        })
       }
-      await runProcess(this.options.ffmpegPath, plan.args, {
-        label: 'ffmpeg 镜头合成',
-        cwd: workDir,
-        timeoutMs: this.options.timeoutMs ?? CLIP_COMPOSE_TIMEOUT_MS,
-        spawnProcess: this.deps.spawnProcess,
-      })
-      return {
-        video: await readFile(outputPath),
+      for (const { plan, seconds } of batches) {
+        for (const file of plan.textFiles)
+          await writeFile(join(workDir, file.name), file.content, 'utf8')
+        const filter = plan.args.indexOf('-filter_complex')
+        if (filter >= 0 && plan.args.join(' ').length > 16000) {
+          await writeFile(join(workDir, 'filters.txt'), plan.args[filter + 1]!)
+          plan.args.splice(filter, 2, '-filter_complex_script', 'filters.txt')
+        }
+        await run(plan.args, seconds)
+      }
+      if (batches.length > 1) {
+        const manifest = batches
+          .map(({ seconds }, i) => 'file part-' + i + '.mov\nduration ' + seconds.toFixed(6))
+          .join('\n')
+        await writeFile(join(workDir, 'parts.txt'), manifest)
+        await run(
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-y',
+            '-f',
+            'concat',
+            '-safe',
+            '1',
+            '-i',
+            'parts.txt',
+            '-c:v',
+            'copy',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-t',
+            String(input.durationSec),
+            '-movflags',
+            '+faststart',
+            outputPath,
+          ],
+          input.durationSec,
+        )
+      }
+      const plan = batches[0]!.plan
+      // 片头已在首轮视频合成中一并烧录，finishVideo 仅以 -c:v copy 混入旁白或配乐，不再对全片二次重编码
+      const audioOnlyInput: ClipComposeInput = input.finish?.titleCard
+        ? { ...input, finish: { ...input.finish, titleCard: false } }
+        : input
+      return await consume({
+        filePath: await finishVideo(audioOnlyInput, workDir, plan, fontFile, this.options.tts, run),
         contentType: 'video/mp4',
         width: plan.width,
         height: plan.height,
         engine: this.engine.id,
         durationMs: Date.now() - started,
-      }
+      })
     } finally {
       await this.removeScratchDir(workDir, input.jobKey)
     }

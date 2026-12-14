@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室脚本提示词测试
- * @description 验证提示词包含素材、用户指定的内容风格与画面风格、行业版位画像 [P1] 与爆款规律 [T1]（含匹配说明与使用约束）、平台与受众画像、参考图片说明、修改意见、镜头原生声音开关对应的声音要求、字幕烧录开关（关闭时要求画面自明、caption 改为参考字幕，声音字幕都关闭时强调只靠画面，外贸任务的询盘动作改由发布文案与收尾画面承担）、输出语言要求，以及发布文案、Hashtag 与创作依据的要求（可引用编号随资料变化）；企业画像要点注入、外贸预设段落（内容结构顺序、选项说明、目标采购商与核心信息、按输出语言给出的询盘动作、仅实拍证据预设出现的【需实拍素材】要求）、外贸事实红线与 3–5 个 B 端 Hashtag，自由创作不出现外贸段落，渲染用平台摘要与 JSON Schema。
+ * @description 验证相邻分镜动作衔接、全局画面约束、素材、用户指定的内容风格与画面风格、行业版位画像 [P1] 与爆款规律 [T1]（含匹配说明与使用约束）、平台与受众画像、参考图片说明、修改意见、镜头原生声音开关对应的声音要求、字幕烧录开关（关闭时要求画面自明、caption 改为参考字幕，声音字幕都关闭时强调只靠画面，外贸任务的询盘动作改由发布文案与收尾画面承担）、输出语言要求，以及发布文案、Hashtag 与创作依据的要求（可引用编号随资料变化）；企业画像要点注入、外贸预设段落（内容结构顺序、选项说明、目标采购商与核心信息、按输出语言给出的询盘动作、仅实拍证据预设出现的【需实拍素材】要求）、外贸事实红线与 3–5 个 B 端 Hashtag，自由创作不出现外贸段落，渲染用平台摘要与 JSON Schema。
  */
 import { findVideoInquiryCta, VideoInquiryCtaId, VideoTradePresetId } from '@knowframe/shared'
 import {
@@ -90,11 +90,19 @@ describe('buildScriptPrompt', () => {
     expect(prompt).not.toContain('<修改意见>')
   })
 
-  it('有参考图片时要求先查看图片并作为首帧', () => {
+  it('参考图片约束主体外观，首帧按实际指定的图片处理', () => {
     const prompt = buildScriptPrompt({ ...base, inputText: null, hasImage: true })
     expect(prompt).toContain('文案：无')
     expect(prompt).toContain('已附上一张参考图片')
-    expect(prompt).toContain('作为视频首帧')
+    expect(prompt).toContain('只有另行指定的首帧图会作为视频首帧')
+  })
+
+  it('全局画面要求与分镜动作分开，避免每一段重复全片故事', () => {
+    const prompt = buildScriptPrompt(base)
+    expect(prompt).toContain('同场景后镜承接前镜的结束状态')
+    expect(prompt).toContain('1–5 秒内只安排一个能完成的动作')
+    expect(prompt).toContain('具体动作、镜头顺序和时长只写在 shots 中')
+    expect(prompt).not.toContain('写清主体、动作、镜头运动、光线、风格、画幅和时长')
   })
 
   it('带修改意见时附上一版脚本与修改意见；没有修改意见时不附上一版脚本', () => {

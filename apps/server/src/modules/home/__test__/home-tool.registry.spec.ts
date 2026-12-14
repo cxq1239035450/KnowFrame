@@ -278,11 +278,21 @@ describe('HomeToolRegistry', () => {
 
   it('任务详情标明当前版本的审核状态并提供补充建议', async () => {
     const issues = [{ type: '运镜', description: '补充第二镜的推进方向' }]
+    const imageId = 'f7d707d0-2822-4015-8120-d6d12368620a'
     const registry = buildRegistry({
       generations: {
         get: jest.fn(async () => ({
           ...(generation({ issues }) as object),
           productionReviewCurrent: true,
+          shots: [
+            {
+              startSec: 0,
+              endSec: 3,
+              visual: '耳机',
+              caption: '',
+              resources: [{ kind: 'prop', name: '耳机', imageId, fileName: '现场照片.png' }],
+            },
+          ],
         })),
       },
     })
@@ -294,7 +304,10 @@ describe('HomeToolRegistry', () => {
     expect(JSON.parse(result.content)).toMatchObject({
       productionReviewCurrent: true,
       reviewIssues: issues,
+      shots: [{ resources: [{ kind: 'prop', name: '耳机' }] }],
     })
+    expect(result.content).not.toContain(imageId)
+    expect(result.content).not.toContain('现场照片.png')
   })
 
   it('渲染前总是提示付费生成镜头与声音开关，以及 Bot 脚本校验缺失或未通过', () => {

@@ -1,19 +1,21 @@
 /**
- * @file 视频生成 mock 适配器
- * @description 确定性返回任务与占位 MP4 文件头供离线状态测试，快照与 ComfyUI 一致只在开启声音时记录 audio；生产付费素材入口在 mock 配置下关闭。
+ * @file 镜头生成离线测试替身
+ * @description 确定性返回任务与占位 MP4 文件头供离线状态测试，快照与 ComfyUI 一致只在开启声音时记录 audio；不注册到运行时。
  */
 import { VideoClipStatus } from '@knowframe/shared'
 import {
+  HAPPYWAN_CAPABILITIES,
   VideoGenRequestSchema,
   type VideoGenInput,
   type VideoGenPort,
   type VideoGenRequest,
   type VideoGenStatus,
-} from '../video-gen.port'
+} from '@integrations/video-gen/video-gen.port'
 
 export class MockVideoGenAdapter implements VideoGenPort {
   readonly engine = { id: 'mock', label: '模拟镜头生成' }
   readonly defaults = null
+  readonly capabilities = HAPPYWAN_CAPABILITIES
   prepare(input: VideoGenInput): VideoGenRequest {
     const { audio, ...rest } = input
     return VideoGenRequestSchema.parse({

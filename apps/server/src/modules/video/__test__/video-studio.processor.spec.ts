@@ -1,15 +1,17 @@
 /**
  * @file 视频工作室队列处理器测试
- * @description 验证脚本初审、定向改稿隔离、生成前版本复核、已有素材复用、合成去重和失败处理。
+ * @description 验证脚本初审、定向改稿隔离、生成前版本复核、分组选材、独立字幕、合成去重与重试。
  */
 import { Logger } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { UnrecoverableError } from 'bullmq'
 import {
   BotReviewStatus,
+  VideoClipSplitMode,
   VideoGenerationStatus,
   VideoRenderSource,
   type VideoRevisionRequest,
+  type VideoFinish,
   VideoTradePresetId,
 } from '@knowframe/shared'
 import { JobName } from '@enums/queue.enum'
@@ -21,9 +23,15 @@ import { sha256 } from '@utils/hash.util'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { VideoRenderEntity } from '../entities/video-render.entity'
 import { CLIP_COMPOSER } from '../compose/clip-composer'
-import { MockClipComposer } from '../compose/mock-clip-composer'
+import { MockClipComposer } from './clip-composer.fake'
 import { VIDEO_RENDERER } from '../media/video-renderer'
+import { VideoGenerationQueryService } from '../studio/video-generation-query.service'
 import { VideoGenerationService } from '../studio/video-generation.service'
+import { VideoProductionService } from '../studio/video-production.service'
+import { VideoRenderJobService } from '../studio/video-render-job.service'
+import { VideoScriptJobService } from '../studio/video-script-job.service'
+import { VideoScriptReferencesService } from '../studio/video-script-references.service'
+import { VideoStudioJobStateService } from '../studio/video-studio-job-state.service'
 import { productionHash } from '../studio/production-review'
 import { SCRIPT_JSON_SCHEMA } from '../studio/script-prompt'
 import { VideoScriptReviewService } from '../studio/video-script-review.service'
@@ -138,6 +146,9 @@ const job = (
     revisionNote?: string
     revision?: VideoRevisionRequest
     operation?: 'clips' | 'compose'
+    approvedNewShotIndices?: number[]
+    parallelism?: number
+    autoEdit?: VideoFinish
   },
 ) =>
   ({
@@ -180,20 +191,32 @@ describe('VideoStudioProcessor', () => {
       referenceImages as never,
       { describe: jest.fn() } as never,
     )
+    const state = new VideoStudioJobStateService(generations as never, events)
     const jobService = new VideoStudioJobService(
-      generations as never,
-      renders as never,
-      agent,
-      composer,
-      storage,
-      fakeConfig({ VIDEO_SCRIPT_KNOWLEDGE_TOP_K: topK }),
-      knowledgeSearch as never,
-      scriptReview,
-      events,
-      clipJobs as never,
-      productViews as never,
-      referenceImages as never,
-      enterpriseProfiles as never,
+      new VideoScriptJobService(
+        generations as never,
+        agent,
+        storage,
+        fakeConfig({}),
+        new VideoScriptReferencesService(
+          fakeConfig({ VIDEO_SCRIPT_KNOWLEDGE_TOP_K: topK }),
+          knowledgeSearch as never,
+          enterpriseProfiles as never,
+        ),
+        scriptReview,
+        productViews as never,
+        state,
+      ),
+      new VideoRenderJobService(
+        generations as never,
+        renders as never,
+        composer,
+        storage,
+        clipJobs as never,
+        productViews as never,
+        referenceImages as never,
+        state,
+      ),
     )
     return new VideoStudioProcessor(jobService)
   }
@@ -209,7 +232,7 @@ describe('VideoStudioProcessor', () => {
     clipJobs = {
       loadForEdit: jest.fn(),
       generate: jest.fn(async () => [
-        { shotIndex: 0, video: Buffer.from('clip-0'), hasAudio: false },
+        { shotIndex: 0, clipId: 'clip-0', video: Buffer.from('clip-0'), hasAudio: false },
       ]),
     }
     storage = new MockStorageAdapter()
@@ -241,6 +264,36 @@ describe('VideoStudioProcessor', () => {
   afterEach(() => jest.restoreAllMocks())
 
   describe('脚本', () => {
+    it('120 秒先规划再展开六章，全部按绝对秒数保存', async () => {
+      const draft = jest.spyOn(agent, 'draftVideoScript')
+      const row = generations.seed(generationRow({ durationSec: 120 }))
+      await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
+      const saved = generations.rows.get(row.id)!
+      expect(draft).toHaveBeenCalledTimes(7)
+      expect(saved.shots).toHaveLength(24)
+      expect(saved.shots.filter(s => s.startNewGroup).map(s => s.startSec)).toEqual([
+        20, 40, 60, 80, 100,
+      ])
+      expect(saved.shots.at(-1)?.endSec).toBe(120)
+    })
+    it('长片章节缺镜时阻止不完整脚本入库', async () => {
+      const row = generations.seed(generationRow({ durationSec: 120 }))
+      const original = agent.draftVideoScript.bind(agent)
+      jest
+        .spyOn(agent, 'draftVideoScript')
+        .mockImplementationOnce(original)
+        .mockResolvedValueOnce({
+          draft: { shots: [{ startSec: 1, endSec: 20, caption: '', visual: 'v' }] },
+          durationMs: 0,
+          engine: 'mock',
+        })
+      await expect(
+        processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 })),
+      ).rejects.toThrow('第1章')
+      expect(row.status).toBe(VideoGenerationStatus.FAILED)
+      expect(row.shots).toHaveLength(0)
+    })
+
     it('调用 Agent 写脚本，规整后写回并清空旧成片', async () => {
       const draft = jest.spyOn(agent, 'draftVideoScript')
       const row = generations.seed(generationRow({}))
@@ -267,6 +320,8 @@ describe('VideoStudioProcessor', () => {
         error: null,
       })
       expect(saved?.title).toMatch(/^模拟脚本 /)
+      expect(saved?.script).toContain('第 3 镜')
+      expect(saved?.script).not.toContain('2–3 秒')
       expect(saved?.shots.at(0)?.startSec).toBe(0)
       expect(saved?.shots.at(-1)?.endSec).toBe(10)
     })
@@ -550,6 +605,30 @@ describe('VideoStudioProcessor', () => {
       )
     }
 
+    it('批量改稿保留原始编号和范围外内容，全部完成后一次提交', async () => {
+      const row = setup()
+      row.durationSec = 120
+      row.shots = Array.from({ length: 24 }, (_, i) => ({
+        startSec: i * 5,
+        endSec: i * 5 + 5,
+        visual: '画面',
+        caption: '旧字幕',
+      }))
+      const draft = jest.spyOn(agent, 'draftVideoScript')
+      const revision = {
+        ...selected('script'),
+        shotNumbers: Array.from({ length: 12 }, (_, i) => i + 3),
+      }
+      await processor.process(
+        job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 2, revision }),
+      )
+      expect(draft).toHaveBeenCalledTimes(2)
+      expect(row.shots[0]?.caption).toBe('旧字幕')
+      expect(row.shots[2]?.caption).toContain('S3')
+      expect(row.shots[13]?.caption).toContain('S14')
+      expect(row.shots[14]?.caption).toBe('旧字幕')
+    })
+
     it.each(['script', 'camera'] as const)(
       '只执行一次 %s 优化，保留成片、剪辑和建议，不触发其他任务',
       async target => {
@@ -601,6 +680,29 @@ describe('VideoStudioProcessor', () => {
       expect(clipJobs.generate).not.toHaveBeenCalled()
       expect(settled).toEqual([])
     })
+
+    it('剧本定向优化同步更新剪辑轨中未手改的分镜字幕，同时保留手改过的独立字幕', async () => {
+      const row = setup()
+      row.edit = {
+        clipIds: [ENTRY_ID],
+        captionsEnabled: true,
+        keepAudio: true,
+        captions: [
+          { startSec: 0, endSec: 4, caption: '手工调整第一句' },
+          { startSec: 4, endSec: 10, caption: '现有字幕' },
+        ],
+      }
+      await processor.process(
+        job(JobName.STUDIO_SCRIPT, {
+          generationId: row.id,
+          attempt: 2,
+          revision: selected('script'),
+        }),
+      )
+      expect(row.edit.captions[0]?.caption).toBe('手工调整第一句')
+      expect(row.edit.captions[1]?.caption).toBe(row.shots[1]?.caption)
+      expect(row.edit.captions[1]?.caption).not.toBe('现有字幕')
+    })
   })
 
   describe('渲染', () => {
@@ -619,6 +721,46 @@ describe('VideoStudioProcessor', () => {
       expect(renders.rows.size).toBe(0)
     })
 
+    it('自动包装失败保留合成快照，重试只读本地素材', async () => {
+      const row = generations.seed(rendering({ clipAudio: true, captionsEnabled: true }))
+      const clips = [{ shotIndex: 0, clipId: 'clip-1', video: Buffer.from('clip'), hasAudio: true }]
+      clipJobs.generate.mockResolvedValueOnce(clips)
+      const compose = jest.spyOn(composer, 'compose').mockRejectedValueOnce(new Error('配音失败'))
+      const autoEdit = { music: true, titleCard: true }
+      await expect(
+        processor.process(
+          job(JobName.STUDIO_RENDER, {
+            generationId: row.id,
+            attempt: 2,
+            operation: 'clips',
+            parallelism: 2,
+            approvedNewShotIndices: [0],
+            autoEdit,
+          }),
+        ),
+      ).rejects.toThrow('配音失败')
+      expect(clipJobs.generate).toHaveBeenCalledWith(expect.anything(), expect.anything(), [0], 2)
+      expect(row).toMatchObject({
+        failedStage: 'compose',
+        status: VideoGenerationStatus.FAILED,
+        edit: { clipIds: ['clip-1'], captionPosition: 'bottom', finish: autoEdit },
+      })
+      clipJobs.loadForEdit.mockResolvedValueOnce(clips)
+      row.status = VideoGenerationStatus.COMPOSING
+      row.attempt++
+      await processor.process(
+        job(JobName.STUDIO_RENDER, {
+          generationId: row.id,
+          attempt: row.attempt,
+          operation: 'compose',
+        }),
+      )
+      expect(compose).toHaveBeenLastCalledWith(
+        expect.objectContaining({ finish: autoEdit, captionPosition: 'bottom' }),
+      )
+      expect(row.status).toBe(VideoGenerationStatus.RENDERED)
+      expect(clipJobs.generate).toHaveBeenCalledTimes(1)
+    })
     it('镜头生成完成后保存待剪辑快照，不执行合成', async () => {
       const row = generations.seed(rendering({ clipAudio: true, captionsEnabled: true }))
       const compose = jest.spyOn(composer, 'compose')
@@ -626,8 +768,14 @@ describe('VideoStudioProcessor', () => {
         { shotIndex: 0, clipId: 'clip-1', video: Buffer.from('clip'), hasAudio: true },
       ])
       await processor.process(
-        job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: 2, operation: 'clips' }),
+        job(JobName.STUDIO_RENDER, {
+          generationId: row.id,
+          attempt: 2,
+          operation: 'clips',
+          approvedNewShotIndices: [0],
+        }),
       )
+      expect(clipJobs.generate).toHaveBeenCalledWith(expect.anything(), expect.anything(), [0])
       expect(compose).not.toHaveBeenCalled()
       expect(generations.rows.get(row.id)).toMatchObject({
         status: VideoGenerationStatus.CLIPS_READY,
@@ -638,6 +786,71 @@ describe('VideoStudioProcessor', () => {
         },
       })
       expect(renders.rows.size).toBe(0)
+    })
+    it('合并组只选一个版本，合成失败后按原分镜字幕和原声重试，不重新生成', async () => {
+      const shots = [
+        { startSec: 0, endSec: 4, visual: '开箱', caption: '第一句' },
+        { startSec: 4, endSec: 10, visual: '上手', caption: '第二句' },
+      ]
+      const row = generations.seed(
+        rendering({ shots, clipSplitMode: VideoClipSplitMode.SMART, clipAudio: true }),
+      )
+      const clips = [
+        {
+          shotIndex: 0,
+          shotEndIndex: 1,
+          clipId: 'combined',
+          video: Buffer.from('both'),
+          hasAudio: true,
+        },
+      ]
+      clipJobs.generate.mockResolvedValueOnce(clips)
+      const run = (operation: 'clips' | 'compose') =>
+        processor.process(
+          job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: row.attempt, operation }),
+        )
+      await run('clips')
+      const captions = shots.map(({ startSec, endSec, caption }) => ({ startSec, endSec, caption }))
+      expect(row.edit).toEqual({
+        clipIds: ['combined'],
+        keepAudio: true,
+        captionsEnabled: true,
+        captions,
+      })
+      const compose = jest.spyOn(composer, 'compose').mockRejectedValueOnce(new Error('临时失败'))
+      clipJobs.loadForEdit.mockResolvedValue(clips)
+      row.attempt++
+      row.status = VideoGenerationStatus.COMPOSING
+      await expect(run('compose')).rejects.toThrow('临时失败')
+      expect(row.edit?.clipIds).toEqual(['combined'])
+      row.attempt++
+      row.status = VideoGenerationStatus.COMPOSING
+      await run('compose')
+      expect(compose).toHaveBeenLastCalledWith(
+        expect.objectContaining({ clips, shots, captions, audio: true }),
+      )
+      expect(clipJobs.loadForEdit).toHaveBeenCalledTimes(2)
+      expect(clipJobs.generate).toHaveBeenCalledTimes(1)
+      expect(row.status).toBe(VideoGenerationStatus.RENDERED)
+    })
+    it('旧版渲染返回相同起点的单镜素材时拒绝将它当作合并镜头', async () => {
+      const row = generations.seed(
+        rendering({
+          clipSplitMode: VideoClipSplitMode.SMART,
+          shots: [
+            { startSec: 0, endSec: 5, visual: '第一镜', caption: '' },
+            { startSec: 5, endSec: 10, visual: '第二镜', caption: '' },
+          ],
+        }),
+      )
+      const compose = jest.spyOn(composer, 'compose')
+      await expect(
+        processor.process(
+          job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: row.attempt }),
+        ),
+      ).rejects.toThrow('分镜范围不符')
+      expect(compose).not.toHaveBeenCalled()
+      expect(row.status).toBe(VideoGenerationStatus.FAILED)
     })
     it('重做同一时间轴的镜头时保留已编辑的字幕', async () => {
       const edit = {
@@ -696,19 +909,33 @@ describe('VideoStudioProcessor', () => {
     })
     it('兼容旧任务先生成镜头再合成：按设定图与参考图生成素材，交给合成器，登记成片并写回', async () => {
       const compose = jest.spyOn(composer, 'compose')
-      const row = generations.seed(rendering())
+      const row = generations.seed(
+        rendering({
+          renderId: 'old-render',
+          edit: {
+            clipIds: ['old-clip'],
+            keepAudio: true,
+            captionsEnabled: false,
+            captions: [{ startSec: 1, endSec: 2, caption: '上次剪辑' }],
+          },
+        }),
+      )
 
       const result = await processor.process(
         job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: 2 }),
       )
 
-      expect(clipJobs.generate).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }), {
-        sheet: expect.objectContaining({ key: 'sheet.png' }),
-        references: [],
-        firstFrame: undefined,
-      })
+      expect(clipJobs.generate).toHaveBeenCalledWith(
+        expect.objectContaining({ id: row.id }),
+        {
+          sheet: expect.objectContaining({ key: 'sheet.png' }),
+          references: [],
+          firstFrame: undefined,
+        },
+        undefined,
+      )
       expect(compose).toHaveBeenCalledWith({
-        clips: [{ shotIndex: 0, video: Buffer.from('clip-0'), hasAudio: false }],
+        clips: [{ shotIndex: 0, clipId: 'clip-0', video: Buffer.from('clip-0'), hasAudio: false }],
         jobKey: `${row.id}-${JobName.STUDIO_RENDER}-2`,
         title: '新品',
         durationSec: 10,
@@ -739,12 +966,39 @@ describe('VideoStudioProcessor', () => {
         status: VideoGenerationStatus.RENDERED,
         renderId: saved?.id,
         renderEngine: 'mock',
+        edit: {
+          clipIds: ['clip-0'],
+          keepAudio: false,
+          captionsEnabled: true,
+          captions: [{ startSec: 0, endSec: 10, caption: 'c' }],
+        },
+      })
+    })
+
+    it('旧版合成失败保留上次成片与用户编辑记录', async () => {
+      const edit = { clipIds: ['old'], keepAudio: true, captionsEnabled: false, captions: [] }
+      const row = generations.seed(rendering({ renderId: 'old-render', edit }))
+      jest.spyOn(composer, 'compose').mockRejectedValueOnce(new Error('合成失败'))
+      await expect(
+        processor.process(
+          job(JobName.STUDIO_RENDER, {
+            generationId: row.id,
+            attempt: 2,
+            approvedNewShotIndices: [],
+          }),
+        ),
+      ).rejects.toThrow('合成失败')
+      expect(clipJobs.generate).toHaveBeenCalledWith(expect.anything(), expect.anything(), [])
+      expect(generations.rows.get(row.id)).toMatchObject({
+        status: VideoGenerationStatus.FAILED,
+        renderId: 'old-render',
+        edit,
       })
     })
 
     it('开启原生声音时合成保留素材原声', async () => {
       clipJobs.generate.mockResolvedValueOnce([
-        { shotIndex: 0, video: Buffer.from('clip-a'), hasAudio: true },
+        { shotIndex: 0, clipId: 'clip-a', video: Buffer.from('clip-a'), hasAudio: true },
       ])
       const compose = jest.spyOn(composer, 'compose')
       const row = generations.seed(rendering({ clipAudio: true }))
@@ -752,7 +1006,7 @@ describe('VideoStudioProcessor', () => {
       expect(compose).toHaveBeenCalledWith(
         expect.objectContaining({
           audio: true,
-          clips: [{ shotIndex: 0, video: Buffer.from('clip-a'), hasAudio: true }],
+          clips: [{ shotIndex: 0, clipId: 'clip-a', video: Buffer.from('clip-a'), hasAudio: true }],
         }),
       )
       expect(generations.rows.get(row.id)?.status).toBe(VideoGenerationStatus.RENDERED)
@@ -856,13 +1110,27 @@ describe('VideoStudioProcessor', () => {
     })
   })
 
-  it('渲染执行服务与生成任务服务注入镜头合成器，不再注入旧渲染器 VIDEO_RENDERER', () => {
-    for (const service of [VideoStudioJobService, VideoGenerationService]) {
-      const tokens = (
-        (Reflect.getMetadata('self:paramtypes', service) ?? []) as { param: unknown }[]
-      ).map(item => item.param)
-      expect(tokens).toContain(CLIP_COMPOSER)
-      expect(tokens).not.toContain(VIDEO_RENDERER)
+  it('渲染执行服务与生成任务查询、生产服务注入镜头合成器，不再注入旧渲染器 VIDEO_RENDERER', () => {
+    const tokensOf = (service: object): unknown[] =>
+      ((Reflect.getMetadata('self:paramtypes', service) ?? []) as { param: unknown }[]).map(
+        item => item.param,
+      )
+    for (const service of [
+      VideoRenderJobService,
+      VideoGenerationQueryService,
+      VideoProductionService,
+    ]) {
+      expect(tokensOf(service)).toContain(CLIP_COMPOSER)
+    }
+    for (const service of [
+      VideoRenderJobService,
+      VideoGenerationQueryService,
+      VideoProductionService,
+      VideoScriptJobService,
+      VideoStudioJobService,
+      VideoGenerationService,
+    ]) {
+      expect(tokensOf(service)).not.toContain(VIDEO_RENDERER)
     }
   })
 

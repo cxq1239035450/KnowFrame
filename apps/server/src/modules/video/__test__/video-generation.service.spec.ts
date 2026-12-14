@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务服务测试
- * @description 验证脚本、定向优化、素材提交与并发保护。只有当前版本已审核才可投递镜头，定向优化和独立剪辑不生成视频。
+ * @description 验证创作模板与三视图门槛、新旧任务的分组方式、审核与编辑状态、素材提交和并发保护。只有当前版本已审核才可投递镜头，定向优化和独立剪辑不生成视频。
  */
 import { Logger } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
@@ -10,6 +10,7 @@ import {
   findVideoTradePreset,
   VideoCameraMotion,
   VideoContentDirection,
+  VideoContentTemplate,
   VideoGenerationStatus,
   VideoInquiryCtaId,
   VideoPace,
@@ -23,10 +24,17 @@ import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
 import { MockPublisherAdapter } from '@integrations/publisher/adapters/mock.adapter'
 import { MockReviewerAdapter } from '@integrations/reviewer/adapters/mock.adapter'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
+import { sha256 } from '@utils/hash.util'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { ScriptReviewJobData } from '../review/video-review.jobs'
-import { MockClipComposer } from '../compose/mock-clip-composer'
+import { MockClipComposer } from './clip-composer.fake'
+import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
+import { VideoGenerationCreateService } from '../studio/video-generation-create.service'
+import { VideoGenerationQueryService } from '../studio/video-generation-query.service'
 import { VideoGenerationService } from '../studio/video-generation.service'
+import { VideoProductionService } from '../studio/video-production.service'
+import { VideoStudioPipelineService } from '../studio/video-studio-pipeline.service'
+import { productionHash } from '../studio/production-review'
 import { VideoScriptReviewService } from '../studio/video-script-review.service'
 import { FakeQueue, fakeConfig, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
 import { PROFILE_ID, tradeProfileSample } from './video-trade.fixtures'
@@ -80,6 +88,58 @@ const scripted: Partial<VideoGenerationEntity> = {
   productViewRound: 1,
 }
 
+/** 用同一组替身组装门面及其委托的流水线、查询、创建与生产服务 */
+function createGenerationService(deps: {
+  repository: InMemoryRepository<VideoGenerationEntity>
+  activity: VideoStudioActivityService
+  storage: MockStorageAdapter
+  composer: MockClipComposer
+  scriptReview: VideoScriptReviewService
+  productViews: unknown
+  clips: unknown
+  referenceImages: unknown
+  enterpriseProfiles: unknown
+}): VideoGenerationService {
+  const repository = deps.repository as never
+  const pipeline = new VideoStudioPipelineService(repository, deps.activity)
+  const query = new VideoGenerationQueryService(
+    repository,
+    pipeline,
+    deps.activity,
+    deps.scriptReview,
+    deps.referenceImages as never,
+    deps.clips as never,
+    deps.storage,
+    new MockAgentAdapter(),
+    deps.composer,
+    new MockPublisherAdapter({ delayMs: 0, failureRate: 0 }),
+  )
+  const creator = new VideoGenerationCreateService(
+    repository,
+    deps.storage,
+    deps.enterpriseProfiles as never,
+    pipeline,
+  )
+  const production = new VideoProductionService(
+    pipeline,
+    deps.activity,
+    deps.productViews as never,
+    deps.clips as never,
+    deps.referenceImages as never,
+    deps.composer,
+    deps.scriptReview,
+  )
+  return new VideoGenerationService(
+    repository,
+    pipeline,
+    query,
+    creator,
+    production,
+    deps.activity,
+    deps.scriptReview,
+  )
+}
+
 describe('VideoGenerationService', () => {
   let repository: InMemoryRepository<VideoGenerationEntity>
   let queue: FakeQueue
@@ -88,15 +148,31 @@ describe('VideoGenerationService', () => {
   let storage: MockStorageAdapter
   let service: VideoGenerationService
   let scriptReview: VideoScriptReviewService
-  let clips: { engine: null; validateRender: jest.Mock; editSources: jest.Mock }
-  let referenceImages: { hasFirstFrame: jest.Mock; loadForRender: jest.Mock }
+  let clips: { engine: null; validateRender: jest.Mock; editSources: jest.Mock; preview: jest.Mock }
+  let referenceImages: {
+    loadForRender: jest.Mock
+    loadForRenderMany: jest.Mock
+    loadNotes: jest.Mock
+  }
+  let viewsRunning: jest.Mock
   let enterpriseProfiles: { resolveContentForPrompt: jest.Mock }
 
   beforeEach(() => {
-    clips = { engine: null, validateRender: jest.fn(), editSources: jest.fn() }
+    clips = {
+      engine: null,
+      validateRender: jest.fn(),
+      editSources: jest.fn(),
+      preview: jest.fn(async () => ({
+        items: [{ shotIndex: 0, action: 'create', durationSec: 10, clipId: null }],
+      })),
+    }
+    viewsRunning = jest.fn(async () => false)
     referenceImages = {
-      hasFirstFrame: jest.fn(async () => true),
+      loadForRenderMany: jest.fn(
+        async (ids: string[]) => new Map(ids.map(id => [id, { references: [] }])),
+      ),
       loadForRender: jest.fn(async () => ({ references: [] })),
+      loadNotes: jest.fn(async () => new Map()),
     }
     enterpriseProfiles = { resolveContentForPrompt: jest.fn(async () => tradeProfileSample()) }
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
@@ -115,19 +191,24 @@ describe('VideoGenerationService', () => {
       referenceImages as never,
       { describe: jest.fn(async () => '设定图可见耳机正面和背面') } as never,
     )
-    service = new VideoGenerationService(
-      repository as never,
-      queue as never,
+    service = createGenerationService({
+      repository,
+      activity: new VideoStudioActivityService(queue as never, clipQueue as never),
       storage,
-      new MockAgentAdapter(),
-      new MockClipComposer(),
+      composer: new MockClipComposer(),
       scriptReview,
-      new MockPublisherAdapter({ delayMs: 0, failureRate: 0 }),
-      clipQueue as never,
-      clips as never,
-      referenceImages as never,
-      enterpriseProfiles as never,
-    )
+      productViews: {
+        isRunning: viewsRunning,
+        confirmedSheet: jest.fn(async () => ({
+          key: 'sheet.png',
+          sha256: 'a'.repeat(64),
+          extension: 'png',
+        })),
+      },
+      clips,
+      referenceImages,
+      enterpriseProfiles,
+    })
   })
 
   afterEach(() => jest.restoreAllMocks())
@@ -150,6 +231,7 @@ describe('VideoGenerationService', () => {
 
     expect(generation).toMatchObject({
       status: VideoGenerationStatus.SCRIPTING,
+      clipSplitMode: 'smart',
       attempt: 1,
       running: true,
       interrupted: false,
@@ -221,6 +303,48 @@ describe('VideoGenerationService', () => {
     expect(generation).toMatchObject({ trade: null, enterpriseProfileId: null })
     expect(repository.rows.get(generation.id)?.tradeOptions).toBeNull()
     expect(enterpriseProfiles.resolveContentForPrompt).not.toHaveBeenCalled()
+  })
+
+  it('未指定模板默认自由创作，创建时即跳过三视图，不需要确认设定图', async () => {
+    const generation = await service.create(input)
+    expect(generation).toMatchObject({
+      contentTemplate: VideoContentTemplate.FREE,
+      productViewsConfirmed: true,
+    })
+    expect(repository.rows.get(generation.id)).toMatchObject({
+      contentTemplate: VideoContentTemplate.FREE,
+      productViewIds: { skipped: true },
+      productViewsConfirmedIds: { skipped: true },
+    })
+    expect(repository.rows.get(generation.id)?.productViewsConfirmedAt).toBeInstanceOf(Date)
+  })
+
+  it('只传外贸预设的旧请求按外贸产品处理，仍需确认三视图', async () => {
+    const generation = await service.create({
+      ...input,
+      presetId: VideoTradePresetId.PRODUCT_OVERVIEW,
+    })
+    expect(generation).toMatchObject({
+      contentTemplate: VideoContentTemplate.TRADE_PRODUCT,
+      productViewsConfirmed: false,
+    })
+    expect(repository.rows.get(generation.id)).toMatchObject({
+      productViewIds: {},
+      productViewsConfirmedIds: null,
+      productViewsConfirmedAt: null,
+    })
+  })
+
+  it('显式选择外贸产品但不选预设时保存模板，不写外贸选项，仍需确认三视图', async () => {
+    const generation = await service.create({
+      ...input,
+      contentTemplate: VideoContentTemplate.TRADE_PRODUCT,
+    })
+    expect(generation).toMatchObject({
+      contentTemplate: VideoContentTemplate.TRADE_PRODUCT,
+      trade: null,
+      productViewsConfirmed: false,
+    })
   })
 
   it('工作空间固定脚本归属，并在入队前拒绝其他企业或不可见的行业配置', async () => {
@@ -446,7 +570,13 @@ describe('VideoGenerationService', () => {
     })
     expect(update).toHaveBeenCalledTimes(1)
     expect(update).toHaveBeenCalledWith(
-      { id: row.id, attempt: 1, scriptReviewAttempt: 0 },
+      {
+        id: row.id,
+        status: VideoGenerationStatus.SCRIPTED,
+        attempt: 1,
+        scriptReviewAttempt: 0,
+        productViewRound: 1,
+      },
       expect.objectContaining({ title: '新标题', scriptReviewStatus: 'pending', attempt: 2 }),
     )
     expect(pending).toMatchObject({
@@ -478,6 +608,164 @@ describe('VideoGenerationService', () => {
       { generationId: row.id, attempt: 3 },
       expect.objectContaining({ jobId: `${row.id}-render-3` }),
     )
+  })
+
+  it('绑定仅允许本企业本任务的普通参考图，拒绝首帧、设定图和其他任务图片，禁止过期后生成', async () => {
+    const row = repository.seed(scripted)
+    const active = '7410bd87-36b3-4a2c-b030-78d68ac3417e'
+    const frame = '95980bb6-f917-4c57-b6f3-e545d705451d'
+    const other = 'c6be17e5-b121-4da0-b0d4-a023c978d765'
+    const bound = (imageId: string) => [
+      {
+        startSec: 0,
+        endSec: 10,
+        visual: '耳机\n  金属细节',
+        caption: '',
+        resources: [{ name: '耳机', kind: 'prop' as const, imageId, fileName: '耳机.png' }],
+      },
+    ]
+    const firstFrame = { key: frame, sha256: 'a'.repeat(64), extension: 'png' }
+    const refs = {
+      firstFrame,
+      references: [{ key: active, sha256: 'b'.repeat(64), extension: 'png' }],
+      referenceIds: [active],
+    }
+    referenceImages.loadForRender.mockResolvedValue(refs)
+    for (const imageId of [frame, CONFIRMED_VIEWS.sheet, other]) {
+      await expect(
+        service.reviewProduction(row.id, { attempt: 1, shots: bound(imageId) }),
+      ).rejects.toThrow('解除绑定')
+    }
+    expect(reviewQueue.jobs).toHaveLength(0)
+    expect(row.attempt).toBe(1)
+    await reviewDraft(row, { shots: bound(active) })
+    expect(row.shots).toEqual(bound(active))
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+    const renamed = bound(active)
+    renamed[0]!.resources[0]!.fileName = '展示名.png'
+    await expect(service.previewClips(row.id, { shots: renamed })).resolves.toHaveProperty('items')
+    renamed[0]!.resources[0]!.name = '其他名字'
+    await expect(service.previewClips(row.id, { shots: renamed })).rejects.toThrow('Bot 审核')
+    // 即使替换为同内容图片，已删除的绑定也不得继续使用。
+    referenceImages.loadForRender.mockResolvedValue({ ...refs, referenceIds: [other] })
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('解除绑定')
+    expect(clipQueue.jobs).toHaveLength(0)
+    await reviewDraft(row, { shots: row.shots.map(shot => ({ ...shot, resources: [] })) })
+    expect(row.shots[0]?.resources).toBeUndefined()
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+  })
+
+  it('没有资源绑定时完全兼容历史审核摘要，空资源数组也不改变摘要', () => {
+    const row = repository.seed(scripted)
+    const expected = sha256(
+      Buffer.from(
+        JSON.stringify([
+          '标题',
+          '脚本',
+          [[0, 10, 'v', 'c']],
+          'prompt',
+          '',
+          10,
+          '9:16',
+          'per_shot',
+          'reference',
+          false,
+          true,
+          null,
+          CONFIRMED_VIEWS.sheet,
+          null,
+          [],
+        ]),
+      ),
+    )
+    expect(productionHash(row, { references: [] })).toBe(expected)
+    row.shots = row.shots.map(shot => ({ ...shot, resources: [] }))
+    expect(productionHash(row, { references: [] })).toBe(expected)
+    row.captionsEnabled = false
+    expect(productionHash(row, { references: [] })).toBe(expected)
+  })
+
+  it('切换字幕烧录开关不让已完成的生成前审核失效，切换原生声音同步更新同时间轴剪辑快照', async () => {
+    const row = repository.seed({
+      ...scripted,
+      clipAudio: false,
+      captionsEnabled: true,
+      edit: {
+        clipIds: ['11111111-1111-4111-8111-111111111111'],
+        keepAudio: false,
+        captionsEnabled: true,
+        captions: [{ startSec: 0, endSec: 10, caption: 'c' }],
+      },
+    })
+    await reviewDraft(row, {})
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+    const rendered = await service.render(row.id, { captionsEnabled: false }, true)
+    expect(rendered.captionsEnabled).toBe(false)
+    expect(row.edit?.captionsEnabled).toBe(false)
+    row.status = VideoGenerationStatus.SCRIPTED
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+
+    await reviewDraft(row, { clipAudio: true })
+    expect(row.edit?.keepAudio).toBe(true)
+  })
+
+  it('外贸脚本残留“[待补充：…]”或“【需实拍素材】”时允许送 Bot 审核，但硬性阻断付费镜头预估与生成', async () => {
+    const row = repository.seed({
+      ...scripted,
+      shots: [{ startSec: 0, endSec: 10, visual: '展示车间 [待补充：数控机床台数]', caption: 'c' }],
+    })
+    await reviewDraft(row, {})
+    await expect(service.previewClips(row.id, {})).rejects.toThrow('待补充')
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('待补充')
+
+    await reviewDraft(row, {
+      shots: [{ startSec: 0, endSec: 10, visual: '【需实拍素材】出厂耐压检验现场', caption: 'c' }],
+    })
+    await expect(service.previewClips(row.id, {})).rejects.toThrow('需实拍素材')
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('需实拍素材')
+    expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('送审排队后删除图片，执行审核前重新验证资源归属', async () => {
+    const row = repository.seed(scripted)
+    const imageId = 'd781d783-2c5e-4295-b665-3782218d2ab7'
+    referenceImages.loadForRender.mockResolvedValue({
+      references: [{ key: 'ref.png', sha256: 'a'.repeat(64), extension: 'png' }],
+      referenceIds: [imageId],
+    })
+    await service.reviewProduction(row.id, {
+      attempt: 1,
+      shots: [
+        {
+          startSec: 0,
+          endSec: 10,
+          visual: '镜头正文',
+          caption: '',
+          resources: [{ name: '闲置资源', kind: 'scene', imageId }],
+        },
+      ],
+    })
+    referenceImages.loadForRender.mockResolvedValue({ references: [] })
+    await expect(finishReview()).rejects.toThrow('解除绑定')
+    expect(row.scriptReviewScorecard).toBeNull()
+  })
+
+  it('整段提示词合并后超限，在保存审核草稿前拒绝', async () => {
+    const row = repository.seed(scripted)
+    const shots = [0, 5].map(startSec => ({
+      startSec,
+      endSec: startSec + 5,
+      visual: '景'.repeat(8000),
+      caption: '',
+    }))
+    await expect(
+      service.reviewProduction(row.id, { attempt: 1, shots, clipSplitMode: 'single' }),
+    ).rejects.toThrow('12000')
+    expect(row.attempt).toBe(1)
+    expect(reviewQueue.jobs).toHaveLength(0)
+    await reviewDraft(row, { shots, clipSplitMode: 'per_shot' })
+    expect(row.shots).toEqual(shots)
   })
 
   it('过期草稿与并发保存冲突不会覆盖当前脚本，也不投递审核任务', async () => {
@@ -604,8 +892,145 @@ describe('VideoGenerationService', () => {
     expect(page.items.map(item => item.id)).toEqual([second.id, first.id])
   })
 
+  it('先组合检索标题与原始文案、状态及后续操作，再按时间倒序分页', async () => {
+    const a = repository.seed({ ...scripted, title: 'E-ink 50%_A\\B', inputText: null })
+    const b = repository.seed({ ...scripted, title: null, inputText: '验收 50%_a\\b' })
+    repository.seed({ ...scripted, title: '50%_a\\b', status: VideoGenerationStatus.FAILED })
+    repository.seed({ ...scripted, title: '50%_a\\b', videoPrompt: null })
+    repository.seed({ ...scripted, title: '50%_a\\b', script: '' })
+    repository.seed({ ...scripted, title: '50Xaa\\b' })
+    const query = {
+      page: 1,
+      pageSize: 1,
+      keyword: '50%_a\\b',
+      status: VideoGenerationStatus.SCRIPTED,
+      readyFor: 'clips' as const,
+    }
+    const first = await service.list(query)
+    expect(first.total).toBe(2)
+    expect(first.items.map(item => item.id)).toEqual([b.id])
+    const second = await service.list({ ...query, page: 2 })
+    expect(second.items.map(item => item.id)).toEqual([a.id])
+  })
+
+  it('剪辑选择器包含保留剪辑或成片的失败任务，标题和原文均可查找', async () => {
+    const edit = { clipIds: ['old'], keepAudio: false, captionsEnabled: false, captions: [] }
+    const first = repository.seed({
+      ...scripted,
+      title: '蓝牙耳机',
+      status: VideoGenerationStatus.FAILED,
+      edit,
+    })
+    const second = repository.seed({
+      ...scripted,
+      title: '预览',
+      inputText: '蓝牙耳机',
+      renderId: 'render',
+    })
+    repository.seed({ ...scripted, title: '蓝牙耳机' })
+    repository.seed({ ...scripted, title: '别的产品', renderId: 'other' })
+    const page = await service.list({ page: 1, pageSize: 20, keyword: '蓝牙', readyFor: 'edit' })
+    expect(page.items.map(item => item.id)).toEqual([second.id, first.id])
+    expect(page.total).toBe(2)
+  })
+
+  it('列表批量核对送审素材，与详情保持一致', async () => {
+    const first = repository.seed(scripted)
+    const second = repository.seed(scripted)
+    await reviewDraft(first)
+    await reviewDraft(second)
+    referenceImages.loadForRender.mockClear()
+    referenceImages.loadForRenderMany.mockResolvedValueOnce(
+      new Map([
+        [first.id, { references: [] }],
+        [second.id, { references: [{ sha256: 'changed' }] }],
+      ]),
+    )
+    const page = await service.list({ page: 1, pageSize: 20 })
+    expect(page.items.map(item => item.productionReviewCurrent)).toEqual([false, true])
+    expect(referenceImages.loadForRenderMany).toHaveBeenCalledWith([second.id, first.id])
+    expect(referenceImages.loadForRender).not.toHaveBeenCalled()
+  })
+
+  it('首次提交前服务中断时允许重试，旧页面不能覆盖已有脚本或重发镜头', async () => {
+    const pending = repository.seed({
+      ...scripted,
+      status: VideoGenerationStatus.PENDING,
+      script: null,
+      attempt: 0,
+    })
+    await expect(service.get(pending.id)).resolves.toMatchObject({
+      running: false,
+      interrupted: true,
+    })
+    await expect(service.regenerateScript(pending.id, { attempt: 0 })).resolves.toMatchObject({
+      running: true,
+    })
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    await expect(service.regenerateScript(row.id, { attempt: 1 })).rejects.toThrow('脚本已更新')
+    await expect(service.render(row.id, { attempt: 1 }, true)).rejects.toThrow('草稿已更新')
+    expect(clipQueue.jobs).toHaveLength(0)
+    expect(queue.jobs).toHaveLength(1)
+  })
+
+  it('设定图更新中禁止沿用旧的确认状态送审或投递镜头', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    viewsRunning.mockResolvedValue(true)
+    await expect(service.reviewProduction(row.id, { attempt: 2 })).rejects.toThrow('正在生成中')
+    await expect(service.render(row.id, { attempt: 2 }, true)).rejects.toThrow('正在生成中')
+    expect(reviewQueue.jobs).toHaveLength(1)
+    expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('投递失败保留原成片和同时间轴的用户剪辑', async () => {
+    const edit = { clipIds: ['old'], keepAudio: false, captionsEnabled: false, captions: [] }
+    const row = repository.seed({ ...scripted, edit, renderId: 'old', renderEngine: 'ffmpeg' })
+    await reviewDraft(row)
+    clipQueue.add.mockRejectedValueOnce(new Error('redis down'))
+    await expect(service.render(row.id, { attempt: 2 })).rejects.toThrow('redis down')
+    await expect(service.get(row.id)).resolves.toMatchObject({
+      edit,
+      renderId: 'old',
+      renderEngine: 'ffmpeg',
+      failedStage: 'video',
+    })
+  })
+
+  it('两次初审核对同一版本时只投递一次', async () => {
+    const row = repository.seed(scripted)
+    const stale = { ...row }
+    await service.requestScriptReview(row.id)
+    await expect(scriptReview.submit(stale)).rejects.toThrow('其他请求提交')
+    expect(reviewQueue.jobs).toHaveLength(1)
+  })
+
+  it('重写期间晚到的旧版校验不再调用审核器或回写状态', async () => {
+    const row = repository.seed(scripted)
+    await service.requestScriptReview(row.id)
+    await service.regenerateScript(row.id, { attempt: 1 })
+    const job = reviewQueue.jobs[0]!
+    await expect(
+      scriptReview.run(job.data as ScriptReviewJobData, job.opts.jobId),
+    ).resolves.toMatchObject({ skipped: true })
+    expect(row.scriptReviewStatus).toBeNull()
+  })
+
+  it('自动剪辑沿用生成队列的当前轮次锁，不能重复提交', async () => {
+    const row = repository.seed({
+      ...scripted,
+      status: VideoGenerationStatus.COMPOSING,
+      attempt: 4,
+    })
+    clipQueue.states.set(row.id + '-render-4', 'active')
+    expect(await service.get(row.id)).toMatchObject({ running: true, interrupted: false })
+    clipQueue.states.set(row.id + '-render-4', 'failed')
+    expect(await service.get(row.id)).toMatchObject({ running: false, interrupted: true })
+  })
   it('运行信息返回当前的脚本、镜头合成与发布引擎', () => {
     expect(service.meta()).toEqual({
+      narrationAvailable: false,
       clipEngine: null,
       scriptEngine: { id: 'mock', label: expect.any(String) },
       renderEngine: { id: 'mock', label: expect.any(String) },
@@ -627,6 +1052,58 @@ describe('VideoGenerationService', () => {
     expect(clipQueue.jobs[0]?.data).toMatchObject({ operation: 'compose', attempt: 2 })
     expect(repository.rows.get(row.id)?.edit).toEqual(edit)
   })
+  it('预估执行同一套审核与版本约束，正式提交前重新核验，失败素材未选重做时不投递', async () => {
+    const row = repository.seed(scripted)
+    await expect(service.previewClips(row.id, { attempt: 1 })).rejects.toThrow('Bot 审核')
+    await reviewDraft(row)
+    const before = structuredClone(row)
+    await expect(service.previewClips(row.id, { attempt: 1 })).rejects.toThrow('草稿已更新')
+    await expect(service.previewClips(row.id, { attempt: 2, script: '改稿' })).rejects.toThrow(
+      'Bot 审核',
+    )
+    expect(clips.preview).not.toHaveBeenCalled()
+    const plan = await service.previewClips(row.id, { attempt: 2 })
+    expect(plan.items[0]).toMatchObject({ action: 'create', clipId: null })
+    clips.preview.mockResolvedValueOnce({
+      items: [{ action: 'failed', shotIndex: 0, durationSec: 10, clipId: 'failed' }],
+    })
+    await expect(service.render(row.id, { attempt: 2 }, true)).rejects.toThrow(
+      '镜头 1 上次生成失败',
+    )
+    expect(clips.preview).toHaveBeenCalledTimes(2)
+    expect(row).toEqual(before)
+    expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('正式提交按用户确认的新提交范围检查预估，拒绝时不改任务也不投递', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const before = structuredClone(row)
+    for (const approvedNewShotIndices of [[], [1]]) {
+      await expect(
+        service.render(row.id, { attempt: 2, approvedNewShotIndices }, true),
+      ).rejects.toThrow('重新预览')
+    }
+    expect(clipQueue.jobs).toHaveLength(0)
+    expect(row).toEqual(before)
+    await service.render(row.id, { attempt: 2, approvedNewShotIndices: [0] }, true)
+    expect(clipQueue.jobs[0]?.data).toMatchObject({
+      operation: 'clips',
+      attempt: 3,
+      approvedNewShotIndices: [0],
+    })
+  })
+
+  it('计划仅复用时，旧版合成任务也传递空的新提交范围', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    clips.preview.mockResolvedValueOnce({
+      items: [{ action: 'reuse', shotIndex: 0, durationSec: 10, clipId: 'saved' }],
+    })
+    await service.render(row.id, { attempt: 2, approvedNewShotIndices: [] })
+    expect(clipQueue.jobs[0]?.data).toMatchObject({ approvedNewShotIndices: [], attempt: 3 })
+  })
+
   it('镜头请求只投递镜头任务', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)
@@ -706,6 +1183,64 @@ describe('VideoGenerationService', () => {
     expect(repository.rows.get(row.id)?.captionsEnabled).toBe(true)
   })
 
+  it('旧任务仍逐镜生成，智能分组边界变化需重审并重置剪辑，保留上次成片', async () => {
+    const legacy = repository.seed(scripted)
+    expect((await service.get(legacy.id)).clipSplitMode).toBe('per_shot')
+    const shots = [
+      { startSec: 0, endSec: 5, visual: '人物走上楼梯', caption: '' },
+      { startSec: 5, endSec: 10, visual: '人物伸手推门', caption: '' },
+    ]
+    const edit = { clipIds: ['old'], keepAudio: false, captionsEnabled: true, captions: [] }
+    const row = repository.seed({
+      ...scripted,
+      clipSplitMode: 'smart',
+      shots,
+      edit,
+      renderId: 'old-render',
+    })
+    await reviewDraft(row)
+    expect(row.edit).toEqual(edit)
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+    const split = [shots[0]!, { ...shots[1]!, startNewGroup: true }]
+    await expect(service.previewClips(row.id, { shots: split })).rejects.toThrow('Bot 审核')
+    await reviewDraft(row, { shots: split })
+    expect(row.shots[1]?.startNewGroup).toBe(true)
+    expect(row.edit).toBeNull()
+    expect(row.renderId).toBe('old-render')
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+  })
+  it('场景变化导致智能分组边界移动时重置剪辑，已有分界标为手动时只需重审', async () => {
+    const scenes = [
+      { name: '楼梯', kind: 'scene' as const, imageId: 'f4c9069b-9f3d-4e2a-82ed-a749fee896e0' },
+      { name: '室内', kind: 'scene' as const, imageId: 'c6be17e5-b121-4da0-b0d4-a023c978d765' },
+    ]
+    referenceImages.loadForRender.mockResolvedValue({
+      referenceIds: scenes.map(scene => scene.imageId),
+      references: scenes.map((scene, i) => ({
+        key: scene.imageId,
+        sha256: String(i).repeat(64),
+        extension: 'png',
+      })),
+    })
+    const shots = [
+      { startSec: 0, endSec: 5, visual: '人物走上楼梯', caption: '', resources: [scenes[0]!] },
+      { startSec: 5, endSec: 10, visual: '人物走入室内', caption: '', resources: [scenes[1]!] },
+    ]
+    const edit = { clipIds: ['old'], keepAudio: false, captionsEnabled: true, captions: [] }
+    const row = repository.seed({
+      ...scripted,
+      clipSplitMode: 'smart',
+      shots: shots.map(shot => ({ ...shot, resources: [] })),
+      edit,
+    })
+    await reviewDraft(row, { shots })
+    expect(row.edit).toBeNull()
+    const split = [shots[0]!, { ...shots[1]!, startNewGroup: true }]
+    await expect(service.previewClips(row.id, { shots: split })).rejects.toThrow('Bot 审核')
+    row.edit = { ...edit, clipIds: ['stairs', 'room'] }
+    await reviewDraft(row, { shots: split })
+    expect(row.edit?.clipIds).toEqual(['stairs', 'room'])
+  })
   it('重新生成指定镜头无需额外开关，素材 id 随渲染保存', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)
@@ -735,6 +1270,10 @@ describe('VideoGenerationService', () => {
   })
   it('镜头生成方式与引导方式随渲染保存；首帧模式缺少首帧图时返回 INVALID_STATE', async () => {
     const row = repository.seed(scripted)
+    referenceImages.loadForRender.mockResolvedValue({
+      references: [],
+      firstFrame: { sha256: 'a'.repeat(64) },
+    })
     await reviewDraft(row, { clipSplitMode: 'single', clipGuideMode: 'first_frame' })
     const result = await service.render(row.id, {
       clipSplitMode: 'single',
@@ -747,7 +1286,7 @@ describe('VideoGenerationService', () => {
     )
 
     clipQueue.states.clear()
-    referenceImages.hasFirstFrame.mockResolvedValue(false)
+    referenceImages.loadForRender.mockResolvedValue({ references: [] })
     await expect(service.render(row.id, { clipGuideMode: 'first_frame' })).rejects.toMatchObject({
       errorCode: ErrorCode.INVALID_STATE,
     })

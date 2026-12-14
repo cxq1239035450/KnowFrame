@@ -1,9 +1,10 @@
 /**
  * @file 脚本规范化
- * @description 纯函数：把 Agent 返回的脚本草稿（含发布文案、推荐 Hashtag 与创作依据）和用户提交的脚本修改、发布文案修改规整为符合共享长度上限的结构，把分段整理成首尾相接、恰好覆盖 [0, 时长] 的时间轴，以及判断修改是否改动了当前脚本。发布文案与创作依据缺失或不合法时置空，不让整个脚本失败。不负责持久化。
+ * @description 规整 Agent 草稿、人工脚本修改及发布文案。仅人工编辑保留分镜资源、主动拆段和正文排版，整理时间轴时随所属分镜移动。不负责持久化。
  */
 import { z } from 'zod'
 import {
+  syncShotResources,
   CREATIVE_REF_PATTERN,
   INTEL_MAX_HASHTAG_LENGTH,
   normalizeHashtag,
@@ -21,7 +22,10 @@ import {
   VIDEO_MAX_SCRIPT,
   VIDEO_MAX_SHOT_VISUAL,
   VIDEO_MAX_SHOTS,
+  VIDEO_SEGMENT_MAX_SEC,
   VIDEO_MAX_TITLE,
+  VideoShotResourcesSchema,
+  VideoEntryGuideSchema,
   type VideoCreativeBasis,
   type VideoShot,
 } from '@knowframe/shared'
@@ -70,6 +74,10 @@ const RawShotSchema = z.object({
   endSec: z.coerce.number().catch(Number.NaN),
   visual: looseText,
   caption: looseText,
+  resources: VideoShotResourcesSchema.optional().catch(undefined),
+  entryGuide: VideoEntryGuideSchema.optional().catch(undefined),
+  startNewGroup: z.boolean().optional().catch(undefined),
+  omitProductSheet: z.boolean().optional().catch(undefined),
 })
 
 const RawDraftSchema = z.object({
@@ -114,6 +122,7 @@ export function normalizeShots(
   shots: unknown,
   durationSec: number,
   fallbackCaption = '',
+  manual = false,
 ): VideoShot[] {
   const clamp = (value: number): number => Math.min(Math.max(value, 0), durationSec)
   const valid = (Array.isArray(shots) ? shots : [])
@@ -122,19 +131,26 @@ export function normalizeShots(
     .map(shot => ({
       startSec: shot.startSec,
       endSec: shot.endSec,
-      visual: cleanText(shot.visual, VIDEO_MAX_SHOT_VISUAL),
+      visual: manual
+        ? shot.visual.replace(/\r\n?/g, '\n')
+        : cleanText(shot.visual, VIDEO_MAX_SHOT_VISUAL),
+      // 只有用户提交的分镜可以引用上传图片，不接收模型虚构的资源。
+      ...(manual && shot.resources?.length && { resources: shot.resources }),
+      ...(manual && shot.entryGuide && { entryGuide: shot.entryGuide }),
+      ...(manual && shot.startNewGroup && { startNewGroup: true }),
+      ...(manual && shot.omitProductSheet && { omitProductSheet: true }),
       caption: cleanText(shot.caption, VIDEO_MAX_CAPTION, { trimToWord: true }),
     }))
     .filter(
       shot =>
         Number.isFinite(shot.startSec) &&
         Number.isFinite(shot.endSec) &&
-        (shot.visual || shot.caption),
+        (shot.visual.trim() || shot.caption || shot.resources?.length),
     )
     .map(shot => ({ ...shot, startSec: clamp(shot.startSec), endSec: clamp(shot.endSec) }))
     .filter(shot => shot.endSec > shot.startSec)
     .sort((a, b) => a.startSec - b.startSec)
-    .slice(0, VIDEO_MAX_SHOTS)
+  if (valid.length > VIDEO_MAX_SHOTS) throw new ScriptDraftError('分镜数量超出资源上限，请拆分任务')
 
   const timeline: VideoShot[] = []
   let cursor = 0
@@ -144,13 +160,27 @@ export function normalizeShots(
     timeline.push({ ...shot, startSec: cursor, endSec })
     cursor = endSec
   })
+  if (
+    manual &&
+    durationSec > VIDEO_SEGMENT_MAX_SEC &&
+    (!Array.isArray(shots) ||
+      timeline.length !== shots.length ||
+      timeline.length === 0 ||
+      timeline.some(
+        (s, i) =>
+          s.endSec - s.startSec > VIDEO_SEGMENT_MAX_SEC ||
+          s.startSec !== valid[i]?.startSec ||
+          s.endSec !== valid[i]?.endSec,
+      ))
+  )
+    throw new ScriptDraftError('长片分镜必须连续覆盖全片，每镜不超过 45 秒，请检查时间或拆分镜头')
   const last = timeline.at(-1)
   if (!last) {
     const caption = cleanText(fallbackCaption, VIDEO_MAX_CAPTION, { trimToWord: true })
     return [{ startSec: 0, endSec: durationSec, visual: '', caption }]
   }
   last.endSec = durationSec
-  return timeline
+  return manual ? syncShotResources(timeline) : timeline
 }
 
 /** 规范化为 #正文 格式，丢弃不合法的项，忽略大小写去重并截到上限 */
@@ -280,7 +310,7 @@ export function normalizeScriptEdits(
     patch.negativePrompt = cleanText(edits.negativePrompt, VIDEO_MAX_NEGATIVE_PROMPT)
   }
   if (edits.shots !== undefined) {
-    patch.shots = normalizeShots(edits.shots, durationSec, patch.title)
+    patch.shots = normalizeShots(edits.shots, durationSec, patch.title, true)
   }
   return patch
 }

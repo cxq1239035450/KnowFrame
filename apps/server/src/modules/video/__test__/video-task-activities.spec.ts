@@ -92,7 +92,7 @@ describe('video task activities', () => {
       ),
     ).toMatchObject({
       state: TaskActivityState.SUCCEEDED,
-      description: '三通阀 · 脚本已完成，可以渲染',
+      description: '三通阀 · 脚本已完成，可继续制作镜头',
     })
     expect(
       generationTask(generation({ status: VideoGenerationStatus.RENDERING, attempt: 3 })),

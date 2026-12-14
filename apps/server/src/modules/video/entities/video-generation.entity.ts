@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务实体
- * @description 视频工作室的生成任务：用户素材（文案、参考图片、时长、画幅、发布目标、内容风格与画面风格、可选的行业）、Agent 写出的脚本、提示词、发布文案、推荐 Hashtag 与创作依据、写脚本时参考的行业版位画像、爆款规律与知识库资料、bot 脚本审核意见与最近一次定向优化范围、执行状态、最近一次成片与独立剪辑快照，镜头原生声音开关、成片字幕烧录开关、画质、模型、生成方式（逐镜头或整段）与第一段引导方式（参考图或首帧）、写脚本时结合的企业画像与外贸预设配置（自由创作为空），以及当前选用与人工确认的产品三视图设定图。attempt 每提交一次脚本、定向优化、生成前审核或渲染加 1、scriptReviewAttempt 每提交一次脚本校验加 1，用于生成幂等 jobId 并识别过期的队列任务。
+ * @description 视频工作室的生成任务：创作模板（外贸产品 / 自由创作）、用户素材（文案、参考图片、时长、画幅、发布目标、内容风格与画面风格、可选的行业）、Agent 写出的脚本、提示词、发布文案、推荐 Hashtag 与创作依据、写脚本时参考的行业版位画像、爆款规律与知识库资料、bot 脚本审核意见与最近一次定向优化范围、执行状态、最近一次成片与独立剪辑快照，镜头原生声音开关、成片字幕烧录开关、画质、模型、生成方式（逐镜头或整段）与第一段引导方式（参考图或首帧）、写脚本时结合的企业画像与外贸预设配置（自由创作为空），当前选用与人工确认的产品三视图设定图，以及素材拓展需求分析的版本号与失败原因。attempt 每提交一次脚本、定向优化、生成前审核或渲染加 1、scriptReviewAttempt 每提交一次脚本校验加 1，用于生成幂等 jobId 并识别过期的队列任务。
  */
 import {
   Column,
@@ -26,6 +26,7 @@ import type {
   VideoClipModel,
   VideoClipResolution,
   VideoClipSplitMode,
+  VideoContentTemplate,
   VideoCreativeBasis,
   VideoGenerationStage,
   VideoGenerationStatus,
@@ -36,9 +37,10 @@ import type {
 } from '@knowframe/shared'
 import { VideoRenderEntity } from './video-render.entity'
 
-/** 选用或确认的三视图设定图 id；旧数据可能还带着按视角（front/side/back）的键，读取时忽略 */
+/** 选用或确认的三视图设定图 id，或明确标记无需三视图；旧数据可能还带着按视角（front/side/back）的键，读取时忽略 */
 export interface ProductViewIds {
   sheet?: string
+  skipped?: boolean
 }
 
 @Entity('video_generations')
@@ -176,6 +178,14 @@ export class VideoGenerationEntity {
   enterpriseProfileId: string | null
 
   @Column({
+    type: 'varchar',
+    length: 32,
+    comment:
+      '创作模板（trade_product 外贸产品 / free 自由创作），决定三视图门槛、脚本提示词与审核口径；历史任务为 trade_product',
+  })
+  contentTemplate: VideoContentTemplate
+
+  @Column({
     type: 'jsonb',
     nullable: true,
     comment:
@@ -257,6 +267,16 @@ export class VideoGenerationEntity {
       '三视图版本号：每次生成、上传或切换版本加 1，写入时作为条件防止并发覆盖，生成的 jobId 也用它',
   })
   productViewRound: number
+
+  @Column({
+    type: 'int',
+    default: 0,
+    comment: '素材需求分析的版本号，每次请求 Agent 分析加 1，用于生成幂等 jobId',
+  })
+  materialProposalRound: number
+
+  @Column({ type: 'text', nullable: true, comment: '最近一次素材需求分析失败的原因' })
+  materialProposalError: string | null
 
   @Column({
     type: 'jsonb',

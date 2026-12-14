@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室测试替身
- * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持按字段相等、typeorm 范围运算符、IsNull 与 In 过滤、排序、分页、计数、条件更新与条件删除，不连接数据库与 Redis。
+ * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持 OR、大小写不敏感的字面子串、按字段相等、typeorm 范围运算符、IsNull、Not 与 In 过滤、排序、分页、计数、条件更新与条件删除，不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -20,6 +20,16 @@ function matchesOperator(operator: FindOperator<unknown>, actual: unknown): bool
       return compare(actual, value) <= 0
     case 'isNull':
       return actual === null || actual === undefined
+    case 'not': {
+      if (operator.child) return !matchesOperator(operator.child, actual)
+      return actual !== null && actual !== undefined && actual !== value
+    }
+    case 'ilike': {
+      const substring = String(value)
+        .slice(1, -1)
+        .replace(/\\([\\%_])/g, '$1')
+      return typeof actual === 'string' && actual.toLowerCase().includes(substring.toLowerCase())
+    }
     case 'in':
       return (value as unknown as unknown[]).includes(actual)
     case 'between': {
@@ -33,8 +43,9 @@ function matchesOperator(operator: FindOperator<unknown>, actual: unknown): bool
 
 const field = (row: Row, key: string): unknown => (row as Record<string, unknown>)[key]
 
-function matches(row: Row, where: Where | undefined): boolean {
+function matches(row: Row, where: Where | Where[] | undefined): boolean {
   if (!where) return true
+  if (Array.isArray(where)) return where.some(part => matches(row, part))
   return Object.entries(where).every(([key, expected]) =>
     expected instanceof FindOperator
       ? matchesOperator(expected, field(row, key))
@@ -108,7 +119,7 @@ export class InMemoryRepository<T extends Row> {
   }
 
   async findAndCount(
-    options: { where?: Where; order?: Order; skip?: number; take?: number } = {},
+    options: { where?: Where | Where[]; order?: Order; skip?: number; take?: number } = {},
   ): Promise<[T[], number]> {
     const rows = sortRows(
       [...this.rows.values()].filter(row => matches(row, options.where)),

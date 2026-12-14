@@ -65,5 +65,6 @@ export function toProductViewSet(
     ),
     confirmedAt: generation.productViewsConfirmedAt?.toISOString() ?? null,
     running,
+    ...(generation.productViewIds?.skipped ? { skipped: true } : {}),
   }
 }

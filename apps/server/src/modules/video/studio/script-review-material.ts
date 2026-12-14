@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本校验材料
- * @description 组织素材描述、视觉核验结果、脚本与分镜等审核依据，引导 Bot 定位素材、剧本和运镜缺口，给出可操作的补充意见。
+ * @description 依据真实片段边界组织素材证据、时间线、衔接状态和分镜配图编号，引导 Bot 核查剧本、素材与运镜。图片 ID 和文件名不进入审核文本。
  */
 import {
   type Citation,
@@ -12,9 +12,14 @@ import {
   type VideoCreativeBasis,
   VideoClipGuideMode,
   VideoClipSplitMode,
+  VideoContinuation,
+  videoClipSegments,
+  videoSegmentLabel,
   type VideoShot,
   type VideoTradeOptions,
 } from '@knowframe/shared'
+import { describeShotResources, hasBoundResources, segmentImages } from '../clips/shot-resources'
+import { continuityPrompt, segmentTimeRange } from '../clips/smart-segments'
 import { knowledgeRef, PERSONA_REF, TREND_REF } from './script-knowledge'
 import { buildRenderPlatformBrief, requireOutputLanguage } from './script-prompt'
 import {
@@ -26,6 +31,9 @@ import {
 
 export interface ScriptReviewMaterialInput {
   assetEvidence?: string
+  referenceIds?: readonly string[]
+  hasFirstFrame?: boolean
+  hasSheet?: boolean
   guideMode?: VideoClipGuideMode
   splitMode?: VideoClipSplitMode
   clipAudio?: boolean
@@ -110,7 +118,72 @@ function tradeChecks(trade: VideoTradeOptions | null | undefined): string[] {
   ]
 }
 
-export function buildScriptReviewMaterial(input: ScriptReviewMaterialInput): string {
+const SPLIT_MODE_LABELS: Record<VideoClipSplitMode, string> = {
+  [VideoClipSplitMode.PER_SHOT]: '逐镜头生成',
+  [VideoClipSplitMode.SINGLE]: '整段一次生成',
+  [VideoClipSplitMode.SMART]: '智能分组生成，每组只提交一个连续片段',
+}
+
+function reviewTimeline(input: ScriptReviewMaterialInput, from: number, to: number): string[] {
+  const mode = input.splitMode ?? VideoClipSplitMode.PER_SHOT
+  const smart = mode === VideoClipSplitMode.SMART
+  const hasResources = hasBoundResources(input.shots)
+  return videoClipSegments(input.shots, mode).flatMap((segment, segmentIndex) => {
+    const start = Math.max(segment.shotIndex, 0)
+    const end =
+      mode === VideoClipSplitMode.SINGLE ? input.shots.length : (segment.shotEndIndex ?? start) + 1
+    const entryGuide =
+      mode === VideoClipSplitMode.SINGLE ? undefined : input.shots[start]?.entryGuide
+    const heading = smart
+      ? [
+          `### 第 ${segmentIndex + 1} 段 · ${videoSegmentLabel(segment)}${input.shots[start]?.startNewGroup ? '（手动另起一段）' : ''}`,
+          continuityPrompt(input.shots, segment, input.videoPrompt),
+        ]
+      : []
+    if (entryGuide)
+      heading.push(
+        entryGuide === VideoContinuation.TAIL
+          ? '上段末帧作为本段唯一首帧'
+          : entryGuide === VideoContinuation.CONTEXT
+            ? '上段末帧追加到参考图末尾，允许切换机位'
+            : '本段仅使用指定关键帧，参考图 ' +
+              ((input.referenceIds?.indexOf(entryGuide) ?? -1) + 1),
+      )
+    if (end <= from || start >= to) return []
+    const segmentShots = input.shots.slice(start, end)
+    const segmentHasSheet =
+      (input.hasSheet ?? true) && !segmentShots.every(shot => shot.omitProductSheet)
+    const modelIds = segmentImages(segmentShots, input.referenceIds, hasResources)
+    const lines = segmentShots.flatMap((shot, offset) => {
+      if (start + offset < from || start + offset >= to) return []
+      const localTime = smart ? `（段内 ${segmentTimeRange(shot, segment)}）` : ''
+      const sheetNote = shot.omitProductSheet ? '（不含主产品设定图）' : ''
+      return [
+        `- [S${start + offset + 1}] ${formatSec(shot.startSec)}–${formatSec(shot.endSec)}s${localTime}${sheetNote} 画面：${shot.visual || '（空）'}／字幕：${shot.caption || '（空）'}`,
+        describeShotResources(
+          shot,
+          segmentIndex,
+          {
+            referenceIds: input.referenceIds,
+            modelIds,
+            hasFirstFrame: !!input.hasFirstFrame,
+            hasSheet: segmentHasSheet,
+            guideMode: input.guideMode,
+            entryGuide,
+          },
+          true,
+        ),
+      ].filter(Boolean)
+    })
+    return [...heading, ...lines]
+  })
+}
+
+export function buildScriptReviewMaterial(
+  input: ScriptReviewMaterialInput,
+  from = 0,
+  to = input.shots.length,
+): string {
   const platform = buildRenderPlatformBrief(input.placement)
   const language = requireOutputLanguage(input.outputLanguage)
   const market = findPublishMarket(input.market)?.label ?? input.market
@@ -119,10 +192,6 @@ export function buildScriptReviewMaterial(input: ScriptReviewMaterialInput): str
     input.citations.length > 0
       ? input.citations.map((citation, index) => formatCitation(knowledgeRef(index), citation))
       : ['- 无（本次没有检索到可用的知识库资料）']
-  const shots = input.shots.map(
-    (shot, index) =>
-      `- [S${index + 1}] ${formatSec(shot.startSec)}–${formatSec(shot.endSec)}s 画面：${shot.visual || '（空）'}／字幕：${shot.caption || '（空）'}`,
-  )
 
   return [
     '# 待审：视频工作室生成的短视频脚本',
@@ -144,10 +213,14 @@ export function buildScriptReviewMaterial(input: ScriptReviewMaterialInput): str
       ? [
           '## 生成前素材核查',
           input.assetEvidence,
-          `生成方式：${input.splitMode === VideoClipSplitMode.SINGLE ? '整段一次生成' : '逐镜头生成'}；原生环境声：${input.clipAudio ? '开启' : '关闭'}。`,
-          input.guideMode === VideoClipGuideMode.FIRST_FRAME
-            ? '首帧优先：第一段只使用首帧图，后续段使用设定图和参考图。整段模式只有第一段。'
-            : '参考图优先：首段可参考首帧，所有段使用设定图和参考图。设定图只用于核对主体外观。',
+          `生成方式：${SPLIT_MODE_LABELS[input.splitMode ?? VideoClipSplitMode.PER_SHOT]}；原生环境声：${input.clipAudio ? '开启' : '关闭'}。`,
+          input.hasSheet === false
+            ? '本片未绑定产品三视图设定图，各段按首帧图或参考图引导生成。'
+            : input.shots.some(shot => shot.entryGuide)
+              ? '未单独指定衔接的片段使用默认引导，指定关键帧或末帧起拍的片段仅使用单张首帧。'
+              : input.guideMode === VideoClipGuideMode.FIRST_FRAME
+                ? '首帧优先：第一段只使用首帧图，后续段使用设定图和参考图。整段模式只有第一段。'
+                : '参考图优先：首段可参考首帧，各段使用设定图和本段的参考图。设定图只用于核对主体外观。',
         ]
       : [
           '## 脚本初审',
@@ -167,7 +240,7 @@ export function buildScriptReviewMaterial(input: ScriptReviewMaterialInput): str
     input.script,
     '',
     '## 分段',
-    ...shots,
+    ...reviewTimeline(input, from, to),
     '',
     '## 视频提示词',
     input.videoPrompt ?? '（无）',

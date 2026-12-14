@@ -78,7 +78,8 @@ export async function downloadHappyWanResult(raw: unknown, timeoutMs: number): P
     url.username ||
     url.password ||
     url.port ||
-    !/^dashscope-[a-z0-9]+\.oss-accelerate\.aliyuncs\.com$/.test(url.hostname) ||
+    (!/^dashscope-[a-z0-9]+\.oss-accelerate\.aliyuncs\.com$/.test(url.hostname) &&
+      !/^dashscope-result-[a-z0-9]+\.oss-[a-z0-9-]+\.aliyuncs\.com$/.test(url.hostname)) ||
     !url.pathname.toLowerCase().endsWith('.mp4')
   )
     throw recoveryError('原任务视频地址不在允许的百炼下载域名内', false)

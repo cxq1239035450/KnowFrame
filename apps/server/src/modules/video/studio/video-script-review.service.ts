@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本 bot 校验服务
- * @description 提交并执行脚本初审与生成前审核。初审可按配置自动修订，生成前审核结合图片证据并记录审核版本，由用户决定是否重写或继续生成。
+ * @description 脚本初审和生成前审核仅对当前轮次生效。生成前核对分镜资源、图片证据和实际配图编号并记录版本，初审可按配置自动修订。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Inject, Injectable, Logger } from '@nestjs/common'
@@ -8,7 +8,7 @@ import { ConfigService } from '@nestjs/config'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
-import { Repository } from 'typeorm'
+import { In, Repository } from 'typeorm'
 import {
   BotReviewStatus,
   SCORECARD_DIMENSIONS,
@@ -24,6 +24,7 @@ import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
 import { REVIEWER_PORT, type ReviewerPort } from '@integrations/reviewer/reviewer.port'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
+import { assertShotResources } from '../clips/shot-resources'
 import { ReferenceImageService } from '../references/reference-image.service'
 import { VideoReviewAssetsService } from './video-review-assets.service'
 import { productionHash } from './production-review'
@@ -41,7 +42,8 @@ import {
   type ScriptAutoRevisePolicy,
   shouldAutoReviseScript,
 } from './script-auto-revise'
-import { buildScriptReviewGuidance, buildScriptReviewMaterial } from './script-review-material'
+import { reviewStoryboard } from './storyboard-review'
+import { buildScriptReviewGuidance } from './script-review-material'
 import {
   LIVE_JOB_STATES,
   STUDIO_STEP,
@@ -50,28 +52,24 @@ import {
   toErrorMessage,
 } from './video-studio.jobs'
 
-/** 读到的次数被并发提交抢先改掉时重新读取的次数上限 */
-const MAX_SUBMIT_TRIES = 3
+const ACTIVE_REVIEWS = [BotReviewStatus.PENDING, BotReviewStatus.RUNNING]
 
-interface ProductionDraft {
-  current: VideoGenerationEntity
-  patch: ScriptEditPatch &
-    Partial<
-      Pick<
-        VideoGenerationEntity,
-        | 'clipAudio'
-        | 'captionsEnabled'
-        | 'clipSplitMode'
-        | 'clipGuideMode'
-        | 'clipResolution'
-        | 'clipModel'
-        | 'edit'
-        | 'status'
-        | 'failedStage'
-        | 'error'
-      >
+type ProductionDraft = ScriptEditPatch &
+  Partial<
+    Pick<
+      VideoGenerationEntity,
+      | 'clipAudio'
+      | 'captionsEnabled'
+      | 'clipSplitMode'
+      | 'clipGuideMode'
+      | 'clipResolution'
+      | 'clipModel'
+      | 'edit'
+      | 'status'
+      | 'failedStage'
+      | 'error'
     >
-}
+  >
 
 @Injectable()
 export class VideoScriptReviewService {
@@ -101,61 +99,70 @@ export class VideoScriptReviewService {
   }
 
   /** 提交一次新的校验并返回新的校验次数；旧的评分表随之清空 */
-  async submit(generationId: string, draft?: ProductionDraft): Promise<number> {
-    for (let tries = 0; tries < MAX_SUBMIT_TRIES; tries += 1) {
-      const current =
-        draft?.current ?? (await this.generationRepository.findOne({ where: { id: generationId } }))
-      if (!current) throw BusinessException.notFound('生成任务', generationId)
-      if (!current.script) throw BusinessException.invalidState('请先生成脚本')
-      const reviewAttempt = current.scriptReviewAttempt + 1
-      const result = await this.generationRepository.update(
+  async submit(current: VideoGenerationEntity, draft?: ProductionDraft): Promise<number> {
+    const generationId = current.id
+    if (!current.script) throw BusinessException.invalidState('请先生成脚本')
+    const reviewAttempt = current.scriptReviewAttempt + 1
+    const result = await this.generationRepository.update(
+      {
+        id: generationId,
+        attempt: current.attempt,
+        status: current.status,
+        ...(draft && { productViewRound: current.productViewRound }),
+        scriptReviewAttempt: current.scriptReviewAttempt,
+      },
+      {
+        ...(draft && { ...draft, attempt: current.attempt + 1 }),
+        scriptReviewStatus: BotReviewStatus.PENDING,
+        scriptReviewAttempt: reviewAttempt,
+        scriptReviewScorecard: null,
+        scriptReviewError: null,
+        scriptReviewUpdatedAt: new Date(),
+      },
+    )
+    if (!result.affected) {
+      if (draft) throw BusinessException.invalidState('草稿已更新，请刷新后重新审核')
+      throw BusinessException.invalidState('脚本校验已被其他请求提交，请刷新后重试')
+    }
+
+    const jobId = scriptReviewJobId(generationId, reviewAttempt)
+    try {
+      await this.reviewQueue.add(
+        JobName.STUDIO_SCRIPT_REVIEW,
+        workspaceJob({ generationId, reviewAttempt, ...(draft && { production: true }) }),
+        { ...REVIEW_JOB_OPTIONS, jobId },
+      )
+    } catch (error) {
+      await this.generationRepository.update(
         {
           id: generationId,
-          attempt: current.attempt,
-          scriptReviewAttempt: current.scriptReviewAttempt,
+          scriptReviewAttempt: reviewAttempt,
+          scriptReviewStatus: BotReviewStatus.PENDING,
         },
         {
-          ...(draft && { ...draft.patch, attempt: current.attempt + 1 }),
-          scriptReviewStatus: BotReviewStatus.PENDING,
-          scriptReviewAttempt: reviewAttempt,
-          scriptReviewScorecard: null,
-          scriptReviewError: null,
+          scriptReviewStatus: BotReviewStatus.FAILED,
+          scriptReviewError: toErrorMessage(error, '下发校验任务失败：'),
           scriptReviewUpdatedAt: new Date(),
         },
       )
-      if (!result.affected) {
-        if (draft) throw BusinessException.invalidState('草稿已更新，请刷新后重新审核')
-        continue
-      }
-
-      const jobId = scriptReviewJobId(generationId, reviewAttempt)
-      try {
-        await this.reviewQueue.add(
-          JobName.STUDIO_SCRIPT_REVIEW,
-          workspaceJob({ generationId, reviewAttempt, ...(draft && { production: true }) }),
-          { ...REVIEW_JOB_OPTIONS, jobId },
-        )
-      } catch (error) {
-        await this.generationRepository.update(
-          { id: generationId, scriptReviewAttempt: reviewAttempt },
-          {
-            scriptReviewStatus: BotReviewStatus.FAILED,
-            scriptReviewError: toErrorMessage(error, '下发校验任务失败：'),
-            scriptReviewUpdatedAt: new Date(),
-          },
-        )
-        throw error
-      }
-      this.logger.log({ msg: '已提交脚本校验', generationId, reviewAttempt, jobId })
-      return reviewAttempt
+      throw error
     }
-    throw BusinessException.invalidState('脚本校验已被其他请求提交，请刷新后重试')
+    this.logger.log({ msg: '已提交脚本校验', generationId, reviewAttempt, jobId })
+    return reviewAttempt
   }
 
   /** 自动初审下发失败时保留已有脚本并通知首页，用户可以手动重试。 */
-  async submitQuietly(generationId: string): Promise<void> {
+  async submitQuietly(generationId: string, expectedAttempt: number): Promise<void> {
     try {
-      await this.submit(generationId)
+      const current = await this.generationRepository.findOne({ where: { id: generationId } })
+      if (
+        !current ||
+        current.attempt !== expectedAttempt ||
+        current.status !== VideoGenerationStatus.SCRIPTED
+      )
+        return
+      if (current.script && current.scriptReviewStatus) return
+      await this.submit(current)
     } catch (error) {
       this.logger.warn({
         msg: '提交脚本校验失败',
@@ -192,17 +199,31 @@ export class VideoScriptReviewService {
       return { id: generationId, skipped: true }
     }
 
-    await this.generationRepository.update(
-      { id: generationId, scriptReviewAttempt: reviewAttempt },
+    const started = await this.generationRepository.update(
+      {
+        id: generationId,
+        scriptReviewAttempt: reviewAttempt,
+        scriptReviewStatus: In(ACTIVE_REVIEWS),
+      },
       { scriptReviewStatus: BotReviewStatus.RUNNING, scriptReviewUpdatedAt: new Date() },
     )
+    if (!started.affected) return { id: generationId, skipped: true }
     const assets = data.production ? await this.referenceImages.loadForRender(generation) : null
+    if (assets) assertShotResources(generation.shots, assets.referenceIds)
     // 重试期间可能替换了参考图，视觉分析和审核都只能复用同一版素材的结果。
     const hash = assets && productionHash(generation, assets)
     const reviewKey = hash ? `${jobId}-${hash.slice(0, 32)}` : jobId
-    const material = buildScriptReviewMaterial({
+    const material = {
       ...(assets && {
-        assetEvidence: await this.reviewAssets.describe(generation, assets, reviewKey),
+        assetEvidence: await this.reviewAssets.describe(
+          generation,
+          assets,
+          reviewKey,
+          await this.referenceImages.loadNotes(generation.id),
+        ),
+        referenceIds: assets.referenceIds,
+        hasFirstFrame: !!assets.firstFrame,
+        hasSheet: !generation.productViewsConfirmedIds?.skipped,
         guideMode: generation.clipGuideMode,
         splitMode: generation.clipSplitMode,
         clipAudio: generation.clipAudio,
@@ -230,11 +251,10 @@ export class VideoScriptReviewService {
       creativeBasis: generation.creativeBasis,
       captionsEnabled: generation.captionsEnabled ?? true,
       trade: generation.tradeOptions ?? null,
-    })
-    const { scorecard, durationMs } = await this.reviewer.review({
+    }
+    const { scorecard, durationMs } = await reviewStoryboard(this.reviewer, material, {
       idempotencyKey: reviewKey,
       subject: ScorecardSubject.VIDEO_SCRIPT,
-      material,
       guidance: buildScriptReviewGuidance({
         trade: generation.tradeOptions,
         captionsEnabled: generation.captionsEnabled,
@@ -351,7 +371,11 @@ export class VideoScriptReviewService {
     const message = toErrorMessage(error)
     this.logger.error({ msg: '脚本校验失败', ...data, reason: message })
     const update = await this.generationRepository.update(
-      { id: data.generationId, scriptReviewAttempt: data.reviewAttempt },
+      {
+        id: data.generationId,
+        scriptReviewAttempt: data.reviewAttempt,
+        scriptReviewStatus: In(ACTIVE_REVIEWS),
+      },
       {
         scriptReviewStatus: BotReviewStatus.FAILED,
         scriptReviewError: message,

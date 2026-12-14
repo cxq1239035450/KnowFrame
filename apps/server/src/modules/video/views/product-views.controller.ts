@@ -1,6 +1,6 @@
 /**
  * @file 产品三视图设定图控制器
- * @description 生成任务下产品三视图设定图（一张图内画出正面、侧面、背面）的查询、生成 / 重新生成（异步，客户端轮询 running）、人工上传替换（multipart）、切换历史版本、人工确认与读取图片（签名跳转或流式返回）。只做参数接收与结果返回。
+ * @description 生成任务下产品三视图设定图（一张图内画出正面、侧面、背面）的查询、生成 / 重新生成（异步，客户端轮询 running）、人工上传替换（multipart）、切换历史版本、人工确认、存入素材库与读取图片（签名跳转或流式返回）。只做参数接收与结果返回。
  */
 import {
   Body,
@@ -27,14 +27,16 @@ import {
   ApiTags,
 } from '@nestjs/swagger'
 import type { Response } from 'express'
-import { type ProductViewSet, VIDEO_MAX_IMAGE_BYTES } from '@knowframe/shared'
+import { type ProductViewSet, type SaveAssetResult, VIDEO_MAX_IMAGE_BYTES } from '@knowframe/shared'
 import { IdParamDto } from '@dtos/id-param.dto'
 import {
+  ConfirmProductViewsRequestDto,
   GenerateProductViewsRequestDto,
   ProductViewItemParamDto,
   ProductViewSetDto,
   SelectProductViewRequestDto,
 } from '../dto/video-product-view.dto'
+import { SaveAssetResultDto, SaveToAssetLibraryRequestDto } from '../dto/video-reference.dto'
 import { MediaDeliveryService } from '../studio/media-delivery.service'
 import { ProductViewService, type UploadedViewImage } from './product-view.service'
 
@@ -67,12 +69,19 @@ export class ProductViewsController {
     return this.productViews.generate(params.id, body)
   }
 
-  @ApiOperation({ summary: '确认当前选用的设定图；确认后才能生成视频，没有设定图或生成中返回 409' })
+  @ApiOperation({
+    summary:
+      '确认当前选用的设定图（可附页面所见 viewId），或传入 skipped=true 确认无需三视图；图片已切换、缺失或生成中返回 409',
+  })
+  @ApiBody({ type: ConfirmProductViewsRequestDto, required: false })
   @ApiOkResponse({ type: ProductViewSetDto })
   @HttpCode(HttpStatus.OK)
   @Post('confirmation')
-  confirm(@Param() params: IdParamDto): Promise<ProductViewSet> {
-    return this.productViews.confirm(params.id)
+  confirm(
+    @Param() params: IdParamDto,
+    @Body() body: ConfirmProductViewsRequestDto,
+  ): Promise<ProductViewSet> {
+    return this.productViews.confirm(params.id, body)
   }
 
   @ApiOperation({
@@ -91,6 +100,20 @@ export class ProductViewsController {
       await this.productViews.getImage(params.id, params.viewId),
       rangeHeader,
     )
+  }
+
+  @ApiOperation({
+    summary:
+      '把一个设定图版本存入素材库（Agent 生成的版本标注为 AI 生成）；已有相同内容时返回已有素材且 created=false',
+  })
+  @ApiOkResponse({ type: SaveAssetResultDto })
+  @HttpCode(HttpStatus.OK)
+  @Post('items/:viewId/library')
+  saveToLibrary(
+    @Param() params: ProductViewItemParamDto,
+    @Body() body: SaveToAssetLibraryRequestDto,
+  ): Promise<SaveAssetResult> {
+    return this.productViews.saveToLibrary(params.id, params.viewId, body)
   }
 
   @ApiOperation({ summary: '上传图片替换设定图并立即选用；生成中返回 409' })

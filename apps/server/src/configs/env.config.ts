@@ -73,8 +73,39 @@ export const EnvSchema = z
     LLM_PROVIDER: z.enum(['mock', 'openai-compatible']).default('mock'),
     /** 爬虫：mock、直连 Firecrawl，或经 intel-crawler-hub 统一调度（搜索透传其 Firecrawl，正文由 hub 任务抓取） */
     CRAWLER_PROVIDER: z.enum(['mock', 'firecrawl', 'crawler-hub']).default('mock'),
-    TTS_PROVIDER: providerSchema,
-    VIDEO_GEN_PROVIDER: z.enum(['mock', 'comfyui']).default('mock'),
+    TTS_PROVIDER: z.enum(['mock', 'sapi']).default('mock'),
+    VIDEO_CLIP_WORKERS: z.coerce.number().int().min(1).max(8).default(1),
+    VIDEO_CLIP_MAX_NEW_SECONDS: z.coerce.number().int().min(0).max(40500).optional(),
+    VIDEO_WORKSPACE_MAX_NEW_SECONDS: z
+      .string()
+      .default('{}')
+      .transform((raw, ctx) => {
+        try {
+          return z.record(z.uuid(), z.int().min(0).max(40500)).parse(JSON.parse(raw) as unknown)
+        } catch {
+          ctx.addIssue({
+            code: 'custom',
+            message: '请按企业 UUID 配置单次新增生成秒数（JSON 对象）',
+          })
+          return z.NEVER
+        }
+      }),
+    VIDEO_COMPOSE_BATCH_SIZE: z.coerce.number().int().min(2).max(40).default(20),
+    VIDEO_GEN_PROVIDER: optionalString.pipe(z.enum(['comfyui', 'dashscope']).optional()),
+    DASHSCOPE_API_KEY: optionalString,
+    DASHSCOPE_VIDEO_ENDPOINT: optionalString.pipe(
+      z
+        .string()
+        .regex(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com$/)
+        .optional(),
+    ),
+    DASHSCOPE_VIDEO_RESOLUTION: z.enum(['480P', '720P', '1080P']).default('720P'),
+    DASHSCOPE_VIDEO_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
+    DASHSCOPE_MAX_VIDEO_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(200 * 1024 * 1024),
     COMFYUI_API_URL: optionalString.pipe(z.url().optional()),
     COMFYUI_VIDEO_RESOLUTION: z.enum(['480P', '720P', '1080P']).default('720P'),
     COMFYUI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
@@ -216,6 +247,10 @@ export const EnvSchema = z
     VIDEO_SCRIPT_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
     /** 视频工作室：Agent 生成产品三视图的最长等待时间（本机 agy 生成三张约 8 分钟） */
     PRODUCT_VIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(1_200_000),
+    /** 素材拓展：Agent 按脚本分析需要哪些画面参考图的最长等待时间 */
+    MATERIAL_PROPOSAL_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
+    /** 素材拓展：本机 Agent 生成一张画面参考图的最长等待时间（与三视图同一通道，每张约数分钟） */
+    MATERIAL_IMAGE_TIMEOUT_MS: z.coerce.number().int().positive().default(1_200_000),
     /** 是否开启脚本 bot 校验驱动的自动修订 */
     VIDEO_SCRIPT_AUTO_REVISE_ENABLED: z.stringbool().default(false),
     /** 脚本自动修订触发分数线（bot 结论非 pass 或总分低于此分时自动修订） */
@@ -224,7 +259,7 @@ export const EnvSchema = z
     VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS: z.coerce.number().int().min(0).max(10).default(2),
     /** 旧版整片渲染器（mock、ffmpeg、remotion），仅保留在 media/ 中，视频生成主链路已改用镜头合成器，不再读取 */
     VIDEO_RENDERER: z.enum(['mock', 'ffmpeg', 'remotion']).default('mock'),
-    /** ffmpeg / ffprobe 可执行文件：镜头合成（VIDEO_GEN_PROVIDER 非 mock）、关键帧抽取与配图补边使用 */
+    /** ffmpeg / ffprobe 可执行文件：镜头合成、关键帧抽取与配图补边使用 */
     FFMPEG_PATH: z.string().trim().min(1).default('ffmpeg'),
     FFPROBE_PATH: z.string().trim().min(1).default('ffprobe'),
     /** 镜头合成烧录字幕使用的字体文件，留空时自动查找系统中文字体 */
@@ -338,6 +373,18 @@ export const EnvSchema = z
           code: 'custom',
           path: ['OSS_PREFIX'],
           message: '对象前缀不能包含空段、路径跳转或控制字符',
+        })
+    }
+    if (env.VIDEO_GEN_PROVIDER === 'dashscope') {
+      for (const key of ['DASHSCOPE_API_KEY', 'DASHSCOPE_VIDEO_ENDPOINT'] as const) {
+        if (!env[key]?.trim())
+          ctx.addIssue({ code: 'custom', path: [key], message: '百炼视频直连需要配置此项' })
+      }
+      if (env.STORAGE_PROVIDER === 'mock')
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STORAGE_PROVIDER'],
+          message: '百炼视频需要持久化存储，请使用 local 或 oss',
         })
     }
     if (env.VIDEO_GEN_PROVIDER === 'comfyui') {

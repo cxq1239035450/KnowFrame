@@ -1,6 +1,6 @@
 /**
  * @file Agent 能力接口
- * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答、企业画像生成、产品三视图设定图生成等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
+ * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答、企业画像生成、产品三视图设定图生成、素材拓展（按分镜建议画面参考图并生成图片）等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
  */
 import type { IntelSourceType, KnowledgeAssessmentRecommendation } from '@knowframe/shared'
 import type { EngineInfo, ImageAsset } from '../integration.types'
@@ -8,6 +8,8 @@ import type { EngineInfo, ImageAsset } from '../integration.types'
 export const AGENT_PORT = Symbol('AGENT_PORT')
 
 export interface DraftVideoScriptInput {
+  /** 展开单章时使用相对时间轴。 */
+  chapterDurationSec?: number
   /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
   idempotencyKey: string
   prompt: string
@@ -153,6 +155,70 @@ export interface GenerateProductViewsResult {
   durationMs: number
 }
 
+/** 交给 Agent 分析素材需求的一段分镜 */
+export interface MaterialNeedShot {
+  /** 镜头序号，从 0 开始 */
+  index: number
+  visual: string
+  caption: string
+  /** 已绑定的分镜资源名称 */
+  resourceNames: string[]
+  /** 标注为需实拍：不能为它建议 AI 图 */
+  liveFootage: boolean
+  /** 含[待补充：…]占位：缺的是事实，AI 图不能补 */
+  missingFacts: boolean
+}
+
+export interface ProposeMaterialNeedsInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  /** 产品说明（标题、用户文案与 Agent 对参考图片的描述） */
+  productDescription: string
+  /** 外贸预设建议准备的素材说明；没有预设时为空 */
+  presetMaterials?: string
+  shots: MaterialNeedShot[]
+  /** 任务中已有的参考图名称，建议的名称不能与之重复 */
+  existingReferenceNames: string[]
+  /** 最多建议的条数 */
+  maxItems: number
+  /** 用户补充说明 */
+  note?: string
+  timeoutMs: number
+}
+
+/** Agent 建议的一项素材需求，已按长度与格式校验，业务规则（镜头范围、实拍标记）由调用方再次校验 */
+export interface ProposedMaterialNeed {
+  shotIndexes: number[]
+  purpose: string
+  prompt: string
+  name: string
+}
+
+export interface ProposeMaterialNeedsResult {
+  items: ProposedMaterialNeed[]
+  engine: string
+  durationMs: number
+}
+
+export interface GenerateMaterialImageInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  prompt: string
+  /** 生成任务的画幅，如 9:16 */
+  aspectRatio: string
+  /** 保持产品外观一致的参考图（已确认的三视图设定图、用户产品照片） */
+  references: { label: string; kind: 'product' | 'sheet'; image: ImageAsset }[]
+  /** 继续优化：在这张图（当前采用的版本）上按修改说明调整，其余保持不变；首次生成时不传 */
+  refine?: { baseImage: ImageAsset; instruction: string }
+  timeoutMs: number
+}
+
+export interface GenerateMaterialImageResult {
+  image: ImageAsset
+  engine: string
+  durationMs: number
+}
+
 export interface AgentPort {
   /** 当前使用的 Agent 服务 */
   readonly engine: EngineInfo
@@ -180,4 +246,8 @@ export interface AgentPort {
   profileEnterprise(input: StructuredTaskInput): Promise<StructuredOutputResult>
   /** 依据产品图片与说明生成一张白底三视图设定图（正面、侧面、背面画在同一张图上） */
   generateProductViews(input: GenerateProductViewsInput): Promise<GenerateProductViewsResult>
+  /** 依据分镜与产品说明建议需要补充的画面参考图（不为需实拍分镜建议，不用 AI 图补充事实），与写脚本使用同一执行引擎 */
+  proposeMaterialNeeds(input: ProposeMaterialNeedsInput): Promise<ProposeMaterialNeedsResult>
+  /** 按提示词生成一张画面参考图（带 refine 时在给定的图上按修改说明调整），与三视图使用同一执行引擎 */
+  generateMaterialImage(input: GenerateMaterialImageInput): Promise<GenerateMaterialImageResult>
 }

@@ -78,7 +78,7 @@ function generationPhase(row: GenerationTaskRow): {
     case VideoGenerationStatus.SCRIPTED:
       return isReviewActive(row.scriptReviewStatus)
         ? { kind: script, state: TaskActivityState.RUNNING, status: 'Bot 校验脚本中' }
-        : { kind: script, state: TaskActivityState.SUCCEEDED, status: '脚本已完成，可以渲染' }
+        : { kind: script, state: TaskActivityState.SUCCEEDED, status: '脚本已完成，可继续制作镜头' }
     case VideoGenerationStatus.CLIPS_READY:
       return { kind: render, state: TaskActivityState.SUCCEEDED, status: '镜头已就绪，可以剪辑' }
     case VideoGenerationStatus.COMPOSING:

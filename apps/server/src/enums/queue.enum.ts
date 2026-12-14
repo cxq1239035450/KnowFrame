@@ -18,6 +18,10 @@ export const QueueName = {
   VIDEO_PUBLISH: 'video-publish',
   /** 产品三视图：本机 Agent 生图耗时长，单并发执行 */
   VIDEO_PRODUCT_VIEWS: 'video-product-views',
+  /** 素材拓展：Agent 按脚本分析需要的画面参考图 */
+  VIDEO_MATERIAL_PROPOSALS: 'video-material-proposals',
+  /** 素材拓展：本机 Agent 逐张生成画面参考图与继续优化的新版本，耗时长，单并发执行 */
+  VIDEO_MATERIAL_IMAGES: 'video-material-images',
   /** 首页助手：Agent 回答对话消息 */
   ASSISTANT: 'assistant',
   /** 企业画像：Agent 阅读企业官网生成画像 */
@@ -42,6 +46,12 @@ export const JobName = {
   STUDIO_RENDER: 'studio-render',
   /** Agent 生成产品三视图 */
   PRODUCT_VIEWS_GENERATE: 'product-views-generate',
+  /** Agent 按脚本分析素材拓展需求 */
+  MATERIAL_NEEDS_PROPOSE: 'material-needs-propose',
+  /** Agent 为一项素材拓展需求生成图片 */
+  MATERIAL_IMAGE_GENERATE: 'material-image-generate',
+  /** Agent 在当前采用的素材图上按修改说明生成一个新版本 */
+  MATERIAL_IMAGE_REFINE: 'material-image-refine',
   /** bot 校验视频脚本 */
   STUDIO_SCRIPT_REVIEW: 'studio-script-review',
   ANALYSIS_RUN: 'analysis-run',

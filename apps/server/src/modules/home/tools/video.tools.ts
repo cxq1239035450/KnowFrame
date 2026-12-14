@@ -1,12 +1,13 @@
 /**
  * @file 首页对话工具：视频生成与发布
- * @description 提供生成任务与发布数据查询、异步创建和改写脚本，以及修改文案、渲染和发布的待确认操作。仅当前版本已完成生成前审核时可登记渲染确认单。
+ * @description 提供生成任务与发布数据查询、异步创建和改写脚本，以及修改文案、渲染和发布的待确认操作。分镜资源只返回名称和类别，仅当前版本已完成生成前审核时可登记渲染确认单。
  */
 import {
   AssistantToolName,
   auditScorecard,
   CreateVideoGenerationRequestSchema,
   CreateVideoPublicationsRequestSchema,
+  findVideoProductionGuardIssue,
   SCORECARD_VERDICT_LABELS,
   ScorecardVerdict,
   UpdateVideoPublishCopyRequestSchema,
@@ -146,7 +147,15 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
           result: {
             ...generationBrief(generation),
             reviewIssues: generation.scriptReview.scorecard?.issues,
-            shots: generation.shots,
+            shots: generation.shots.map(({ startSec, endSec, visual, caption, resources }) => ({
+              startSec,
+              endSec,
+              visual,
+              caption,
+              ...(resources?.length && {
+                resources: resources.map(({ name, kind }) => ({ name, kind })),
+              }),
+            })),
           },
           summary: `视频生成任务${generationLabel(generation)}状态 ${generation.status}`,
           targetRefId: generation.id,
@@ -237,6 +246,12 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
         if (generation.productionReviewCurrent !== true) {
           throw BusinessException.invalidState(PRODUCTION_REVIEW_GUIDE)
         }
+        const guardIssue = findVideoProductionGuardIssue({
+          script: generation.script,
+          publishCopy: generation.publishCopy,
+          shots: generation.shots,
+        })
+        if (guardIssue) throw BusinessException.invalidState(guardIssue)
         return {
           title: `渲染成片${generationLabel(generation)}`,
           warning: renderWarning(generation),

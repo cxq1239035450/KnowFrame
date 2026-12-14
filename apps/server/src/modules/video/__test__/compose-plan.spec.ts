@@ -1,6 +1,6 @@
 /**
  * @file 镜头合成计划测试
- * @description 验证逐镜头与整段两种合成的滤镜图（统一缩放留边到画幅固定尺寸、末帧补齐后按帧裁切、拼接）、声音开关（开启时取有声素材音轨、无声素材用等长静音补齐，关闭时输出整段静音音轨且不读取任何素材音轨）、字幕 drawtext 烧录与无字幕时不需要字体、关闭字幕烧录时不绘制字幕且不需要字体、素材数量与顺序校验，以及输出参数；不执行命令。
+ * @description 验证逐镜头、智能合并与整段素材的拼接和裁切、原声与静音、独立字幕烧录、素材范围校验及输出参数。不执行命令。
  */
 import { WHOLE_VIDEO_SHOT_INDEX, type VideoShot } from '@knowframe/shared'
 import { buildComposePlan, type ComposePlanInput, needsCaptionFont } from '../compose/compose-plan'
@@ -30,6 +30,13 @@ function graphOf(input: ComposePlanInput): string {
 }
 
 describe('buildComposePlan 逐镜头', () => {
+  it('字幕位置仅改变合成滤镜', () => {
+    expect(graphOf({ ...base, captionPosition: 'left' })).toContain('x=w*0.07:y=h*0.93-text_h')
+    expect(graphOf({ ...base, captionPosition: 'bottom' })).toContain(
+      'x=(w-text_w)/2:y=h*0.93-text_h',
+    )
+    expect(graphOf({ ...base, captionPosition: 'top' })).toContain('y=h*0.08')
+  })
   it('每段缩放留边到 720x1280，末帧补齐后按帧裁到镜头时长再拼接', () => {
     const plan = buildComposePlan(base)
     expect(plan).toMatchObject({ width: 720, height: 1280 })
@@ -119,6 +126,46 @@ describe('buildComposePlan 逐镜头', () => {
       expect.arrayContaining(['-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-c:a', 'aac']),
     )
     expect(args.slice(-5)).toEqual(['-t', '3', '-movflags', '+faststart', 'out.mp4'])
+  })
+})
+
+describe('buildComposePlan 智能合并', () => {
+  const grouped: ComposePlanInput = {
+    ...base,
+    shots: [
+      { ...shots[0]!, endSec: 0.6 },
+      { ...shots[0]!, startSec: 0.6, caption: '第二镜头' },
+      { ...shots[1]!, startNewGroup: true, caption: '第三镜头' },
+    ],
+    clips: [
+      { ...base.clips[0]!, shotEndIndex: 1 },
+      { ...base.clips[1]!, shotIndex: 2 },
+    ],
+  }
+
+  it('同组只裁切一次声画，组内字幕按原分镜切换', () => {
+    const graph = graphOf(grouped)
+    expect(graph.match(/trim=end_frame=/g)).toHaveLength(2)
+    expect(graph).toContain('trim=end_frame=39,setpts=PTS-STARTPTS[v0]')
+    expect(graph).toContain('trim=end_frame=51,setpts=PTS-STARTPTS[v1]')
+    expect(graph).toContain('[0:a]aresample=44100')
+    expect(graph).toContain('apad,atrim=duration=1.3,asetpts=PTS-STARTPTS[a0]')
+    expect(graph).toContain('anullsrc=r=44100:cl=stereo,atrim=duration=1.7')
+    expect(graph).toContain('[v0][a0][v1][a1]concat=n=2:v=1:a=1')
+    expect(graph).toContain('gte(t\\,0.6)*lt(t\\,1.3)')
+    expect(buildComposePlan(grouped).textFiles.map(file => file.content)).toEqual([
+      '第一镜头',
+      '第二镜头',
+      '第三镜头',
+    ])
+  })
+
+  it('拒绝重叠、越界、缺镜和错误的单镜范围', () => {
+    for (const shotEndIndex of [undefined, 0, 2, 3]) {
+      const clips = [{ ...grouped.clips[0]!, shotEndIndex }, grouped.clips[1]!]
+      expect(() => buildComposePlan({ ...grouped, clips })).toThrow('范围')
+    }
+    expect(() => buildComposePlan({ ...grouped, clips: grouped.clips.slice(0, 1) })).toThrow('数量')
   })
 })
 

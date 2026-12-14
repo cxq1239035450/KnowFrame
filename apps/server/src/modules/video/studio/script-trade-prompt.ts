@@ -12,6 +12,8 @@ import {
   type OutputLanguageProfile,
   VIDEO_CAMERA_MOTIONS,
   VIDEO_CONTENT_DIRECTIONS,
+  VIDEO_LIVE_FOOTAGE_MARK,
+  VIDEO_MISSING_MARK,
   VIDEO_PACES,
   VIDEO_PRIMARY_FORMATS,
   VIDEO_TONES,
@@ -22,9 +24,9 @@ import {
 } from '@knowframe/shared'
 
 /** 需要真实实拍素材的分段在 shots[].visual 中的标注 */
-export const LIVE_FOOTAGE_MARK = '【需实拍素材】'
+export const LIVE_FOOTAGE_MARK = VIDEO_LIVE_FOOTAGE_MARK
 /** 素材或资料缺失时脚本中的占位写法前缀 */
-export const MISSING_MARK = '[待补充：'
+export const MISSING_MARK = VIDEO_MISSING_MARK
 
 export function requireTradePreset(id: string): VideoTradePreset {
   const preset = findVideoTradePreset(id)

@@ -1,6 +1,6 @@
 /**
  * @file 产品三视图设定图任务与纯函数
- * @description 定义 video-product-views 队列的任务数据、确定性 jobId 与图片存储 key，以及设定图是否已确认、产品说明拼接与从存储读取图片的工具；确认以“确认时选用的设定图 id 与当前选用一致”为准，旧版按视角分开的三张图的确认不再有效。
+ * @description 定义 video-product-views 队列的任务数据、确定性 jobId 与图片存储 key，以及设定图是否已确认（含明确跳过无主产品三视图）、产品说明拼接与从存储读取图片的工具；确认以“确认时选用的设定图 id 与当前选用一致，或明确确认跳过”为准，旧版按视角分开的三张图的确认不再有效。
  */
 import type { WorkspaceJobData } from '@common/workspace/workspace-job'
 import type { ImageAsset } from '@integrations/integration.types'
@@ -34,11 +34,13 @@ export function productViewStorageKey(generationId: string, itemId: string, ext:
   return `video-studio/generations/${generationId}/views/${itemId}.${ext}`
 }
 
-/** 已选用设定图，且与确认时的选用一致 */
+/** 已选用设定图且与确认时一致，或已明确确认跳过三视图 */
 export function isProductViewsConfirmed(
   current: ProductViewIds | null | undefined,
   confirmed: ProductViewIds | null | undefined,
 ): boolean {
+  if (current?.skipped && confirmed?.skipped) return true
+  if (current?.skipped || confirmed?.skipped) return false
   return Boolean(current?.sheet) && current?.sheet === confirmed?.sheet
 }
 

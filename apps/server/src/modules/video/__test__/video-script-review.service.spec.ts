@@ -102,7 +102,10 @@ describe('VideoScriptReviewService', () => {
       }),
       studioQueue as never,
       events,
-      { loadForRender: jest.fn(async () => ({ references: [] })) } as never,
+      {
+        loadForRender: jest.fn(async () => ({ references: [] })),
+        loadNotes: jest.fn(async () => new Map()),
+      } as never,
       { describe: describeAssets } as never,
     )
     processor = new VideoReviewProcessor(service, {} as never)
@@ -135,6 +138,53 @@ describe('VideoScriptReviewService', () => {
     expect(saved?.scriptReviewUpdatedAt).toBeInstanceOf(Date)
     expect(describeAssets).not.toHaveBeenCalled()
     expect(saved?.scriptReviewScorecard).not.toHaveProperty('productionHash')
+  })
+
+  it('长片三批覆盖所有镜号，再按原维度做全片审核', async () => {
+    const review = jest.spyOn(reviewer, 'review')
+    const row = generations.seed(
+      scripted({
+        durationSec: 120,
+        shots: Array.from({ length: 24 }, (_, i) => ({
+          startSec: i * 5,
+          endSec: i * 5 + 5,
+          caption: '',
+          visual: '画面',
+        })),
+      }),
+    )
+    await processor.process(reviewJob({ generationId: row.id, reviewAttempt: 1 }))
+    expect(review).toHaveBeenCalledTimes(4)
+    const materials = review.mock.calls.map(([request]) => request.material)
+    expect(materials[1]).toContain('[S9] 40–45s')
+    expect(materials[1]).not.toContain('[S8]')
+    expect(materials[2]).toContain('[S24]')
+    expect(materials[3]).toContain('S17–S24')
+    expect(generations.rows.get(row.id)?.scriptReviewStatus).toBe(BotReviewStatus.COMPLETED)
+  })
+
+  it('第二批失败时禁止部分通过，重试复用同一批次键', async () => {
+    const call = reviewer.review.bind(reviewer)
+    const review = jest
+      .spyOn(reviewer, 'review')
+      .mockImplementationOnce(call)
+      .mockRejectedValueOnce(new Error('批次失败'))
+    const row = generations.seed(
+      scripted({
+        shots: Array.from({ length: 9 }, (_, i) => ({
+          startSec: i,
+          endSec: i + 1,
+          caption: '',
+          visual: 'v',
+        })),
+      }),
+    )
+    const data = { generationId: row.id, reviewAttempt: 1 }
+    await expect(processor.process(reviewJob(data))).rejects.toThrow('批次失败')
+    expect(generations.rows.get(row.id)?.scriptReviewStatus).toBe(BotReviewStatus.RUNNING)
+    await processor.process(reviewJob(data, { attemptsMade: 1 }))
+    expect(review.mock.calls[1]![0].idempotencyKey).toBe(review.mock.calls[3]![0].idempotencyKey)
+    expect(generations.rows.get(row.id)?.scriptReviewStatus).toBe(BotReviewStatus.COMPLETED)
   })
 
   it('校验次数已变化或校验已结束时跳过过期任务', async () => {
@@ -202,9 +252,26 @@ describe('VideoScriptReviewService', () => {
     expect(settled).toEqual([])
   })
 
+  it('初审自动投递不能覆盖更新的脚本或已开始的生成前审核', async () => {
+    const row = generations.seed(scripted({ attempt: 2, scriptReviewStatus: null }))
+    await service.submitQuietly(row.id, 1)
+    expect(row.scriptReviewStatus).toBeNull()
+    row.scriptReviewStatus = BotReviewStatus.RUNNING
+    await service.submitQuietly(row.id, 2)
+    expect(row.scriptReviewStatus).toBe(BotReviewStatus.RUNNING)
+    expect(row.scriptReviewAttempt).toBe(1)
+  })
+
+  it('校验已完成时，延迟到达的失败回调不降级结果', async () => {
+    const row = generations.seed(scripted({ scriptReviewStatus: BotReviewStatus.COMPLETED }))
+    await service.markFailed({ generationId: row.id, reviewAttempt: 1 }, new Error('late'))
+    expect(row.scriptReviewStatus).toBe(BotReviewStatus.COMPLETED)
+    expect(settled).toEqual([])
+  })
+
   it('提交校验失败时脚本视为已落定', async () => {
     const row = generations.seed(scripted({ script: null }))
-    await service.submitQuietly(row.id)
+    await service.submitQuietly(row.id, row.attempt)
     expect(settled).toEqual([{ generationId: row.id, error: null }])
   })
 
@@ -247,6 +314,7 @@ describe('VideoScriptReviewService', () => {
         expect.objectContaining({ id: row.id }),
         { references: [] },
         reviewKey,
+        new Map(),
       )
       expect(review.mock.calls[0]![0].idempotencyKey).toBe(reviewKey)
       const material = review.mock.calls[0]![0].material

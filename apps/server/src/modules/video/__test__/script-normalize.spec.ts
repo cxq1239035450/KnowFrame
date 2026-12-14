@@ -1,6 +1,6 @@
 /**
  * @file 脚本规范化测试
- * @description 验证文本截断、分段时间轴整理（首尾相接、覆盖整条时长、上限与兜底、保留镜头视角），脚本草稿（含发布文案、Hashtag、创作依据）、脚本修改与发布文案修改的校验，以及修改是否改动了当前脚本的判断。
+ * @description 验证时间轴、草稿及发布文案校验和变更识别。仅人工提交可保留分镜图片资源、手动拆段和原文排版。
  */
 import {
   VIDEO_MAX_CAPTION,
@@ -53,7 +53,7 @@ describe('normalizeShots', () => {
     ])
   })
 
-  it('丢弃非法分段（非对象、时间非数字、空内容、零时长），并限制段数', () => {
+  it('丢弃非法分段（非对象、时间非数字、空内容、零时长），并保留所有有效镜头', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
       startSec: i,
       endSec: i + 1,
@@ -64,7 +64,17 @@ describe('normalizeShots', () => {
       ['x', { startSec: 'a', endSec: 1, visual: 'v', caption: '' }, ...many],
       20,
     )
-    expect(shots).toHaveLength(VIDEO_MAX_SHOTS)
+    expect(shots).toHaveLength(12)
+    expect(() =>
+      normalizeShots(
+        Array.from({ length: VIDEO_MAX_SHOTS + 1 }, (_, i) => ({
+          startSec: i,
+          endSec: i + 1,
+          visual: 'x',
+        })),
+        VIDEO_MAX_SHOTS + 1,
+      ),
+    ).toThrow('资源上限')
     expect(shots.at(-1)?.endSec).toBe(20)
     expect(normalizeShots([{ startSec: 1, endSec: 1, visual: 'v', caption: 'c' }], 5)).toEqual([
       { startSec: 0, endSec: 5, visual: '', caption: '' },
@@ -178,6 +188,33 @@ describe('normalizePublishCopyEdits', () => {
 })
 
 describe('normalizeScriptEdits', () => {
+  it('人工编辑保留段落、缩进和资源，按时间排序时绑定随镜头移动，模型不能自行指定资源', () => {
+    const resources = [
+      {
+        name: '水杯',
+        kind: 'prop' as const,
+        imageId: '11111111-1111-4111-8111-111111111111',
+        fileName: '杯.png',
+      },
+    ]
+    const shots = [
+      {
+        startSec: 2,
+        endSec: 4,
+        visual: '水杯\r\n\r\n  特写\n',
+        resources,
+        startNewGroup: true,
+        caption: '',
+      },
+      { startSec: 0, endSec: 2, visual: '全景', caption: '' },
+    ]
+    const edited = normalizeScriptEdits({ shots }, 4).shots!
+    expect(edited[0]).not.toHaveProperty('resources')
+    expect(edited[1]).toMatchObject({ visual: '水杯\n\n  特写\n', resources, startNewGroup: true })
+    const generated = normalizeScriptDraft({ shots, script: '文案', videoPrompt: '写实' }, 4)
+    expect(generated.shots[1]).not.toHaveProperty('resources')
+    expect(generated.shots[1]).not.toHaveProperty('startNewGroup')
+  })
   it('只返回提交了的字段，分段按时长整理并以新标题兜底', () => {
     expect(normalizeScriptEdits({ title: '新标题', shots: [] }, 5)).toEqual({
       title: '新标题',
@@ -216,6 +253,9 @@ describe('hasScriptChanges', () => {
     expect(hasScriptChanges({ title: '新标题' }, current)).toBe(true)
     expect(hasScriptChanges({ videoPrompt: 'new' }, current)).toBe(true)
     expect(hasScriptChanges({ negativePrompt: 'blurry' }, current)).toBe(true)
+    expect(
+      hasScriptChanges({ shots: [{ ...current.shots[0]!, startNewGroup: true }] }, current),
+    ).toBe(true)
     expect(
       hasScriptChanges(
         { shots: [{ startSec: 0, endSec: 5, visual: 'v2', caption: 'c' }] },

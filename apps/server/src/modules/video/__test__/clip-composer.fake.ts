@@ -1,11 +1,12 @@
 /**
  * @file 模拟镜头合成器
- * @description VIDEO_GEN_PROVIDER=mock 时使用（mock 生成的镜头本身就是不可播放的占位字节）：不调用任何本地命令，按素材、字幕、时长、声音开关与字幕烧录开关生成确定性的占位字节，用于本地开发与离线测试。
+ * @description 仅在离线测试中返回确定性占位字节，不参与运行时注册。
  */
+import { buffer } from 'stream/consumers'
 import { createHash } from 'crypto'
 import type { EngineInfo } from '@integrations/integration.types'
-import type { ClipComposeInput, ClipComposeResult, ClipComposer } from './clip-composer'
-import { composeDimensions } from './compose-plan'
+import type { ClipComposeInput, ClipComposeResult, ClipComposer } from '../compose/clip-composer'
+import { composeDimensions } from '../compose/compose-plan'
 
 export class MockClipComposer implements ClipComposer {
   readonly engine: EngineInfo = { id: 'mock', label: '本地模拟镜头合成（占位数据，不可播放）' }
@@ -14,7 +15,9 @@ export class MockClipComposer implements ClipComposer {
     const { width, height } = composeDimensions(input.aspectRatio)
     const hash = createHash('sha256')
     for (const clip of input.clips) {
-      hash.update(`${clip.shotIndex}:${clip.hasAudio}:`).update(clip.video)
+      hash
+        .update(`${clip.shotIndex}:${clip.hasAudio}:`)
+        .update(typeof clip.video === 'function' ? await buffer(await clip.video()) : clip.video)
     }
     hash.update(
       JSON.stringify([
@@ -24,6 +27,9 @@ export class MockClipComposer implements ClipComposer {
         input.aspectRatio,
         input.audio,
         input.burnCaptions,
+        ...(input.finish || input.captionPosition
+          ? [input.finish ?? null, input.captionPosition ?? null]
+          : []),
       ]),
     )
     return {

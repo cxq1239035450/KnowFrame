@@ -2,6 +2,8 @@
 
 所有外部能力都以“接口（port）+ 适配器（adapter）”的形式接入。业务模块只依赖接口，具体用哪个服务由配置决定，可以随时替换或后续再接。规则详见 `AGENTS.md` 第 5 节。
 
+本地自动配音可在 Windows 设置 `TTS_PROVIDER=sapi` 并安装任务输出语言对应的系统语音（如 `zh-CN`、`en-US`）。通过 PowerShell 非交互调用 System.Speech，按任务输出语言精确或前缀匹配已安装语音包，固定命令只从标准输入接收文本，不执行字幕中的指令。每批最多 12 句，超时 90 秒，返回 22050 Hz 单声道 PCM。默认 mock 不提供定时配音。API 与 worker 使用同一配置。
+
 ## 能力清单
 
 | 能力     | 目录              | 注入 token            | 使用方                                    | 用途                                                                                                                                                                        | 当前适配器                                         | 后续可接入             |
@@ -10,8 +12,8 @@
 | bot 校验 | `reviewer/`       | `REVIEWER_PORT`       | intel、video                              | 校验采集结果、视频分析与视频脚本，生成结构化评分表                                                                                                                          | mock、rakazo                                       | 其他 bot 平台          |
 | 大模型   | `llm/`            | `LLM_PORT`            | knowledge、home                           | 向量化（入库与检索）；首页助手 `ASSISTANT_DRIVER=llm` 时的原生工具调用对话 `chatWithTools`；`generateText` 当前没有调用方。接入真实向量模型见 `modules/knowledge/README.md` | mock、openai-compatible                            | 各类大模型 API         |
 | 采集     | `crawler/`        | `CRAWLER_PORT`        | intel                                     | 网页与平台内容采集                                                                                                                                                          | mock、firecrawl、crawler-hub                       | 其他爬虫服务、平台 API |
-| 配音     | `tts/`            | `TTS_PORT`            | 无（当前没有调用方，保留）                | 文本转语音                                                                                                                                                                  | mock                                               | TTS 服务               |
-| 视频生成 | `video-gen/`      | `VIDEO_GEN_PORT`      | video                                     | 镜头生成                                                                                                                                                                    | mock、comfyui                                               | 视频生成模型           |
+| 配音     | `tts/`            | `TTS_PORT`            | video（剪辑合成）                | 文本转语音                                                                                                                                                                  | mock、sapi                                         | TTS 服务               |
+| 视频生成 | `video-gen/`      | `VIDEO_GEN_PORT`      | video                                     | 镜头生成                                                                                                                                                                    | dashscope、comfyui                                               | 视频生成模型           |
 | 存储     | `storage/`        | `STORAGE_PORT`        | video                                     | 媒体与附件存储                                                                                                                                                              | mock（进程内存）、local（本地磁盘）、oss（阿里云私有对象）                | MinIO / S3             |
 | Wiki     | `wiki/`           | `WIKI_PORT`           | knowledge                                 | 归档作品发布为 Wiki 页面（当前没有调用方，保留；页面读取接口也暂无调用方）                                                                                                  | mock、wikijs                                       | 其他 Wiki 系统         |
 | 发布     | `publisher/`      | `PUBLISHER_PORT`      | video                                     | 成片发布到社媒平台（幂等键为队列 jobId）、读取已发布视频的累计数据                                                                                                          | mock（模拟上传耗时、确定性失败与随时间增长的数据） | 各平台开放 API         |
@@ -35,7 +37,8 @@
   | 视频分析 `video-analysis`             | `MASTRA_VIDEO_ANALYSIS_ENGINE`     | `mode: 'plan'`、`outputFormat: 'json'` + 调用方给出的 JSON Schema；关键帧写为 `frame-01.<ext>`…，按时间顺序在提示词中列出；返回未经业务校验的对象                                                                                                                                                                                                                                                                                                                                                                                                              |
   | 首页助手 `assistant-chat`             | `MASTRA_ASSISTANT_ENGINE`          | `answerAssistant`（首页助手多步工具循环中的一步，幂等键 `<jobId>-step-<步数>`）：`mode: 'plan'`（只读）、不联网、`outputFormat: 'json'` + 调用方给出的 JSON Schema（`{ reply, toolCalls: [{ name, arguments }], actions }`，可调用的工具名在 `toolCalls.items.properties.name.enum` 中，`maxItems: 0` 表示本步不能再调用工具）；Agent 只给出要调用的工具，由后端执行并把结果写入下一步提示词；返回未经业务校验的对象，由首页模块规范化。mock 按问题关键词确定性地选择工具（与 llm mock 共用 `mock-tool-planner.ts`），工具用完后返回确定性的回答与一个跳转建议 |
   | 企业画像 `enterprise-profile`         | `MASTRA_ENTERPRISE_PROFILE_ENGINE` | `profileEnterprise`：`mode: 'plan'`（只读）、`webSearch: true`（阅读企业官网的产品与应用页面）、`outputFormat: 'json'` + 调用方给出的 JSON Schema；返回未经业务校验的对象，由企业画像模块规范化（依据只保留官网同域链接）。mock 从提示词的“官网：”一行取官网，返回确定性的阀门企业画像（置信度 low）                                                                                                                                                                                                                                                           |
-  | 产品三视图 `product-views`          | `MASTRA_PRODUCT_VIEW_ENGINE`       | `generateProductViews`：`mode: 'accept-edits'`、`cwd` 为本次调用的临时工作目录，提示词给出产品说明（标题、用户文案、参考图片描述）并要求生成一张“三视图设定图”（同一张横向画布上从左到右画出正面、侧面、背面），可附用户产品照片与当前设定图（有修改意见时在其基础上调整），并要求把图片另存为工作目录中的 `sheet.png`；`outputFormat: 'json'` + `{ image: string | null }`（生成图片的本机路径）。agy 生图会写到自己的会话目录（`~/.gemini/antigravity-cli/brain/`），适配器先读工作目录中的另存副本与回复的路径，只读取 realpath 位于本次工作目录或 agy 信封中 `conversation_id` 对应的真实会话子目录内、不超过 20 MB、文件头为 PNG/JPEG/WebP 的图片。拒绝共享根目录、其他会话及跨会话链接。codex 和缺少有效会话编号的 agy 只能使用本次工作目录；agy 最终回复不是 JSON（常见于反复重画后只回复进度说明）时，按信封中的 `conversation_id` 到该会话目录顶层取修改时间最新的图片补回，都没有时才报错。超时 `PRODUCT_VIEW_TIMEOUT_MS`（默认 1200000）。mock 返回一张确定性的纯色 PNG（颜色由产品说明与修改意见的哈希决定） |
+  | 产品三视图 `product-views`          | `MASTRA_PRODUCT_VIEW_ENGINE`       | `generateProductViews`：`mode: 'accept-edits'`、`cwd` 为本次调用的临时工作目录，提示词给出产品说明（标题、用户文案、参考图片描述）并要求生成一张“三视图设定图”（同一张横向画布上从左到右画出正面、侧面、背面），可附用户产品照片与当前设定图（有修改意见时在其基础上调整）。agy 只使用图片查看与生成工具，直接返回生图工具给出的原始路径，不执行终端命令或复制文件。codex 仍可另存 `sheet.png`；`outputFormat: 'json'` + `{ image: string | null }`（生成图片的本机路径）。agy 生图会写到自己的会话目录（`~/.gemini/antigravity-cli/brain/`），适配器先读工作目录中的另存副本与回复的路径，只读取 realpath 位于本次工作目录或 agy 信封中 `conversation_id` 对应的真实会话子目录内、不超过 20 MB、文件头为 PNG/JPEG/WebP 的图片。拒绝共享根目录、其他会话及跨会话链接。codex 和缺少有效会话编号的 agy 只能使用本次工作目录；agy 最终回复不是 JSON（常见于反复重画后只回复进度说明）时，只在该会话目录顶层和 `artifacts` 取最新的有效成图。首次未找到时再等 100、300 毫秒各检查一次，不额外调用模型。排除 `product.*`、`previous-sheet.*`、`base-image.*`、用户上传、系统目录与目录联接。终端命令受阻且无图时提示重新生成或上传。超时 `PRODUCT_VIEW_TIMEOUT_MS`（默认 1200000）。mock 返回一张确定性的纯色 PNG（颜色由产品说明与修改意见的哈希决定）。素材拓展的 `generateMaterialImage` 共用同一引擎与成图读取逻辑：提示词给出画面描述、画幅与参考图（已确认的设定图、产品照片），要求不画文字、Logo、证书与数据，超时 `MATERIAL_IMAGE_TIMEOUT_MS`（默认 1200000）；继续优化时传入 `refine: { baseImage, instruction }`，当前版本写成工作目录中的 `base-image.<ext>` 排在参考图最前，提示词改为“在当前版本上按修改要求调整，未提到的构图、主体、视角、光线与色调保持不变”，仍禁止文字与 Logo；mock 按画幅返回确定性的纯色 PNG（继续优化时颜色再随基础图哈希与修改说明变化） |
+  | 素材需求分析（沿用 `video-script`） | `MASTRA_VIDEO_SCRIPT_ENGINE`       | `proposeMaterialNeeds`：与写脚本同一引擎，只读、不联网、`outputFormat: 'json'` + `{ items: [{ shotIndexes, purpose, prompt, name }] }`（`maxItems` 由调用方给出）；提示词标出需实拍与含 `[待补充：…]` 的镜头，要求不为它们建议 AI 图；结果按共享 schema 逐条校验，不合格条目丢弃，业务规则由视频模块再次校验。超时 `MATERIAL_PROPOSAL_TIMEOUT_MS`（默认 600000）。mock 为前 3 个非需实拍、无待补充占位的镜头各建议一张，名称避开已有参考图 |
 
 | 入库评估 `knowledge-assess` | `MASTRA_KNOWLEDGE_ASSESS_ENGINE` | `mode: 'plan'`、`outputFormat: 'json'` + `{ recommendation: accept                                                                                                                                                                                                                                                         | reject, score: 0–100 整数, reasons: 1–10 条, suggestedTitle: string | null }`，Zod 校验（空标题视为 null） |
 
@@ -44,7 +47,7 @@
 - 图片（参考图片、关键帧）写入 `<系统临时目录>/knowframe-agent/<幂等键>/`，路径附在提示词中，调用结束后删除。agy 通过 `addDirs` 授权读取该目录；codex 额外通过 `images` 附带图片（超过 10 张时均匀抽取，提示词中仍列出全部路径）。因此 Mastra 必须与 KnowFrame 运行在同一台机器上。
 - agy 只能从命令行参数（`--print`）接收提示词，而 Windows 整条命令行最长 32767 个字符，超长会以 `spawn ENAMETOOLONG` 失败（首页助手多步工具循环的后续步骤最容易触发）。因此提示词超过 `AGY_INLINE_TASK_MAX_CHARS`（8000 字符）时，适配器把完整提示词写入 `<系统临时目录>/knowframe-agent-task/<幂等键>/task.md`，`task` 只传读取该文件的说明并通过 `addDirs` 授权该目录，调用结束后删除。codex 通过 stdin 接收提示词，不受影响。
 - `outputFormat: 'json'` 的结果解析：
-  - agy 输出 JSON 信封 `{ status?, response?, structured_output?, denied_actions? }`：`status` 存在时必须为 `SUCCESS`；优先使用 `structured_output`，否则把 `response` 当作 JSON 解析（允许外层包裹 json 代码块）。都没有时报不可重试错误，并列出 `denied_actions` 中被拒绝的操作：`mode: 'plan'` 下 agy 想用终端命令（如 Bash 运行 curl）抓网页会被拒绝，常见结果是空回复，联网任务的提示词因此要求只用联网搜索与网页读取工具。
+  - agy 输出 JSON 信封 `{ status?, response?, structured_output?, denied_actions? }`：`status` 存在时必须为 `SUCCESS`；优先使用 `structured_output`，否则把 `response` 当作 JSON 解析（允许外层包裹 json 代码块）。通用解析器缺少结果时报告 `denied_actions` 中被拒绝的操作，不能据此推断任务的运行模式。联网任务在 `plan` 模式下使用专用网页工具。三视图在 `accept-edits` 下也可能遇到命令被拒，先按本次任务范围回收已生成的图片，再决定是否报错。
   - codex 输出最后一条消息本身（JSON 文本，没有信封，允许外层包裹 json 代码块）。
   - codex 按 OpenAI 严格结构化输出规则校验 JSON Schema：每个对象都要 `additionalProperties: false` 且 `required` 列出全部属性。适配器内置的 schema 已满足；调用方传入的 `outputSchema`（脚本、视频分析、爆款内容、用户画像、爆款规律总结）需自行满足。
 - 幂等运行协议（runId 即调用方的幂等键；运行属于能力当前引擎对应的 workflow）：
@@ -140,9 +143,19 @@
 4. 编写适配器测试（mock 外部 HTTP）。
 5. 更新本文件的能力清单。
 
+## 百炼视频直连
+
+VIDEO_GEN_PROVIDER=dashscope 启用 [HappyWan 异步 API](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)。设置同地域 DASHSCOPE_API_KEY 和 DASHSCOPE_VIDEO_ENDPOINT（如 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com，不带尾斜杠）。留空 VIDEO_GEN_PROVIDER 时禁用生成。两种通道均要求持久化存储，成片使用 FFmpeg。
+
+文生视频、首帧、按序多参考图共用一个适配器。提交前核对图片哈希，以 Base64 发送，较大的请求需注意网关体积限制。DASHSCOPE_VIDEO_RESOLUTION 默认 720P，DASHSCOPE_VIDEO_TIMEOUT_MS 默认 120000，DASHSCOPE_MAX_VIDEO_BYTES 默认 209715200。两种通道沿用 COMFYUI_POLL_INTERVAL_MS 和 COMFYUI_GENERATION_TIMEOUT_MS。
+
+切换前建议排空待提交任务。保留两端配置可按原快照查询和下载已提交任务，不会跨通道重提。通道不同的快照不共用生成哈希。百炼 task_id 可查询 24 小时，缺失任务号时无法按本地请求号反查，需在控制台核对计费和任务记录。密钥不写入快照。
+
 ## ComfyUI 视频生成（已接入）
 
-video-gen 现由 video 模块调用，通过 prepare / submit / findSubmission / getStatus / getResult 分离输入快照、付费提交、核对与下载。VIDEO_GEN_PROVIDER=comfyui 选择直连适配器，默认仍为 mock；不经 Mastra 转发。
+video-gen 现由 video 模块调用，通过 prepare / submit / findSubmission / getStatus / getResult 分离输入快照、付费提交、核对与下载。VIDEO_GEN_PROVIDER=comfyui 选择 ComfyUI 适配器；不经 Mastra 转发。
+
+适配器通过 `capabilities` 声明单次生成的上限（`maxSegmentSec` 单段秒数、`maxReferences` 参考图张数、`maxPromptChars` 提示词字符数），video 模块的镜头生成计划（送审、预估与执行）按此校验并在报错中写出实际上限。HappyWan 两条通道都使用 `HAPPYWAN_CAPABILITIES`（45 秒、6 张、12000 字符）。脚本分章与前端智能分组仍按 shared 的 `VIDEO_SEGMENT_MAX_SEC` / `VIDEO_SEGMENT_REFERENCES` 编排，新适配器只能收紧、不能放宽这两项；提示词长度同时是快照 schema 的硬上限。
 
 当前工作流 happywan-t2v-v2：HappyWan Preview Text To Video → PreviewAny（结果 URL），另由 PreviewAny 输出厂商 task id。历史 v1 保留恢复能力。画质（480P/720P/1080P）与模型（happywan/happywan-prime）由调用方按任务传入，未传时画质取 COMFYUI_VIDEO_RESOLUTION（默认 720P）、模型取 happywan；两者写入持久化请求快照，恢复时使用快照（旧快照缺省按 720P、happywan）。适配器通过 defaults 暴露默认规格。音轨由请求快照的 `audio` 决定：为 true 时三种工作流均开启 HappyWan 原生声音，未传或 false 时关闭且快照中不写该字段（旧快照哈希不变）；mock 遵循相同规则。时长 2–45 秒。节点与映射固定在 happywan-workflow.ts，运行时不读取可变 userdata 模板。修改节点需保留旧版本恢复能力并发布新版本。
 
@@ -162,6 +175,12 @@ mock 只返回确定性任务和文件头供离线测试，付费素材入口在
 
 新任务使用 `happywan-t2v-v2`，节点 3 改为仅输出厂商结果 URL 的 PreviewAny；ComfyUI 不下载保存视频。KnowFrame 从受限百炼下载域名获取内容并交存储层保存；临时链接过期只查询原 task id。以上 v1 保存节点说明仅适用于历史任务恢复，旧素材在 v2 下继续复用，升级本身不触发付费重做。
 
+模拟脚本按镜头编号描述内容。分镜时间由视频模块按任务时长规范化，脚本文字不预设固定的片尾时间。
+
 视频生成前审核复用 AgentPort.analyzeVideo 核对产品原图、三视图、首帧与补充参考图。视觉证据以文字交给 ReviewerPort，视频脚本审核按素材、剧本和运镜三个维度返回分析、分段编号和补充建议。审核过程不提交 ComfyUI 生成。
 
 剧本和运镜优化复用 `AgentPort.draftVideoScript`，分别约束剧本文字和分镜画面的输出。模拟适配器按所选镜头返回确定性的字幕或画面，保留全局字段。
+
+## 长视频
+
+单次视频模型请求仍限 2–45 秒。长片脚本由视频模块传入按章的相对时长与输出 schema，mock 按相同时长返回确定性分镜。真实合成器使用存储流读取镜头，成片通过 putFile 上传。

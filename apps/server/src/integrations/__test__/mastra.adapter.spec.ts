@@ -16,10 +16,10 @@ import {
   parseAgyJsonOutput,
   parseCodexJsonOutput,
   agyConversationId,
-  readAllowedImage,
   sampleEvenly,
   type MastraAgentAdapterOptions,
 } from '../agent/adapters/mastra.adapter'
+import { readAllowedImage } from '../agent/adapters/product-sheet-files'
 import { IntegrationError } from '../integration.error'
 
 const VIEW_PNG = encodeSolidPng(2, 2, [10, 20, 30])
@@ -830,7 +830,7 @@ describe('parseAgyJsonOutput', () => {
       ],
     })
     expect(() => parseAgyJsonOutput(output)).toThrow(
-      'agy 未返回结构化结果：空回复（agy 被拒绝的操作：Bash；只读模式下不能运行命令',
+      'agy 未返回结构化结果：空回复（agy 被拒绝的操作：Bash）',
     )
   })
 
@@ -848,9 +848,12 @@ describe('buildProductViewsPrompt', () => {
   }
 
   it('说明生成一张三视图设定图，列出产品说明、参考图片、修改意见与另存路径', () => {
-    const prompt = buildProductViewsPrompt({ ...input, note: '背景更亮' }, 'C:\\tmp\\work', [
-      { label: '用户上传的产品照片', path: 'C:/tmp/work/product.png' },
-    ])
+    const prompt = buildProductViewsPrompt(
+      { ...input, note: '背景更亮' },
+      'C:\\tmp\\work',
+      [{ label: '用户上传的产品照片', path: 'C:/tmp/work/product.png' }],
+      'codex',
+    )
     expect(prompt).toContain('生成一张“三视图设定图”')
     expect(prompt).toContain('## 产品说明\n用户文案：降噪耳机')
     expect(prompt).toContain('- 用户上传的产品照片：C:/tmp/work/product.png')
@@ -864,16 +867,24 @@ describe('buildProductViewsPrompt', () => {
       { ...input, note: '背景更亮', previousSheet: { bytes: VIEW_PNG, extension: 'png' } },
       '/tmp/w',
       [{ label: '当前设定图', path: '/tmp/w/previous-sheet.png' }],
+      'agy',
     )
     expect(prompt).toContain('在“当前设定图”的基础上按以下意见调整，其余保持不变：')
     expect(prompt).toContain('- 当前设定图：/tmp/w/previous-sheet.png')
   })
 
   it('没有文字说明、参考图片与修改意见时不输出对应段落', () => {
-    const prompt = buildProductViewsPrompt({ ...input, productDescription: '' }, '/tmp/w', [])
+    const prompt = buildProductViewsPrompt(
+      { ...input, productDescription: '' },
+      '/tmp/w',
+      [],
+      'agy',
+    )
     expect(prompt).toContain('（无文字说明，以参考图片为准）')
     expect(prompt).not.toContain('## 参考图片')
     expect(prompt).not.toContain('## 修改意见')
+    expect(prompt).toContain('直接按文字描述调用图片生成工具')
+    expect(prompt).not.toContain('sheet.png')
   })
 })
 describe('agyConversationId', () => {
@@ -1025,6 +1036,10 @@ describe('MastraAgentAdapter.generateProductViews', () => {
     expect(task).toContain(`用户上传的产品照片：${toPosix(join(workDir, 'product.png'))}`)
     expect(task).toContain(`当前设定图：${toPosix(join(workDir, 'previous-sheet.png'))}`)
     expect(task).toContain('## 修改意见')
+    expect(task).toContain('不执行 Bash')
+    expect(task).toContain('只用图片查看工具')
+    expect(task).toContain('原始图片路径')
+    expect(task).not.toContain(toPosix(join(workDir, 'sheet.png')))
     expect(existsSync(workDir)).toBe(false)
   })
 
@@ -1173,6 +1188,76 @@ describe('MastraAgentAdapter.generateProductViews', () => {
     expect(result.image.bytes).toEqual(encodeSolidPng(2, 2, [1, 2, 3]))
   })
 
+  const deniedSheet = {
+    status: 'SUCCESS',
+    conversation_id: 'conv-1',
+    response: '',
+    denied_actions: [{ action: 'command', display_name: 'Bash' }],
+  }
+
+  it('首轮 Bash 被拒且没有成图时提示手动重试，不触发第二次生成或给出网页工具建议', async () => {
+    routeViews(async () => deniedSheet, 'agy', true)
+    const error = await captureError(
+      createAdapter({ imageOutputDirs: [sessionDir] }).generateProductViews(viewsInput()),
+    )
+    expect(error.message).toContain('生成三视图时尝试执行终端命令')
+    expect(error.message).toContain('重新生成或上传三视图')
+    expect(error.message).not.toMatch(/只读模式|联网搜索|网页读取/)
+    expect(error.retryable).toBe(false)
+    expect(starts).toHaveLength(1)
+    expect(starts[0]).toMatchObject({ mode: 'accept-edits' })
+    expect(starts[0]?.task).toContain('没有参考图片')
+    expect(starts[0]?.task).not.toContain('sheet.png')
+  })
+
+  it('空回复后只重查当前会话，能取回延迟落盘的 artifacts 图片', async () => {
+    const dir = join(sessionDir, 'conv-1', 'artifacts')
+    let write: Promise<void> | undefined
+    routeViews(
+      async () => {
+        write = sleep(45).then(async () => {
+          await mkdir(dir, { recursive: true })
+          await writeFile(join(dir, 'result.png'), VIEW_PNG)
+        })
+        return deniedSheet
+      },
+      'agy',
+      true,
+    )
+    try {
+      const result = await createAdapter({ imageOutputDirs: [sessionDir] }).generateProductViews(
+        viewsInput(),
+      )
+      expect(result.image.bytes).toEqual(VIEW_PNG)
+      expect(starts).toHaveLength(1)
+    } finally {
+      await write
+    }
+  })
+
+  it('不会把输入图、上传图和指向其他会话的 artifacts 当作成图', async () => {
+    const dir = join(sessionDir, 'conv-1')
+    await mkdir(join(dir, '.user_uploaded'), { recursive: true })
+    await writeFile(join(dir, '.user_uploaded', 'picture.png'), VIEW_PNG)
+    const other = join(sessionDir, 'other')
+    await mkdir(other)
+    await writeFile(join(other, 'generated.png'), VIEW_PNG)
+    await symlink(other, join(dir, 'artifacts'), 'junction')
+    routeViews(
+      async () => ({ ...deniedSheet, structured_output: { image: join(workDir, 'product.png') } }),
+      'agy',
+      true,
+    )
+    await expect(
+      createAdapter({ imageOutputDirs: [sessionDir] }).generateProductViews(
+        viewsInput({
+          productImage: { bytes: VIEW_PNG, extension: 'png' },
+        }),
+      ),
+    ).rejects.toThrow('未找到成图')
+    expect(starts).toHaveLength(1)
+  })
+
   it('agy 回复不是 JSON 且会话目录中没有图片时，保留原始错误且不可重试', async () => {
     routeViews(
       async () => ({ status: 'SUCCESS', response: '还在画', conversation_id: 'conv-empty' }),
@@ -1191,5 +1276,40 @@ describe('MastraAgentAdapter.generateProductViews', () => {
     const error = await captureError(createAdapter().generateProductViews(viewsInput()))
     expect(error.retryable).toBe(false)
     expect(error.message).toContain('三视图设定图结果不符合要求')
+  })
+
+  it('素材图继续优化：当前版本写成 base-image 排在最前，不会被当作成图读回', async () => {
+    const materialInput = {
+      idempotencyKey: KEY,
+      prompt: '城市夜景',
+      aspectRatio: '9:16',
+      references: [
+        {
+          label: '用户上传的产品照片',
+          kind: 'product' as const,
+          image: { bytes: VIEW_PNG, extension: 'png' as const },
+        },
+      ],
+      refine: {
+        baseImage: { bytes: VIEW_PNG, extension: 'png' as const },
+        instruction: '背景更暗',
+      },
+      timeoutMs: 5_000,
+    }
+    let referencesAtStart: string[] = []
+    routeViews(async () => {
+      referencesAtStart = (await readdir(workDir)).sort()
+      return { image: null }
+    })
+    const error = await captureError(
+      createAdapter({ imageOutputDirs: [sessionDir] }).generateMaterialImage(materialInput),
+    )
+    expect(error.message).toContain('没有生成可读取的素材图')
+    expect(referencesAtStart).toEqual(['base-image.png', 'product.png'])
+    const task = String(starts[0]?.task)
+    expect(task).toContain(
+      `当前版本（在这张图的基础上修改）：${toPosix(join(workDir, 'base-image.png'))}`,
+    )
+    expect(task).toContain('背景更暗')
   })
 })

@@ -1,6 +1,6 @@
 /**
  * @file 视频生成前素材核验测试
- * @description 验证真实图像按角色送审、模拟模式的证据边界，以及图片缺失、快照变化、超限与外部响应异常时不会产生错误审核依据。
+ * @description 验证真实图像按角色送审、参考图名称与素材来源标注、模拟模式的证据边界，以及图片缺失、快照变化、超限与外部响应异常时不会产生错误审核依据。
  */
 import { VIDEO_MAX_IMAGE_BYTES, VIDEO_MAX_REFERENCE_IMAGES } from '@knowframe/shared'
 import type { AnalyzeVideoInput } from '@integrations/agent/agent.port'
@@ -9,7 +9,7 @@ import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { sha256 } from '@utils/hash.util'
 import { encodeSolidPng } from '@utils/image.util'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
-import { VideoReviewAssetsService } from '../studio/video-review-assets.service'
+import { referenceLabel, VideoReviewAssetsService } from '../studio/video-review-assets.service'
 import { fakeConfig } from './video-studio.fakes'
 
 const generation = { imageKey: 'private/product.png' } as VideoGenerationEntity
@@ -58,6 +58,57 @@ describe('VideoReviewAssetsService', () => {
     expect(evidence).toContain('首帧图：仰拍')
     expect(evidence).toContain('参考图 1：轮廓模糊')
     expect(evidence).toContain('需补铭牌特写')
+  })
+
+  it('参考图附上用户起的名称，未命名的保持编号', async () => {
+    const { service, analyzeVideo } = await setup()
+    const id = '00000000-0000-4000-8000-000000000001'
+    const named = { ...assets, referenceIds: [id] }
+    const evidence = await service.describe(
+      generation,
+      named,
+      'id',
+      new Map([[id, { name: '阀门正面' }]]),
+    )
+    expect(analyzeVideo.mock.calls[0]![0].prompt).toContain(
+      '素材 4：参考图 1（用户命名“阀门正面”）',
+    )
+    expect(evidence).toContain('参考图 1（用户命名“阀门正面”）：轮廓模糊')
+    expect(await service.describe(generation, named, 'id', new Map())).toContain('参考图 1：')
+  })
+
+  it('从素材库添加的参考图附上素材来源与真实性标注', async () => {
+    const { service, analyzeVideo } = await setup()
+    const id = '00000000-0000-4000-8000-000000000001'
+    const notes = new Map([[id, { name: '阀门正面', origin: '来自素材库“展厅实拍”，标注为实拍' }]])
+    await service.describe(generation, { ...assets, referenceIds: [id] }, 'id', notes)
+    expect(analyzeVideo.mock.calls[0]![0].prompt).toContain(
+      '参考图 1（用户命名“阀门正面”；来自素材库“展厅实拍”，标注为实拍）',
+    )
+    expect(referenceLabel(1, { origin: '来自素材库“三视图”，标注为 AI 生成' })).toBe(
+      '参考图 2（来自素材库“三视图”，标注为 AI 生成）',
+    )
+  })
+
+  it('首帧图携带素材库真实性标注，且用户命名的特殊字符不会误触发路径泄露拦截', async () => {
+    const { service, analyzeVideo } = await setup()
+    const frameId = '00000000-0000-4000-8000-000000000009'
+    const refId = '00000000-0000-4000-8000-000000000001'
+    const notes = new Map([
+      [frameId, { name: '概念首帧', origin: '来自素材库“AI 车间概念”，标注为 AI 生成，说明：仅示意' }],
+      [refId, { name: 'https://client-note/C:\\demo' }],
+    ])
+    const evidence = await service.describe(
+      generation,
+      { ...assets, firstFrameId: frameId, referenceIds: [refId] },
+      'id',
+      notes,
+    )
+    expect(analyzeVideo.mock.calls[0]![0].prompt).toContain(
+      '首帧图（用户命名“概念首帧”；来自素材库“AI 车间概念”，标注为 AI 生成，说明：仅示意）',
+    )
+    expect(evidence).toContain('首帧图（用户命名“概念首帧”')
+    expect(evidence).toContain('参考图 1（用户命名“https://client-note/C:\\demo”）：轮廓模糊')
   })
 
   it('缺少可选图片时只列出设定图，模拟模式不捏造画面证据', async () => {

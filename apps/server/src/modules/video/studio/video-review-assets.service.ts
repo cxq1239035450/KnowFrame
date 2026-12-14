@@ -1,11 +1,15 @@
 /**
  * @file 视频生成前的素材核验服务
- * @description 按用途读取原图、已确认设定图及本轮参考图片，交给视觉 Agent 逐图核验。只将文字证据交给审核 Bot，不传存储位置、签名链接或图片字节。
+ * @description 按用途读取原图、已确认设定图及本轮参考图片，交给视觉 Agent 逐图核验。参考图附上用户起的名称，审核意见可与页面名称对应；从素材库添加的参考图附上素材名称与真实性标注，AI 生成的画面不能当作实拍依据。只将文字证据交给审核 Bot，不传存储位置、签名链接或图片字节。
  */
 import { Inject, Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { z } from 'zod'
-import { VIDEO_MAX_IMAGE_BYTES, VIDEO_MAX_REFERENCE_IMAGES } from '@knowframe/shared'
+import {
+  VIDEO_MAX_IMAGE_BYTES,
+  VIDEO_MAX_REFERENCE_IMAGES,
+  VIDEO_SEGMENT_REFERENCES,
+} from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { AGENT_PORT, AgentCapability, type AgentPort } from '@integrations/agent/agent.port'
 import { IntegrationError } from '@integrations/integration.error'
@@ -14,7 +18,10 @@ import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.po
 import { sha256 } from '@utils/hash.util'
 import { readImageSize, sniffImage } from '@utils/image.util'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
-import type { RenderReferenceImages } from '../references/reference-image.service'
+import type {
+  ReferenceImageNote,
+  RenderReferenceImages,
+} from '../references/reference-image.service'
 import { ProductViewService } from '../views/product-view.service'
 
 // 自动生成的三视图允许达到 Mastra 接入层的 20 MB 上限，上传图片沿用工作室限制。
@@ -32,6 +39,23 @@ function evidenceSchema(count: number) {
     observations: z.array(z.string().trim().min(1).max(500)).length(count),
     comparison: z.string().trim().min(1).max(800),
   })
+}
+
+function formatImageNote(base: string, note?: ReferenceImageNote): string {
+  const parts = [
+    ...(note?.name ? [`用户命名“${note.name}”`] : []),
+    ...(note?.origin ? [note.origin] : []),
+  ]
+  return base + (parts.length ? `（${parts.join('；')}）` : '')
+}
+
+/** 名称来自用户输入，加引号标明只是称呼；素材来源与真实性由用户在素材库标注 */
+export function referenceLabel(index: number, note?: ReferenceImageNote): string {
+  return formatImageNote(`参考图 ${index + 1}`, note)
+}
+
+export function firstFrameLabel(note?: ReferenceImageNote): string {
+  return formatImageNote('首帧图', note)
 }
 
 function visualPrompt(labels: string[]): string {
@@ -57,16 +81,46 @@ export class VideoReviewAssetsService {
     generation: VideoGenerationEntity,
     assets: RenderReferenceImages,
     jobId: string,
+    notes: ReadonlyMap<string, ReferenceImageNote> = new Map(),
   ): Promise<string> {
     if (assets.references.length > VIDEO_MAX_REFERENCE_IMAGES)
       throw new IntegrationError('storage', '参考图超过数量上限，请减少后重新审核', false)
     const sheet = await this.productViews.confirmedSheet(generation)
     const images: ReviewImage[] = []
     if (generation.imageKey) images.push({ label: '产品原图', key: generation.imageKey })
-    images.push({ label: '已确认三视图设定图', ...sheet, limit: MAX_SHEET_BYTES })
-    if (assets.firstFrame) images.push({ label: '首帧图', ...assets.firstFrame })
-    assets.references.forEach((ref, index) => images.push({ label: `参考图 ${index + 1}`, ...ref }))
+    if (sheet) images.push({ label: '已确认三视图设定图', ...sheet, limit: MAX_SHEET_BYTES })
+    if (assets.firstFrame) {
+      images.push({
+        label: firstFrameLabel(notes.get(assets.firstFrameId ?? '')),
+        ...assets.firstFrame,
+      })
+    }
+    const common = images.length
+    assets.references.forEach((ref, index) =>
+      images.push({
+        label: referenceLabel(index, notes.get(assets.referenceIds?.[index] ?? '')),
+        ...ref,
+      }),
+    )
+    if (images.length === 0) {
+      return '本次未提供产品原图、三视图设定图、首帧图或参考图，生成将仅依据文本提示词，无法从图片核验外观或实拍真实性。'
+    }
 
+    if (assets.references.length <= VIDEO_SEGMENT_REFERENCES)
+      return this.describeBatch(images, jobId)
+    const evidence: string[] = []
+    for (let i = common; i < images.length; i += VIDEO_SEGMENT_REFERENCES) {
+      evidence.push(
+        await this.describeBatch(
+          [...images.slice(0, common), ...images.slice(i, i + VIDEO_SEGMENT_REFERENCES)],
+          jobId + '-images-' + i,
+        ),
+      )
+    }
+    return evidence.join('\n')
+  }
+
+  private async describeBatch(images: ReviewImage[], jobId: string): Promise<string> {
     const frames: ImageAsset[] = []
     for (const image of images) frames.push(await this.readImage(image))
     const labels = images.map(image => image.label)
@@ -91,17 +145,18 @@ export class VideoReviewAssetsService {
       })
     const parsed = schema.safeParse(result.output)
     if (!parsed.success) throw new IntegrationError('agent', '素材分析结果不完整，请重新审核', true)
+    const rawOutput = [...parsed.data.observations, parsed.data.comparison].join('\n')
+    if (
+      images.some(image => rawOutput.includes(image.key)) ||
+      /https?:\/\/|file:\/\/|[A-Za-z]:[\\/]|\/(?:tmp|home|Users|var)\/|Bearer\s+|AccessKey|Signature=/i.test(
+        rawOutput,
+      )
+    )
+      throw new IntegrationError('agent', '素材分析返回了无关路径或凭据信息，请重新审核', true)
     const evidence = [
       ...parsed.data.observations.map((text, index) => `- ${labels[index]}：${text}`),
       `- 素材对照：${parsed.data.comparison}`,
     ].join('\n')
-    if (
-      images.some(image => evidence.includes(image.key)) ||
-      /https?:\/\/|file:\/\/|[A-Za-z]:[\\/]|\/(?:tmp|home|Users|var)\/|Bearer\s+|AccessKey|Signature=/i.test(
-        evidence,
-      )
-    )
-      throw new IntegrationError('agent', '素材分析返回了无关路径或凭据信息，请重新审核', true)
     return evidence
   }
 
