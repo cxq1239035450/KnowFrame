@@ -1,6 +1,6 @@
 /**
  * @file 镜头合成器真实冒烟测试
- * @description 使用本地 lavfi 素材验证逐镜、合并与整段实片的尺寸、时长和原声。仅在 RUN_CLIP_RENDER_SMOKE=1 时运行，不提交外部任务。
+ * @description 使用本地 lavfi 素材验证逐镜、合并与整段实片的尺寸、时长、原声与字幕时间码。仅在 RUN_CLIP_RENDER_SMOKE=1 时运行，不提交外部任务。
  */
 import { Readable } from 'stream'
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
@@ -108,6 +108,33 @@ async function audioPeak(dir: string, name: string, atSec?: number): Promise<num
   )
   const match = /max_volume:\s*(-?[\d.]+|-inf) dB/.exec(result.outputTail)
   return !match || match[1] === '-inf' ? -Infinity : Number(match[1])
+}
+
+async function captionFrames(dir: string, name: string, frames: number[]): Promise<Buffer> {
+  const file = join(dir, name + '.gray')
+  const select = frames.map(frame => `eq(n\\,${frame})`).join('+')
+  await runProcess(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      name + '.mp4',
+      '-vf',
+      `select=${select},crop=480:128:120:908`,
+      '-fps_mode',
+      'passthrough',
+      '-an',
+      '-pix_fmt',
+      'gray',
+      '-f',
+      'rawvideo',
+      '-y',
+      file,
+    ],
+    { label: '字幕区域抽帧', cwd: dir, timeoutMs: 30000 },
+  )
+  return readFile(file)
 }
 
 function expectStreams(info: Probe, width: number, height: number, durationSec: number): void {
@@ -245,6 +272,33 @@ describe('真实镜头合成（FfmpegClipComposer）', () => {
         // volumedetect 对数字静音报告 -91 dB 左右
         expect(await audioPeak(dir, 'silent')).toBeLessThan(-80)
 
+        const reference = await composer.compose({ ...input, audio: false, burnCaptions: false })
+        await writeFile(join(dir, 'reference.mp4'), reference.video)
+        // 30 fps，取字幕起点、切镜点和字幕终点两侧相邻的帧。
+        const frames = [11, 12, 13, 38, 39, 62, 63]
+        const baseline = await captionFrames(dir, 'reference', frames)
+        const rendered = await captionFrames(dir, 'silent', frames)
+        const area = 480 * 128
+        expect(baseline.length).toBe(area * frames.length)
+        expect(rendered.length).toBe(baseline.length)
+        const failures: string[] = []
+        frames.forEach((frame, index) => {
+          const offset = index * area
+          const pixels = rendered.subarray(offset, offset + area)
+          // 只统计明显变亮的字形像素，排除压缩噪声与字幕暗底。
+          const brightened = pixels.reduce(
+            (n, y, i) => n + Number(y - baseline[offset + i]! > 80),
+            0,
+          )
+          const visible = frame >= 12 && frame < 63
+          if (visible ? brightened < 100 : brightened > 8) {
+            failures.push(
+              `字幕质检 ${(frame / 30).toFixed(3)}s（帧 ${frame}）：预期${visible ? '有' : '无'}字幕，亮化像素 ${brightened}`,
+            )
+          }
+        })
+
+        expect(failures).toEqual([])
         const whole = await composer.compose({
           ...input,
           aspectRatio: '1:1',

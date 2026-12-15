@@ -1,10 +1,15 @@
 /**
  * @file 长片合成分批计划
- * @description 在完整校验过的分组边界切批，用绝对帧差保留总时长。跨批字幕裁至各自区间，临时 MOV 用 PCM 避免分批编码 AAC 引入静音。
+ * @description 在完整校验过的分组边界切批，用绝对帧差保留总时长。跨批字幕按全片帧序号裁至各批区间，临时 MOV 用 PCM 避免分批编码 AAC 引入静音。
  */
 import { VideoRenderError } from '../media/video-render.error'
 import { FFMPEG_FPS } from '../media/ffmpeg-plan'
-import { buildComposePlan, type ComposePlanInput, type ComposePlan } from './compose-plan'
+import {
+  buildComposePlan,
+  captionBoundaryFrame,
+  type ComposePlanInput,
+  type ComposePlan,
+} from './compose-plan'
 
 export function composeBatches(
   input: ComposePlanInput,
@@ -25,8 +30,13 @@ export function composeBatches(
       .filter(c => c.endSec > offset && c.startSec < until)
       .map(c => ({
         caption: c.caption,
-        startSec: Math.max(0, c.startSec - offset),
-        endSec: Math.min(durationSec, c.endSec - offset),
+        startSec:
+          Math.max(0, captionBoundaryFrame(c.startSec) - Math.round(offset * FFMPEG_FPS)) /
+          FFMPEG_FPS,
+        endSec:
+          (Math.min(Math.round(until * FFMPEG_FPS), captionBoundaryFrame(c.endSec)) -
+            Math.round(offset * FFMPEG_FPS)) /
+          FFMPEG_FPS,
       }))
     const plan = buildComposePlan({
       ...input,

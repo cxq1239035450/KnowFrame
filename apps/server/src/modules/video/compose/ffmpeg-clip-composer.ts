@@ -1,11 +1,11 @@
 /**
  * @file ffmpeg 镜头合成器
- * @description 在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕和片头、混合配乐与定时旁白并保留或静音原生声音，交给调用者流式登记或读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
+ * @description 启动时回收过期且所属进程已退出的尝试目录。在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕和片头、混合配乐与定时旁白并保留或静音原生声音，交给调用者流式登记或读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
  */
 import { createWriteStream } from 'fs'
 import { pipeline } from 'stream/promises'
 import { randomUUID } from 'crypto'
-import { mkdir, readFile, rm, writeFile } from 'fs/promises'
+import { mkdir, readFile, readdir, lstat, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Logger } from '@nestjs/common'
@@ -26,6 +26,18 @@ import { type ComposePlanClip, needsCaptionFont } from './compose-plan'
 
 export const CLIP_COMPOSE_TIMEOUT_MS = 300_000
 const PROBE_TIMEOUT_MS = 30_000
+const SCRATCH_RETENTION_MS = 24 * 60 * 60 * 1000
+const ATTEMPT_NAME =
+  /^attempt-([1-9]\d*)-[a-zA-Z0-9_-]*-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+function ownerExited(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ESRCH'
+  }
+}
 
 export interface FfmpegClipComposerOptions {
   tts?: TtsPort
@@ -59,6 +71,26 @@ export class FfmpegClipComposer implements ClipComposer {
     private readonly deps: FfmpegClipComposerDeps = {},
   ) {}
 
+  private get scratchRoot(): string {
+    return this.deps.scratchRoot ?? join(tmpdir(), 'knowframe-clip-compose')
+  }
+
+  async onModuleInit(): Promise<void> {
+    await mkdir(this.scratchRoot, { recursive: true })
+    for (const entry of await readdir(this.scratchRoot, { withFileTypes: true })) {
+      const match = ATTEMPT_NAME.exec(entry.name)
+      if (!entry.isDirectory() || !match || !ownerExited(Number(match[1]))) continue
+      const path = join(this.scratchRoot, entry.name)
+      try {
+        const info = await lstat(path)
+        if (info.isDirectory() && Date.now() - info.mtimeMs > SCRATCH_RETENTION_MS)
+          await this.removeScratchDir(path, entry.name)
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+      }
+    }
+  }
+
   async compose(input: ClipComposeInput): Promise<ClipComposeResult> {
     return this.composeFile(input, async ({ filePath, ...details }) => ({
       ...details,
@@ -76,10 +108,7 @@ export class FfmpegClipComposer implements ClipComposer {
         ? findCaptionFont(this.options.fontFile, this.deps.fileExists)
         : undefined
     const safeKey = input.jobKey.replace(/[^A-Za-z0-9_-]/g, '')
-    const workDir = join(
-      this.deps.scratchRoot ?? tmpdir(),
-      `knowframe-compose-${safeKey}-${randomUUID()}`,
-    )
+    const workDir = join(this.scratchRoot, `attempt-${process.pid}-${safeKey}-${randomUUID()}`)
     await mkdir(workDir, { recursive: true })
     try {
       // 启用旁白时先在视频重编码前完成配音与时窗校验，文案超长时立即失败返回，免去空耗数分钟视频编码

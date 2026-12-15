@@ -1,12 +1,44 @@
 /**
  * @file 本地命令执行工具测试
- * @description 用当前 Node 可执行文件运行小脚本，验证输出捕获、非零退出、超时结束进程与取消。
+ * @description 使用本地 Node 进程树与跨平台替身验证输出捕获、非零退出、超时和取消清理。
  */
+import { ChildProcess } from 'child_process'
 import { ProcessError, runProcess } from '../media/process.util'
 
 const node = process.execPath
 
 describe('runProcess', () => {
+  it.each(['linux', 'win32'] as const)('%s 取消时清理整个进程树', async platform => {
+    const child = new ChildProcess()
+    Object.defineProperty(child, 'pid', { value: 4321 })
+    const spawnProcess = jest
+      .fn()
+      .mockReturnValueOnce(child)
+      .mockReturnValueOnce(new ChildProcess())
+    const killGroup = jest.fn()
+    const controller = new AbortController()
+    const pending = runProcess('renderer', [], {
+      label: '渲染',
+      timeoutMs: 10000,
+      signal: controller.signal,
+      platform,
+      spawnProcess,
+      killGroup,
+    })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ cancelled: true })
+    expect(spawnProcess.mock.calls[0]?.[2]).toMatchObject({ detached: platform !== 'win32' })
+    if (platform === 'win32') {
+      expect(spawnProcess).toHaveBeenCalledWith('taskkill', ['/PID', '4321', '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+      expect(killGroup).not.toHaveBeenCalled()
+    } else {
+      expect(killGroup).toHaveBeenCalledWith(-4321, 'SIGKILL')
+    }
+  })
+
   it('返回完整 stdout 与合并后的输出尾部', async () => {
     const result = await runProcess(
       node,
@@ -37,6 +69,36 @@ describe('runProcess', () => {
     expect((error as ProcessError).timedOut).toBe(true)
     expect((error as ProcessError).message).toBe('测试命令超时（300 ms）')
   })
+
+  it('超时后本地 Node 进程及其子进程均退出', async () => {
+    // 后代自行限时退出，避免清理逻辑回归时留下长时间运行的进程。
+    const script = `
+      const child = require('node:child_process').spawn(process.execPath,
+        ['-e', 'setTimeout(() => {}, 30000)'])
+      child.on('spawn', () => console.log(process.pid, child.pid))
+    `
+    const error: unknown = await runProcess(node, ['-e', script], {
+      label: '进程树',
+      timeoutMs: 2000,
+    }).catch((reason: unknown) => reason)
+    if (!(error instanceof ProcessError)) throw new Error('进程树未超时')
+    expect(error.timedOut).toBe(true)
+    expect(error.outputTail).toMatch(/^\d+ \d+$/)
+    const pids = error.outputTail.split(' ').map(Number)
+    const running = (pid: number): boolean => {
+      try {
+        return process.kill(pid, 0)
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code === 'ESRCH') return false
+        throw cause
+      }
+    }
+    const deadline = Date.now() + 5000
+    while (pids.some(running) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    expect(pids.filter(running)).toEqual([])
+  }, 10000)
 
   it('取消时标记 cancelled，已取消的信号不会启动进程', async () => {
     const controller = new AbortController()

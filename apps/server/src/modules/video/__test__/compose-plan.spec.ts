@@ -3,7 +3,21 @@
  * @description 验证逐镜头、智能合并与整段素材的拼接和裁切、原声与静音、独立字幕烧录、素材范围校验及输出参数。不执行命令。
  */
 import { WHOLE_VIDEO_SHOT_INDEX, type VideoShot } from '@knowframe/shared'
-import { buildComposePlan, type ComposePlanInput, needsCaptionFont } from '../compose/compose-plan'
+import {
+  buildComposePlan,
+  captionBoundaryFrame,
+  type ComposePlanInput,
+  needsCaptionFont,
+} from '../compose/compose-plan'
+
+it('字幕始末采用半开区间，切镜两侧连续，非整帧时间向上取帧', () => {
+  const visible = (frame: number): boolean =>
+    frame >= captionBoundaryFrame(0.4) && frame < captionBoundaryFrame(2.1)
+  expect([11, 12, 38, 39, 62, 63].map(visible)).toEqual([false, true, true, true, true, false])
+  expect(captionBoundaryFrame(0.401)).toBe(13)
+  expect(captionBoundaryFrame(1.3)).toBe(39)
+  expect(captionBoundaryFrame(2.101)).toBe(64)
+})
 
 const shots: VideoShot[] = [
   { startSec: 0, endSec: 1.3, visual: 'a', caption: '第一镜头' },
@@ -76,7 +90,7 @@ describe('buildComposePlan 逐镜头', () => {
     const graph = graphOf(base)
     expect(graph).toContain("fontfile='C\\:/Windows/Fonts/msyh.ttc':expansion=none")
     expect(graph).toContain('textfile=caption-0.txt')
-    expect(graph).toContain("enable='gte(t\\,0)*lt(t\\,1.3)'")
+    expect(graph).toContain("enable='gte(n\\,0)*lt(n\\,39)'")
     expect(graph).toContain('y=h*0.76-text_h/2')
     expect(graph).toMatch(/\[vc\]drawtext=.*,format=yuv420p\[v\]$/)
     expect(graph).not.toContain('KnowFrame')
@@ -85,7 +99,7 @@ describe('buildComposePlan 逐镜头', () => {
   it('独立字幕可跨镜头、留空，最后一条不延长到片尾', () => {
     const input = { ...base, captions: [{ startSec: 0.5, endSec: 2, caption: '剪辑字幕' }] }
     expect(buildComposePlan(input).textFiles.map(t => t.content)).toEqual(['剪辑字幕'])
-    expect(graphOf(input)).toContain('gte(t\\,0.5)*lt(t\\,2)')
+    expect(graphOf(input)).toContain('gte(n\\,15)*lt(n\\,60)')
     expect(buildComposePlan({ ...base, captions: [], fontFile: undefined }).textFiles).toEqual([])
   })
   it('没有字幕时不需要字体，有字幕却没有字体时报错', () => {
@@ -152,7 +166,7 @@ describe('buildComposePlan 智能合并', () => {
     expect(graph).toContain('apad,atrim=duration=1.3,asetpts=PTS-STARTPTS[a0]')
     expect(graph).toContain('anullsrc=r=44100:cl=stereo,atrim=duration=1.7')
     expect(graph).toContain('[v0][a0][v1][a1]concat=n=2:v=1:a=1')
-    expect(graph).toContain('gte(t\\,0.6)*lt(t\\,1.3)')
+    expect(graph).toContain('gte(n\\,18)*lt(n\\,39)')
     expect(buildComposePlan(grouped).textFiles.map(file => file.content)).toEqual([
       '第一镜头',
       '第二镜头',
@@ -185,7 +199,7 @@ describe('buildComposePlan 整段', () => {
     expect(graph).toContain('[0:a]aresample=44100')
     expect(graph).toContain('atrim=duration=3,asetpts=PTS-STARTPTS[a0]')
     expect(graph).toContain('[v0][a0]concat=n=1:v=1:a=1[vc][a]')
-    expect(graph).toContain("enable='gte(t\\,0)*lt(t\\,1.3)'")
+    expect(graph).toContain("enable='gte(n\\,0)*lt(n\\,39)'")
   })
 
   it('整段素材无声时开启声音也用静音补齐', () => {

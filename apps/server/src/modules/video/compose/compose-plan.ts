@@ -1,6 +1,6 @@
 /**
  * @file 镜头合成计划
- * @description 根据素材覆盖的镜头范围构建 ffmpeg 参数。每个素材按整段时间裁切或补齐声画，拼接后按原分镜或独立字幕轨烧录字幕。只生成参数和文本清单，不执行命令。
+ * @description 根据素材覆盖的镜头范围构建 ffmpeg 参数。每个素材按整段时间裁切或补齐声画，拼接后按原分镜或独立字幕轨按半开帧区间烧录字幕。只生成参数和文本清单，不执行命令。
  */
 import {
   VIDEO_ASPECT_DIMENSIONS,
@@ -127,6 +127,12 @@ function planSegments(input: ComposePlanInput): Segment[] {
   return segments
 }
 
+/** 返回时间点处或之后的第一帧，使用帧时间复核乘法舍入。 */
+export function captionBoundaryFrame(timeSec: number): number {
+  const nearest = Math.round(timeSec * FFMPEG_FPS)
+  return nearest / FFMPEG_FPS < timeSec ? nearest + 1 : nearest
+}
+
 function captionFilters(
   input: ComposePlanInput,
   W: number,
@@ -154,10 +160,10 @@ function captionFilters(
     // 字幕通过文件传给 drawtext，用户文本不需要做滤镜图转义
     const name = `caption-${index}.txt`
     textFiles.push({ name, content: wrapCaption(caption, (W * 0.86) / size) })
-    // 最后一段用闭区间到总时长，避免末帧因浮点误差没有字幕
-    const last = index === cues.length - 1 && (!input.captions || shot.endSec === input.durationSec)
-    const end = last ? input.durationSec : shot.endSec
-    const enable = `gte(t\\,${shot.startSec})*${last ? 'lte' : 'lt'}(t\\,${end})`
+    // concat 的时间基和浮点秒比较可能在边界失准，直接比较恒定帧率下的帧序号。
+    const start = captionBoundaryFrame(shot.startSec)
+    const end = captionBoundaryFrame(shot.endSec)
+    const enable = `gte(n\\,${start})*lt(n\\,${end})`
     return [
       `drawtext=fontfile=${filterPath(input.fontFile)}:expansion=none:textfile=${name}:` +
         `fontsize=${size}:fontcolor=white:line_spacing=8:borderw=2:bordercolor=black@0.6:` +

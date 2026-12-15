@@ -3,7 +3,7 @@
  * @description 验证 FfmpegClipComposer 只对快照声明有声的素材用 ffprobe 确认音轨（声明有声但没有音轨时降级为静音补齐，关闭声音时不探测），在独立临时目录写入素材与字幕后调用 ffmpeg、读回结果并清理目录，关闭字幕烧录时不查找字体也不写字幕文件；MockClipComposer 输出确定性占位字节；ClipComposeModule 统一使用 FFmpeg。使用假进程，不启动真实 ffmpeg。
  */
 import { existsSync } from 'fs'
-import { mkdtemp, readdir, rm, writeFile } from 'fs/promises'
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Logger } from '@nestjs/common'
@@ -45,6 +45,26 @@ describe('FfmpegClipComposer', () => {
   afterEach(async () => {
     jest.restoreAllMocks()
     await rm(scratchRoot, { recursive: true, force: true })
+  })
+
+  it('启动回收过期中断目录，保留同任务仍活跃的重试与近期目录', async () => {
+    const id = '12345678-1234-4123-8123-123456789abc'
+    const active = `attempt-${process.pid}-retry-${id}`
+    const deadPid = process.pid + 1
+    const abandoned = `attempt-${deadPid}-retry-${id}`
+    const recent = `attempt-${deadPid}-recent-${id}`
+    for (const name of [active, abandoned, recent]) await mkdir(join(scratchRoot, name))
+    for (const name of [active, abandoned]) await utimes(join(scratchRoot, name), 1, 1)
+    const signal = jest.spyOn(process, 'kill').mockImplementation(pid => {
+      if (pid === deadPid) throw Object.assign(new Error('exited'), { code: 'ESRCH' })
+      return true
+    })
+    await new FfmpegClipComposer(
+      { ffmpegPath: '', ffprobePath: '' },
+      { scratchRoot },
+    ).onModuleInit()
+    expect(signal).toHaveBeenCalledWith(process.pid, 0)
+    expect((await readdir(scratchRoot)).sort()).toEqual([active, recent].sort())
   })
 
   const composerWith = (

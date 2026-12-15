@@ -1,6 +1,6 @@
 /**
  * @file 本地命令执行工具
- * @description 视频渲染器调用 ffmpeg、ffprobe、Remotion CLI 的唯一入口：参数以数组传入且不经过 shell，支持工作目录、超时与取消，保留输出尾部供排错；超时或取消时结束整个进程树。
+ * @description 视频渲染器调用 ffmpeg、ffprobe、Remotion CLI 的唯一入口：参数以数组传入且不经过 shell，支持工作目录、超时与取消，保留输出尾部供排错；通过 POSIX 进程组或 Windows taskkill 清理超时或取消的命令及其后代。
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'child_process'
 import { VideoRenderError } from './video-render.error'
@@ -42,6 +42,8 @@ export interface RunProcessOptions {
   cwd?: string
   timeoutMs: number
   signal?: AbortSignal
+  platform?: NodeJS.Platform
+  killGroup?: typeof process.kill
   spawnProcess?: SpawnProcess
 }
 
@@ -52,16 +54,34 @@ export interface RunProcessResult {
 }
 
 /** Windows 上 child.kill 只结束直接子进程，Remotion 拉起的浏览器等孙进程需要 taskkill /T 一起结束 */
-export function killProcessTree(child: ChildProcess): void {
-  if (process.platform === 'win32' && child.pid) {
-    const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-      windowsHide: true,
-      stdio: 'ignore',
-    })
+export function killProcessTree(
+  child: ChildProcess,
+  options: Pick<RunProcessOptions, 'platform' | 'killGroup' | 'spawnProcess'> = {},
+): void {
+  if ((options.platform ?? process.platform) === 'win32' && child.pid) {
+    const killer = (options.spawnProcess ?? spawn)(
+      'taskkill',
+      ['/PID', String(child.pid), '/T', '/F'],
+      {
+        windowsHide: true,
+        stdio: 'ignore',
+      },
+    )
     killer.on('error', () => child.kill())
+    killer.on('exit', code => {
+      if (code !== 0) child.kill('SIGKILL')
+    })
     killer.unref()
+  } else if (child.pid) {
+    const killGroup = options.killGroup ?? process.kill
+    try {
+      killGroup(-child.pid, 'SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
+  } else {
+    child.kill('SIGKILL')
   }
-  child.kill('SIGKILL')
   child.stdout?.destroy()
   child.stderr?.destroy()
   child.unref()
@@ -85,6 +105,7 @@ export function runProcess(
     const child = spawnProcess(command, args, {
       cwd,
       shell: false,
+      detached: (options.platform ?? process.platform) !== 'win32',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -99,12 +120,12 @@ export function runProcess(
     }
 
     const abort = (): void => {
-      killProcessTree(child)
+      killProcessTree(child, options)
       finish(new ProcessError(`${label}已取消`, { outputTail: outputTail.trim(), cancelled: true }))
     }
 
     const timer = setTimeout(() => {
-      killProcessTree(child)
+      killProcessTree(child, options)
       finish(
         new ProcessError(`${label}超时（${timeoutMs} ms）`, {
           outputTail: outputTail.trim(),
