@@ -54,6 +54,7 @@ export function createVideoGenerator(config: ConfigService<Env, true>): VideoGen
       apiKey,
       resolution: config.get('DASHSCOPE_VIDEO_RESOLUTION', { infer: true }),
       requestTimeoutMs: config.get('DASHSCOPE_VIDEO_TIMEOUT_MS', { infer: true }),
+      downloadTimeoutMs: config.get('DASHSCOPE_VIDEO_DOWNLOAD_TIMEOUT_MS', { infer: true }),
       maxVideoBytes: config.get('DASHSCOPE_MAX_VIDEO_BYTES', { infer: true }),
     })
   function resolve(id: VideoGenRequest['provider']): VideoGenPort {

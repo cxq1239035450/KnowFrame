@@ -8,8 +8,10 @@ export const QueueName = {
   KNOWLEDGE: 'knowledge',
   /** 视频工作室：脚本生成与渲染，耗时长，单并发执行 */
   VIDEO_STUDIO: 'video-studio',
-  /** 外部镜头生成与后续合成，不阻塞脚本编写 */
+  /** 外部镜头生成（含自动剪辑），不阻塞脚本编写 */
   VIDEO_CLIPS: 'video-clips',
+  /** 用户提交的剪辑合成：本机 FFmpeg，不排在长时间的镜头生成之后 */
+  VIDEO_COMPOSE: 'video-compose',
   /** 视频分析：Agent 分析参考/竞品视频与 bot 校验 */
   VIDEO_ANALYSIS: 'video-analysis',
   /** 视频脚本与视频分析的 bot 校验：调用外部 bot，不占用本机渲染与抽帧资源 */

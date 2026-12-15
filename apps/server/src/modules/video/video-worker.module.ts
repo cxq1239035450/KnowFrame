@@ -39,6 +39,7 @@ import { VideoScriptReferencesService } from './studio/video-script-references.s
 import { VideoStudioJobStateService } from './studio/video-studio-job-state.service'
 import { VideoStudioJobService } from './studio/video-studio-job.service'
 import { VideoStudioProcessor } from './studio/video-studio.processor'
+import { VideoComposeProcessor } from './studio/video-compose.processor'
 import { VideoModule } from './video.module'
 import { ClipImageFitter } from './clips/clip-image-fitter'
 import { VideoClipJobService } from './clips/video-clip-job.service'
@@ -46,6 +47,7 @@ import { ImagePadder } from './media/image-padder'
 import { ClipRecoveryService } from './clips/clip-recovery.service'
 import { VideoClipProcessor } from './clips/video-clip.processor'
 import { VideoMaterialNeedEntity } from './entities/video-material-need.entity'
+import { VideoImageObservationEntity } from './entities/video-image-observation.entity'
 import { VideoMaterialVersionEntity } from './entities/video-material-version.entity'
 import { VideoProductViewEntity } from './entities/video-product-view.entity'
 import { VideoReferenceImageEntity } from './entities/video-reference-image.entity'
@@ -65,6 +67,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
       VideoClipEntity,
       VideoProductViewEntity,
       VideoReferenceImageEntity,
+      VideoImageObservationEntity,
       VideoMaterialNeedEntity,
       VideoMaterialVersionEntity,
       VideoRenderEntity,
@@ -76,6 +79,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
       { name: QueueName.VIDEO_REVIEW },
       { name: QueueName.VIDEO_STUDIO },
       { name: QueueName.VIDEO_CLIPS },
+      { name: QueueName.VIDEO_COMPOSE },
       { name: QueueName.VIDEO_PRODUCT_VIEWS },
       { name: QueueName.VIDEO_MATERIAL_PROPOSALS },
       { name: QueueName.VIDEO_MATERIAL_IMAGES },
@@ -108,6 +112,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
     VideoRenderJobService,
     VideoStudioJobService,
     VideoStudioProcessor,
+    VideoComposeProcessor,
     VideoScriptReviewService,
     VideoReviewAssetsService,
     VideoAnalysisReviewService,

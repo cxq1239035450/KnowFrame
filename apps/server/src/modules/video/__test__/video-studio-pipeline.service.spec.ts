@@ -25,7 +25,7 @@ describe('VideoStudioPipelineService', () => {
     clipQueue = new FakeQueue()
     pipeline = new VideoStudioPipelineService(
       repository as never,
-      new VideoStudioActivityService(queue as never, clipQueue as never),
+      new VideoStudioActivityService(queue as never, clipQueue as never, new FakeQueue() as never),
     )
   })
 

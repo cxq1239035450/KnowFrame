@@ -101,6 +101,7 @@ export const EnvSchema = z
     ),
     DASHSCOPE_VIDEO_RESOLUTION: z.enum(['480P', '720P', '1080P']).default('720P'),
     DASHSCOPE_VIDEO_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
+    DASHSCOPE_VIDEO_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
     DASHSCOPE_MAX_VIDEO_BYTES: z.coerce
       .number()
       .int()
@@ -111,6 +112,8 @@ export const EnvSchema = z
     COMFYUI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
     COMFYUI_POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(5000),
     COMFYUI_GENERATION_TIMEOUT_MS: z.coerce.number().int().positive().default(3_900_000),
+    /** 查单或下载连续出现可重试错误时，持续超过该时长（且至少 3 次）才判定本轮失败 */
+    VIDEO_GEN_POLL_ERROR_TOLERANCE_MS: z.coerce.number().int().nonnegative().default(600_000),
     COMFYUI_MAX_VIDEO_BYTES: z.coerce
       .number()
       .int()
@@ -218,6 +221,8 @@ export const EnvSchema = z
     ASSISTANT_REPLY_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
     /** 视频分析：Agent 分析视频的最长等待时间 */
     VIDEO_ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().default(900_000),
+    /** 生成前审核：视觉 Agent 逐图核验素材的单次最长等待时间，超时后自动重试一次 */
+    VIDEO_REVIEW_VISUAL_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
     /** 视频分析：按镜头抽帧时至少抽取的关键帧数（镜头太少时按时长均匀补足） */
     VIDEO_ANALYSIS_FRAME_COUNT: z.coerce.number().int().min(1).max(16).default(8),
     /** 视频分析：最多抽取的关键帧数；镜头较多时每个镜头只取一帧，再均匀挑选镜头 */

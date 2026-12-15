@@ -149,6 +149,7 @@ export class VideoGenerationCreateService {
       scriptReviewError: null,
       scriptReviewAttempt: 0,
       scriptReviewUpdatedAt: null,
+      scriptReviewStartedAt: null,
     })
     await this.generationRepository.insert(generation)
     this.logger.log({

@@ -1,6 +1,6 @@
 /**
  * @file 镜头素材恢复测试
- * @description 用离线替身验证分组范围、镜头复用、授权与未知提交核对、失败预检、重做、下载恢复、声画设置与剪辑素材归属。
+ * @description 用离线替身验证分组范围、镜头复用、授权与未知提交核对、失败预检、重做、查单容错、下载恢复、中断镜头取回、声画设置与剪辑素材归属。
  */
 import {
   VideoClipGuideMode,
@@ -61,7 +61,11 @@ describe('镜头生成与恢复', () => {
       adapter,
       storage,
       service,
-      fakeConfig({ COMFYUI_GENERATION_TIMEOUT_MS: 1000, COMFYUI_POLL_INTERVAL_MS: 1 }),
+      fakeConfig({
+        COMFYUI_GENERATION_TIMEOUT_MS: 1000,
+        COMFYUI_POLL_INTERVAL_MS: 1,
+        VIDEO_GEN_POLL_ERROR_TOLERANCE_MS: 0,
+      }),
       fitter,
     )
     generation = generations.seed({
@@ -540,6 +544,60 @@ describe('镜头生成与恢复', () => {
     const submit = jest.spyOn(adapter, 'submit')
     await expect(jobs.generate(generation, assets)).rejects.toThrow('未能确认')
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('查单短暂失败在容忍时长内继续轮询，不中断整轮', async () => {
+    const tolerant = new VideoClipJobService(
+      clips as never,
+      generations as never,
+      adapter,
+      storage,
+      service,
+      fakeConfig({
+        COMFYUI_GENERATION_TIMEOUT_MS: 5000,
+        COMFYUI_POLL_INTERVAL_MS: 1,
+        VIDEO_GEN_POLL_ERROR_TOLERANCE_MS: 60_000,
+      }),
+      fitter,
+    )
+    const flaky = new IntegrationError('video-gen', '百炼查询超时或响应异常：连接被对方重置', true)
+    const status = jest.spyOn(adapter, 'getStatus')
+    for (let i = 0; i < 5; i++) status.mockRejectedValueOnce(flaky)
+    const submit = jest.spyOn(adapter, 'submit')
+    await expect(tolerant.generate(generation, assets)).resolves.toHaveLength(1)
+    expect(status).toHaveBeenCalledTimes(6)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect([...clips.rows.values()][0]?.status).toBe(VideoClipStatus.SUCCEEDED)
+  })
+
+  it('中断巡检只查单取回，不提交也不推进生成任务', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    const row = clips.rows.get(clip!.id)!
+    Object.assign(row, { status: VideoClipStatus.RUNNING, externalId: 'task-1' })
+    generation.status = VideoGenerationStatus.SCRIPTED
+    const submit = jest.spyOn(adapter, 'submit')
+    await expect(jobs.settleOrphan(row)).resolves.toBe('succeeded')
+    expect(submit).not.toHaveBeenCalled()
+    expect(row.status).toBe(VideoClipStatus.SUCCEEDED)
+    expect(await storage.get(row.storageKey!)).toBeTruthy()
+    expect(generations.rows.get(generation.id)?.status).toBe(VideoGenerationStatus.SCRIPTED)
+  })
+
+  it('中断巡检遇到仍在执行或可重试错误时保持执行中，明确失败时标记失败', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    const row = clips.rows.get(clip!.id)!
+    Object.assign(row, { status: VideoClipStatus.RUNNING, externalId: 'task-1' })
+    const status = jest
+      .spyOn(adapter, 'getStatus')
+      .mockResolvedValueOnce({ status: VideoClipStatus.RUNNING })
+      .mockRejectedValueOnce(new IntegrationError('video-gen', '网络抖动', true))
+      .mockResolvedValueOnce({ status: VideoClipStatus.FAILED, error: '厂商失败' })
+    await expect(jobs.settleOrphan(row)).resolves.toBe('running')
+    await expect(jobs.settleOrphan(row)).resolves.toBe('running')
+    expect(row).toMatchObject({ status: VideoClipStatus.RUNNING, error: '网络抖动' })
+    await expect(jobs.settleOrphan(row)).resolves.toBe('failed')
+    expect(row).toMatchObject({ status: VideoClipStatus.FAILED, error: '厂商失败' })
+    status.mockRestore()
   })
 
   it('下载失败重试耗尽后仍保存外部引用，下一次只下载', async () => {

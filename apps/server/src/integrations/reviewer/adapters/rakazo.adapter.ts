@@ -1,7 +1,8 @@
 /**
  * @file bot 校验 Rakazo 适配器
- * @description 通过 Rakazo bot API 为每类校验对象调用对应的 bot：组织评分提示词、创建 bot 任务并轮询到结束（遇到追问时补发一次说明），从回复中提取最后一个 JSON 对象，经 Zod 与维度校验后生成评分表；负责请求超时、整体超时、限流与错误转换为 IntegrationError。同一进程内以幂等键复用已创建的 bot 任务，日志只记录任务 id、状态与耗时，不输出 API Key 与回复全文。
+ * @description 通过 Rakazo bot API 为每类校验对象调用对应的 bot：组织评分提示词、创建 bot 任务并轮询到结束（遇到追问时补发一次说明），从回复中提取最后一个 JSON 对象，经 Zod 与维度校验后生成评分表；负责请求超时、整体超时、限流与错误转换为 IntegrationError。提示词带由幂等键派生的校验口令，bot 回传的口令不一致时说明拿到了其他材料的评分表，丢弃后重建任务。同一进程内以幂等键复用已创建的 bot 任务，日志只记录任务 id、状态与耗时，不输出 API Key 与回复全文。
  */
+import { createHash } from 'crypto'
 import { setTimeout as sleep } from 'timers/promises'
 import { Logger } from '@nestjs/common'
 import {
@@ -37,6 +38,16 @@ const MAX_TRACKED_TASKS = 500
 const MAX_FOLLOW_UPS = 1
 /** 未给出 Retry-After 时，限流后等待的时间 */
 const DEFAULT_RETRY_AFTER_MS = 60_000
+/** 评分表口令不一致时，在同一次调用内重建任务的次数 */
+const MAX_MISMATCH_RETRIES = 1
+
+/**
+ * 同一 bot 并发处理多份材料时，Rakazo 曾把另一份材料的评分表作为本任务结果返回。
+ * 口令只由幂等键派生，重试同一次校验时保持不变，其他校验的口令必然不同。
+ */
+export function reviewTokenOf(idempotencyKey: string): string {
+  return createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 16)
+}
 
 const TaskSchema = z.object({
   id: z.string().min(1),
@@ -85,6 +96,13 @@ const BotScorecardSchema = z.object({
 type BotScorecard = z.infer<typeof BotScorecardSchema>
 
 type HttpMethod = 'GET' | 'POST'
+
+/** bot 回传的口令与本次校验不符 */
+class ReviewMismatchError extends IntegrationError {
+  constructor(message: string) {
+    super(CAPABILITY, message, true)
+  }
+}
 
 /** 带 HTTP 状态的 Rakazo 错误，轮询时据此识别限流 */
 class RakazoHttpError extends IntegrationError {
@@ -170,7 +188,9 @@ export function extractLastJsonObject(text: string): Record<string, unknown> | n
 }
 
 function buildReviewPrompt(input: ReviewInput): string {
+  const token = reviewTokenOf(input.idempotencyKey)
   const example = {
+    reviewToken: token,
     verdict: 'pass | revise | fail',
     score: 0,
     dimensions: input.dimensions.map(d => ({ key: d.key, score: 0, comment: '评语' })),
@@ -193,6 +213,7 @@ function buildReviewPrompt(input: ReviewInput): string {
     ...(input.guidance ? ['', input.guidance] : []),
     '',
     '评分规则：',
+    `- reviewToken：原样填写 "${token}"，用于核对评分表属于本次材料。`,
     '- score：总分，0–100 的整数，综合各维度给出。',
     '- verdict：pass（合格）、revise（需要修改）或 fail（不合格）。',
     `- dimensions：必须且只能包含以上 ${input.dimensions.length} 个维度，key 保持原样，comment 用中文说明打分依据。`,
@@ -317,6 +338,16 @@ export class RakazoReviewerAdapter implements ReviewerPort {
 
   private async runReview(input: ReviewInput): Promise<ReviewResult> {
     const startedAt = Date.now()
+    for (let round = 0; ; round += 1) {
+      try {
+        return await this.runTask(input, startedAt)
+      } catch (error) {
+        if (!(error instanceof ReviewMismatchError) || round >= MAX_MISMATCH_RETRIES) throw error
+      }
+    }
+  }
+
+  private async runTask(input: ReviewInput, startedAt: number): Promise<ReviewResult> {
     const deadline = startedAt + input.timeoutMs
     const bot = this.options.bots[input.subject]
     const key = input.idempotencyKey
@@ -415,6 +446,7 @@ export class RakazoReviewerAdapter implements ReviewerPort {
         false,
       )
     }
+    this.assertOwnScorecard(input, task, raw)
     let scorecard: Scorecard
     try {
       scorecard = toScorecard(raw, input, this.reviewerOf(input.subject), new Date().toISOString())
@@ -432,6 +464,23 @@ export class RakazoReviewerAdapter implements ReviewerPort {
       durationMs,
     })
     return { scorecard, durationMs }
+  }
+
+  private assertOwnScorecard(
+    input: ReviewInput,
+    task: RakazoTask,
+    raw: Record<string, unknown>,
+  ): void {
+    const echoed = raw.reviewToken
+    const log = { subject: input.subject, taskId: task.id, idempotencyKey: input.idempotencyKey }
+    if (echoed === undefined) {
+      this.logger.warn({ msg: 'Rakazo 评分表未带校验口令，无法核对归属', ...log })
+      return
+    }
+    if (echoed === reviewTokenOf(input.idempotencyKey)) return
+    this.tasks.delete(input.idempotencyKey)
+    this.logger.warn({ msg: 'Rakazo 返回了其他校验材料的评分表，已丢弃并重建任务', ...log })
+    throw new ReviewMismatchError(`Rakazo 任务 ${task.id} 返回了其他校验材料的评分表`)
   }
 
   private track(key: string, task: TrackedTask): void {

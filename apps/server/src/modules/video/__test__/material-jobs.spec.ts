@@ -189,8 +189,13 @@ describe('素材拓展队列任务', () => {
         generations as never,
         images as never,
         storage,
-        new VideoStudioActivityService(new FakeQueue() as never, new FakeQueue() as never),
+        new VideoStudioActivityService(
+          new FakeQueue() as never,
+          new FakeQueue() as never,
+          new FakeQueue() as never,
+        ),
         {} as never,
+        needs as never,
       )
       jobs = new MaterialImageJobService(
         generations as never,

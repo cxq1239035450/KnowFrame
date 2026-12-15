@@ -1,6 +1,6 @@
 /**
  * @file 视频参考图服务测试
- * @description 用内存仓储与 mock 存储验证首帧图与参考图的上传校验（大小、格式、数量上限）、首帧图只保留最新一张、名称的上传与修改、删除只删记录不删存储图片、从素材库添加与存入素材库、审核说明中的素材来源，以及渲染读取的存储位置与哈希；不连接数据库与外部存储。
+ * @description 用内存仓储与 mock 存储验证首帧图与参考图的上传校验（大小、格式、数量上限）、首帧图只保留最新一张、名称的上传与修改、删除只删记录不删存储图片、从素材库添加与存入素材库、审核说明中的素材来源与素材拓展需求说明，以及渲染读取的存储位置与哈希；不连接数据库与外部存储。
  */
 import {
   AssetAuthenticity,
@@ -19,6 +19,7 @@ import type { AssetEntity } from '@modules/asset/entities/asset.entity'
 import { sha256 } from '@utils/hash.util'
 import { InMemoryRepository as AssetRepository } from '@utils/__test__/in-memory.fakes'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
+import type { VideoMaterialNeedEntity } from '../entities/video-material-need.entity'
 import type { VideoReferenceImageEntity } from '../entities/video-reference-image.entity'
 import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
 import { ReferenceImageService } from '../references/reference-image.service'
@@ -36,6 +37,7 @@ describe('ReferenceImageService', () => {
   let assets: AssetLibraryService
   let generations: InMemoryRepository<VideoGenerationEntity>
   let images: InMemoryRepository<VideoReferenceImageEntity>
+  let needs: InMemoryRepository<VideoMaterialNeedEntity>
   let storage: MockStorageAdapter
   let service: ReferenceImageService
   let clipQueue: FakeQueue
@@ -44,6 +46,7 @@ describe('ReferenceImageService', () => {
   beforeEach(() => {
     generations = new InMemoryRepository<VideoGenerationEntity>()
     images = new InMemoryRepository<VideoReferenceImageEntity>()
+    needs = new InMemoryRepository<VideoMaterialNeedEntity>()
     storage = new MockStorageAdapter()
     clipQueue = new FakeQueue()
     assetRows = new AssetRepository<AssetEntity>()
@@ -52,8 +55,13 @@ describe('ReferenceImageService', () => {
       generations as never,
       images as never,
       storage,
-      new VideoStudioActivityService(new FakeQueue() as never, clipQueue as never),
+      new VideoStudioActivityService(
+        new FakeQueue() as never,
+        clipQueue as never,
+        new FakeQueue() as never,
+      ),
       assets,
+      needs as never,
     )
     generation = generations.seed({})
   })
@@ -258,6 +266,33 @@ describe('ReferenceImageService', () => {
         [frame.firstFrame!.id, { name: '开场', origin: '来自素材库“展厅实拍阀门”，标注为实拍' }],
       ]),
     )
+  })
+
+  it('素材拓展生成的参考图在审核说明中附上需求名称、用途与提示词，需求已删除时只用名称', async () => {
+    const added = await service.addGenerated(generation.id, {
+      id: '00000000-0000-4000-8000-0000000000a1',
+      name: '车间远景',
+      bytes: PNG_BYTES,
+    })
+    const orphan = await service.addGenerated(generation.id, {
+      id: '00000000-0000-4000-8000-0000000000a2',
+      name: '包装特写',
+      bytes: PNG_BYTES,
+    })
+    needs.seed({
+      generationId: generation.id,
+      imageId: added.id,
+      name: '车间远景',
+      purpose: '开场建立场景',
+      prompt: '明亮的阀门装配车间远景',
+    })
+    const notes = await service.loadNotes(generation.id)
+    expect(notes.get(added.id)).toMatchObject({
+      name: '车间远景',
+      generated: { name: '车间远景', purpose: '开场建立场景', prompt: '明亮的阀门装配车间远景' },
+    })
+    expect(notes.get(added.id)?.origin).toContain('不能作为实拍或事实依据')
+    expect(notes.get(orphan.id)?.generated).toEqual({ name: '包装特写' })
   })
 
   it('从素材库添加沿用任务执行中、数量上限与素材归档的限制', async () => {

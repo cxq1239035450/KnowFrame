@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { VideoClipModel, VideoClipStatus } from '@knowframe/shared'
-import { IntegrationError } from '../../integration.error'
+import { describeNetworkError, IntegrationError } from '../../integration.error'
 import { downloadHappyWanResult } from '../happywan-recovery'
 import { readVideoResult } from '../video-result'
 import { VideoGenAssetError, VideoGenSubmissionRejectedError } from '../video-gen.error'
@@ -37,6 +37,8 @@ interface DashScopeOptions {
   apiKey: string
   resolution: VideoGenSpec['resolution']
   requestTimeoutMs: number
+  /** 结果存放在百炼 OSS，跨区下载可能只有几十 KB/s，需与查单超时分开配置 */
+  downloadTimeoutMs: number
   maxVideoBytes: number
 }
 function imageUrl(ref: VideoGenImageRef, bytes?: Buffer): string {
@@ -159,7 +161,7 @@ export class DashScopeVideoGenAdapter implements VideoGenPort {
     if (task.task_status !== 'SUCCEEDED')
       throw new IntegrationError('video-gen', '百炼视频尚不可下载', false)
     return readVideoResult(
-      await downloadHappyWanResult(task.video_url, this.options.requestTimeoutMs),
+      await downloadHappyWanResult(task.video_url, this.options.downloadTimeoutMs),
       this.options.maxVideoBytes,
     )
   }
@@ -193,8 +195,11 @@ export class DashScopeVideoGenAdapter implements VideoGenPort {
       if (error instanceof IntegrationError) throw error
       throw new IntegrationError(
         'video-gen',
-        submitting ? '百炼提交结果未知，请核对原任务' : '百炼查询超时或响应异常',
+        submitting
+          ? '百炼提交结果未知，请核对原任务'
+          : '百炼查询超时或响应异常：' + describeNetworkError(error),
         !submitting,
+        { cause: error },
       )
     }
   }

@@ -316,6 +316,13 @@ export class VideoGenerationEntity {
   @Column({ type: 'timestamptz', nullable: true, comment: '脚本校验状态最近一次变化的时间' })
   scriptReviewUpdatedAt: Date | null
 
+  @Column({
+    type: 'timestamptz',
+    nullable: true,
+    comment: '最近一次提交脚本校验或生成前审核的时间，供页面计算审核耗时；未提交时为空',
+  })
+  scriptReviewStartedAt: Date | null
+
   @Index()
   @CreateDateColumn({ type: 'timestamptz', comment: '创建时间' })
   createdAt: Date

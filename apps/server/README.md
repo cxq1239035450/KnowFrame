@@ -32,7 +32,7 @@ intel 与 video 只使用 knowledge 导出的入库审批与检索服务，二�
 ```bash
 cp .env.example .env         # 变量说明见 src/configs/env.config.ts
 pnpm migration:run           # 执行迁移
-pnpm dev                     # 开发模式（默认 API 进程内同时消费队列）
+pnpm dev                     # 仅 API 开发模式（API_RUN_WORKERS 为 true 时进程内同时消费队列）
 pnpm build && pnpm start     # 生产模式 API
 pnpm start:worker            # 单独的 worker 进程（API 需设置 API_RUN_WORKERS=false）
 pnpm test                    # Jest 单元测试
@@ -40,7 +40,7 @@ pnpm test                    # Jest 单元测试
 
 修改实体后生成迁移：`pnpm migration:generate src/migrations/<名称>`，生成后人工检查。
 
-开发服务通过 `tsconfig.dev.json` 编译到 `.dev/dist`，生产构建仍输出到 `dist`。两者的增量编译缓存也各自独立，运行 `pnpm build` 不会清掉开发服务的入口文件。启动开发后端请使用 `pnpm dev`，避免直接以默认配置运行 `nest start --watch`；同一工作区只启动一组开发服务。
+开发服务通过 `tsconfig.dev.json` 编译到 `.dev/dist`，生产构建仍输出到 `dist`。两者的增量编译缓存也各自独立，运行 `pnpm build` 不会清掉开发服务的入口文件。启动开发后端请在仓库根目录使用 `pnpm dev`，避免直接以默认配置运行 `nest start --watch`；同一工作区只启动一组开发服务。
 
 ## 企业工作空间
 
@@ -55,7 +55,7 @@ API 与 worker 使用 `kf_workspace` 的可更新视图，迁移 CLI 使用 `pub
 
 ## 独立开发进程
 
-在仓库根目录分别启动 pnpm dev:api 和 pnpm dev:worker，后者读取源码并持续消费队列，无热重载。镜头生成恢复策略见 [video](src/modules/video/README.md)。
+在仓库根目录运行 `pnpm dev` 时，API（`API_RUN_WORKERS=false`，热重载）与 worker（`dev:worker`，读取源码、无热重载）分进程启动，改代码只重启 API，不会中断进行中的队列任务。也可以分别启动 `pnpm dev:api` 和 `pnpm dev:worker`；`pnpm dev:inline` 保留旧的单进程模式。镜头生成恢复策略见 [video](src/modules/video/README.md)。
 
 ## 长视频
 

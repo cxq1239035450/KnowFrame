@@ -1,10 +1,10 @@
 /**
  * @file 镜头素材执行服务
- * @description 在独立队列生成和保存素材，提交前持久化 submitting，重启后只核对已有提交，下载失败不重新付费生成。先查单再按上游依赖并发，生成与剪辑从同一快照读取范围和原声设置。
+ * @description 在独立队列生成和保存素材，提交前持久化 submitting，重启后只核对已有提交，下载失败不重新付费生成；查单短暂失败在容忍时长内持续重试。先查单再按上游依赖并发，生成与剪辑从同一快照读取范围和原声设置。另为中断巡检提供单次查单取回，不推进生成任务状态。
  */
 import { buffer } from 'stream/consumers'
 import { setTimeout as delay } from 'timers/promises'
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
@@ -65,6 +65,8 @@ function composeClip(
 
 @Injectable()
 export class VideoClipJobService {
+  private readonly logger = new Logger(VideoClipJobService.name)
+
   constructor(
     @InjectRepository(VideoClipEntity) private readonly clips: Repository<VideoClipEntity>,
     @InjectRepository(VideoGenerationEntity)
@@ -305,41 +307,31 @@ export class VideoClipJobService {
       )
     }
     const deadline = Date.now() + this.config.get('COMFYUI_GENERATION_TIMEOUT_MS', { infer: true })
+    const tolerance = this.config.get('VIDEO_GEN_POLL_ERROR_TOLERANCE_MS', { infer: true })
     let consecutiveErrors = 0
+    let firstErrorAt = 0
     while (Date.now() < deadline) {
       await this.assertCurrent(generation)
       try {
-        const state = await this.generator.getStatus(request, externalId)
-        await this.clips.update(
-          { id: clip.id, status: In(UNFINISHED_STATUSES) },
-          {
-            status: state.status,
-            providerTaskId: state.providerTaskId ?? clip.providerTaskId,
-            error: state.error ?? null,
-          },
-        )
-        if (state.status === VideoClipStatus.GENERATED) {
-          const video = await this.generator.getResult(request, externalId)
-          const storageKey = `video-studio/clips/${generation.id}/${clip.id}.mp4`
-          await this.storage.put({ key: storageKey, body: video, contentType: 'video/mp4' })
-          await this.clips.update(
-            { id: clip.id, status: In(UNFINISHED_STATUSES) },
-            { storageKey, status: VideoClipStatus.SUCCEEDED, error: null },
-          )
-          clip.storageKey = storageKey
-          return video
-        }
-        if (state.status === VideoClipStatus.FAILED || state.status === VideoClipStatus.UNKNOWN) {
-          throw BusinessException.invalidState(state.error ?? '镜头生成未成功')
-        }
+        const video = await this.checkOnce(clip, request, externalId, generation.id)
+        if (video) return video
         consecutiveErrors = 0
       } catch (error) {
-        if (!(error instanceof IntegrationError) || !error.retryable || ++consecutiveErrors >= 3) {
+        if (!(error instanceof IntegrationError) || !error.retryable) {
           if (error instanceof IntegrationError)
-            await this.clips.update(
-              { id: clip.id, status: In(UNFINISHED_STATUSES) },
-              { error: error.message },
-            )
+            await this.recordClipError(clip.id, error.message)
+          throw error
+        }
+        if (consecutiveErrors++ === 0) firstErrorAt = Date.now()
+        this.logger.warn({
+          msg: '镜头查单或下载暂时失败，稍后重试',
+          generationId: generation.id,
+          clipId: clip.id,
+          errors: consecutiveErrors,
+          reason: error.message,
+        })
+        if (consecutiveErrors >= 3 && Date.now() - firstErrorAt >= tolerance) {
+          await this.recordClipError(clip.id, error.message)
           throw error
         }
       }
@@ -350,5 +342,64 @@ export class VideoClipJobService {
       { error: '等待超时，原任务可能仍在执行。按原参数恢复生成会继续查询。' },
     )
     throw BusinessException.invalidState('镜头生成等待超时，可恢复查询，不会重新付费提交')
+  }
+
+  /**
+   * 查一次厂商状态并在完成时下载入库，返回视频；仍在执行返回 null，明确失败抛错。
+   * 只查询既有任务，不会产生新的提交费用。
+   */
+  private async checkOnce(
+    clip: VideoClipEntity,
+    request: VideoGenRequest,
+    externalId: string,
+    generationId: string,
+  ): Promise<Buffer | null> {
+    const state = await this.generator.getStatus(request, externalId)
+    await this.clips.update(
+      { id: clip.id, status: In(UNFINISHED_STATUSES) },
+      {
+        status: state.status,
+        providerTaskId: state.providerTaskId ?? clip.providerTaskId,
+        error: state.error ?? null,
+      },
+    )
+    if (state.status === VideoClipStatus.GENERATED) {
+      const video = await this.generator.getResult(request, externalId)
+      const storageKey = `video-studio/clips/${generationId}/${clip.id}.mp4`
+      await this.storage.put({ key: storageKey, body: video, contentType: 'video/mp4' })
+      await this.clips.update(
+        { id: clip.id, status: In(UNFINISHED_STATUSES) },
+        { storageKey, status: VideoClipStatus.SUCCEEDED, error: null },
+      )
+      clip.storageKey = storageKey
+      return video
+    }
+    if (state.status === VideoClipStatus.FAILED || state.status === VideoClipStatus.UNKNOWN) {
+      throw BusinessException.invalidState(state.error ?? '镜头生成未成功')
+    }
+    return null
+  }
+
+  private async recordClipError(clipId: string, error: string): Promise<void> {
+    await this.clips.update({ id: clipId, status: In(UNFINISHED_STATUSES) }, { error })
+  }
+
+  /**
+   * 渲染任务中断后仍停留在执行中的镜头：按原快照查一次厂商任务，完成则取回入库。
+   * 不要求生成任务处于渲染中，也不推进生成任务状态；下一次预览会把它识别为可复用。
+   */
+  async settleOrphan(clip: VideoClipEntity): Promise<'succeeded' | 'running' | 'failed'> {
+    const parsed = VideoGenRequestSchema.safeParse(clip.request)
+    if (!parsed.success || !clip.externalId) return 'failed'
+    try {
+      const video = await this.checkOnce(clip, parsed.data, clip.externalId, clip.generationId)
+      return video ? 'succeeded' : 'running'
+    } catch (error) {
+      if (error instanceof IntegrationError) {
+        await this.recordClipError(clip.id, error.message)
+        if (error.retryable) return 'running'
+      }
+      return 'failed'
+    }
   }
 }

@@ -99,7 +99,11 @@ describe('ProductViewService', () => {
       views as never,
       queue as never,
       storage,
-      new VideoStudioActivityService(new FakeQueue() as never, clipQueue as never),
+      new VideoStudioActivityService(
+        new FakeQueue() as never,
+        clipQueue as never,
+        new FakeQueue() as never,
+      ),
       new AssetLibraryService(new AssetRepository<AssetEntity>() as never, storage),
     )
   })

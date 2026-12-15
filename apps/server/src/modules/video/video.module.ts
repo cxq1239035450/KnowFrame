@@ -46,6 +46,7 @@ import { VideoStudioController } from './studio/video-studio.controller'
 import { VideoClipService } from './clips/video-clip.service'
 import { VideoClipsController } from './clips/video-clips.controller'
 import { VideoMaterialNeedEntity } from './entities/video-material-need.entity'
+import { VideoImageObservationEntity } from './entities/video-image-observation.entity'
 import { VideoMaterialVersionEntity } from './entities/video-material-version.entity'
 import { VideoProductViewEntity } from './entities/video-product-view.entity'
 import { VideoReferenceImageEntity } from './entities/video-reference-image.entity'
@@ -64,6 +65,7 @@ import { ReferenceImagesController } from './references/reference-images.control
       VideoClipEntity,
       VideoProductViewEntity,
       VideoReferenceImageEntity,
+      VideoImageObservationEntity,
       VideoMaterialNeedEntity,
       VideoMaterialVersionEntity,
       VideoRenderEntity,
@@ -75,6 +77,7 @@ import { ReferenceImagesController } from './references/reference-images.control
     BullModule.registerQueue(
       { name: QueueName.VIDEO_STUDIO },
       { name: QueueName.VIDEO_CLIPS },
+      { name: QueueName.VIDEO_COMPOSE },
       { name: QueueName.VIDEO_PRODUCT_VIEWS },
       { name: QueueName.VIDEO_MATERIAL_PROPOSALS },
       { name: QueueName.VIDEO_MATERIAL_IMAGES },

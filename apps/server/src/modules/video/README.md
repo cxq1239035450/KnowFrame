@@ -21,12 +21,12 @@
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `compose/`                                                                               | 成片合成器（`CLIP_COMPOSER`）：把 HappyWan 镜头素材按脚本时间轴裁切、缩放补边、拼接并按任务的 `captionsEnabled` 叠加字幕（关闭时不绘制字幕、不需要字体）；镜头带原生声音时保留原声，否则输出静音音轨；统一使用 FFmpeg（参数以数组传入）                                                                                                                                                                                                                                                                                             |
 | `media/`                                                                                 | 旧成片渲染器（mock / ffmpeg / remotion，含静态图回退）；代码保留但不再接入渲染主链路，`process.util` 等工具仍被抽帧与合成器复用                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `entities/`                                                                              | 工作室实体：`video_generations`（生成任务，含关联行业 `topic_id`、发布文案与推荐 Hashtag、创作依据、参考资料引用 `citations` / `persona_citation` / `trend_citation` 与脚本校验字段）、`video_renders`（成片，上传的成片 `(workspace_id, sha256)` 唯一，生成任务渲染的成片 `(generation_id, sha256)` 唯一）、`video_ratings`（评分，`(render_id, rater_id)` 唯一）、`video_analyses`（视频分析，`sha256` 不唯一：同一视频可以带不同关注点多次分析）、`video_publications`（发布记录，`(render_id, placement)` 唯一，含最新数据）、`video_publication_snapshots`（每次同步的数据快照） |
+| `entities/`                                                                              | 工作室实体：`video_generations`（生成任务，含关联行业 `topic_id`、发布文案与推荐 Hashtag、创作依据、参考资料引用 `citations` / `persona_citation` / `trend_citation` 与脚本校验字段）、`video_renders`（成片，上传的成片 `(workspace_id, sha256)` 唯一，生成任务渲染的成片 `(generation_id, sha256)` 唯一）、`video_ratings`（评分，`(render_id, rater_id)` 唯一）、`video_analyses`（视频分析，`sha256` 不唯一：同一视频可以带不同关注点多次分析）、`video_publications`（发布记录，`(render_id, placement)` 唯一，含最新数据）、`video_publication_snapshots`（每次同步的数据快照）、`video_image_observations`（生成前审核的逐图描述与素材对照缓存，`(workspace_id, kind, sha256, prompt_version)` 唯一） |
 | `dto/video-studio.dto.ts`、`dto/video-publication.dto.ts`                                | 工作室与视频发布接口 DTO，schema 来自 `@knowframe/shared`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `studio/script-prompt.ts`、`studio/script-trade-prompt.ts`、`studio/script-normalize.ts` | 纯函数：脚本提示词（内容风格与画面风格、行业版位画像、爆款规律、知识库资料、投放平台说明，发布文案 / Hashtag / 创作依据要求；企业画像要点、外贸预设段落与外贸事实红线见 `script-trade-prompt.ts`）、Agent 输出与用户编辑的规范化（镜头时间轴、时长对齐、Hashtag 与创作依据规整）                                                                                                                                                                                                                                                                                                      |
 | `studio/rating-summary.ts`、`studio/media.util.ts`                                       | 纯函数：评分汇总；图片 / 视频格式识别与 Range 解析                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `studio/video-generation.service.ts` | 生成任务对外入口（控制器、镜头恢复与首页对话使用）：重新生成脚本、定向优化、脚本初审与修改发布文案在此处理，创建、查询与生产提交委托下列服务 |
-| `studio/video-studio-pipeline.service.ts` | 流水线推进的唯一入口：带 attempt 与审核版本条件更新到下一步骤后再投递 `video-studio` / `video-clips` 队列，投递失败标记失败 |
+| `studio/video-studio-pipeline.service.ts` | 流水线推进的唯一入口：带 attempt 与审核版本条件更新到下一步骤后再投递 `video-studio`（脚本）/ `video-clips`（镜头）/ `video-compose`（手工合成）队列，投递失败标记失败 |
 | `studio/video-generation-query.service.ts` | 工作室引擎信息、生成任务详情与分页列表（含 `productionReviewCurrent`）、参考图片定位与运行态查询 |
 | `studio/video-generation-create.service.ts` | 创建生成任务（可关联行业与企业画像）：解析创作模板与外贸选项、识别并保存参考图片，提交脚本步骤 |
 | `studio/video-production.service.ts` | 生成前审核、镜头预估、镜头 / 渲染提交与剪辑合成提交：核对草稿版本、三视图、首帧与审核后交给流水线 |
@@ -150,7 +150,7 @@ pending → scripting → scripted → rendering → clips_ready → composing �
               ↘ failed（script）   ↘ failed（video）       ↘ failed（compose）
 ```
 
-- 生成镜头与合成复用 video-clips 队列。合成步骤只接受 composing 状态和对应轮次。失败时保留已提交的剪辑快照与上次成片，可以重新提交合成。按相同分镜时间轴及生成方式重做镜头时保留字幕和原声设置。重新生成脚本或改变分镜时间轴、生成方式后，下次制作镜头将从脚本初始化字幕。
+- 生成镜头走 video-clips 队列（自动剪辑在镜头任务内完成），手工提交的合成走独立的 video-compose 队列，不排在其他长时间镜头任务之后。合成步骤只接受 composing 状态和对应轮次。失败时保留已提交的剪辑快照与上次成片，可以重新提交合成。按相同分镜时间轴及生成方式重做镜头时保留字幕和原声设置。重新生成脚本或改变分镜时间轴、生成方式后，下次制作镜头将从脚本初始化字幕。
 - 不在执行中的任务都可以重新生成脚本；已有脚本、产品三视图已确认且当前版本审核完成时才可以生成镜头。剪辑只读取已保存的镜头，缺失时提示更换。原一键渲染跳过待剪辑。
 - 每次提交一步都用条件更新 `WHERE id = ? AND attempt = <当前值>` 把状态推进到 `scripting` / `rendering` / `composing` 并令 `attempt + 1`，提交成功后再投递队列；并发提交只有一个成功，其余返回 409。
 - `running`：状态为 `scripting` / `rendering` / `composing` 且当前 attempt 的队列任务仍在排队或执行。`interrupted`：状态为执行中但队列任务已不存在或已结束（例如 worker 中途退出），此时允许重新提交。
@@ -182,7 +182,7 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 
 ### 素材拓展（AI 画面参考图）
 
-- 可选功能，不改变素材确认与生成门槛。流程：请 Agent 分析（`video-material-proposals` 队列，任务名 `material-needs-propose`，`jobId = <generationId>-materials-propose-<round>`，`round` 为 `video_generations.material_proposal_round`，提交时条件加 1）→ 用户编辑、删除或手动新增 → 确认生成（`video-material-images` 队列，任务名 `material-image-generate`，`jobId = <needId>-image-<attempt>`）。两个队列均 `attempts = 1`、并发 1：本机 Agent 耗时长，失败后由用户决定是否重试。
+- 可选功能，不改变素材确认与生成门槛；页面入口在生成视频页「③ 审核与优化」。审核的素材建议由前端转换为待确认草稿（排除需实拍镜头），与已有待确认项一起经 `PUT /video-generations/:id/material-needs` 保存，没有单独的转换接口。流程：请 Agent 分析（`video-material-proposals` 队列，任务名 `material-needs-propose`，`jobId = <generationId>-materials-propose-<round>`，`round` 为 `video_generations.material_proposal_round`，提交时条件加 1）→ 用户编辑、删除或手动新增 → 确认生成（`video-material-images` 队列，任务名 `material-image-generate`，`jobId = <needId>-image-<attempt>`）。两个队列均 `attempts = 1`、并发 1：本机 Agent 耗时长，失败后由用户决定是否重试。
 - 需求分析使用写脚本的执行引擎（Agent 能力 `video-script`），生图使用三视图的执行引擎（`product-views`，默认本机 agy）。生图时附上已确认的三视图设定图与用户产品照片保持外观一致。
 - 硬性规则：标注 `【需实拍素材】` 的镜头永远不能作为目标镜头——保存、确认生成与 worker 执行时都在服务端校验（执行时目标镜头全部变为需实拍则直接失败，不调用 Agent；部分变为需实拍则跳过这些镜头并写入说明）；提示词、用途与名称不能含 `【需实拍素材】` 或 `[待补充：…]` 标记，提示词要求 Agent 不为待补充的事实（证书、数据、客户 Logo、工厂实景等）配图。
 - 生成完成后按 `<needId>-image-<attempt>` 推导的确定性 UUID 作为参考图加入（`video_reference_images.origin = 'ai_generated'`，重复执行不重复加图；名称避开已有参考图、分镜资源与非目标镜头正文），再在任务空闲时用 `attempt` + `status` 条件更新把资源绑定到目标镜头的 `resources`（正文未提及名称时补“（画面参考：<名称>）”）。任务执行中或脚本已更新则不绑定，只在需求的 `note` 中说明。
@@ -233,6 +233,10 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 
 - 脚本生成后自动初审，也可通过 `POST /video-generations/:id/script-reviews` 重新初审。初审根据文案和原图描述列出拍摄需求。
 - 生成前在三视图确认后保存并审核。视觉 Agent 逐图查看产品原图、已确认的设定图、首帧与参考图。Bot 结合文字证据、分镜、剧本和正负提示词，分别列出素材、剧本和运镜的问题与补充建议。模拟环境只校验文件，不声称识别图片。
+- 逐图描述缓存（`studio/video-review-assets.service.ts`、`studio/review-image-evidence.ts`）：每张图片的可观察事实按 `(工作空间, 用途 kind, 图片 sha256, REVIEW_IMAGE_PROMPT_VERSION)` 存入 `video_image_observations`；素材对照结论（外观一致性、缺少的视角）按整组送审图片的用途、称呼与 sha256 摘要另存一条（`kind = comparison`）。重新审核时图片与称呼都没变则不调用 Agent；只换了某几张图时，只把这几张交给 Agent 描述，并附上产品原图与设定图供对照，其余图片以已缓存的描述参与对照；只删除图片或改名时附上原图与设定图重新对照，不重新描述。每批成功后立即写入缓存（`orIgnore`），写入前同样检查输出不含存储位置、网址或凭据。修改逐图提示词时必须提高 `REVIEW_IMAGE_PROMPT_VERSION`，旧缓存随之失效。每次审核记录缓存命中数、新描述数、Agent 调用与重试次数及耗时（带 `generationId`）。
+- 素材拓展 AI 生成的参考图（`origin = ai_generated`）不送视觉 Agent。参考图服务的审核说明附上对应素材需求的名称、用途与生图提示词（截取前 200 字；需求已删除时只用参考图名称），写成“AI 生成，仅作构图/场景参考，不能作为实拍或事实依据”的文字证据。
+- 视觉核验单次限时 `VIDEO_REVIEW_VISUAL_TIMEOUT_MS`（默认 5 分钟），超时或可重试的失败自动重试一次（幂等键加 `-retry1`），仍失败则审核失败并提示稍后重新审核；不可重试的错误不重试。审核任务本身仍只执行一次。
+- 提交初审或生成前审核时写入 `script_review_started_at`，任务详情返回 `scriptReviewStartedAt`（ISO 时间，未提交为 null），页面据此显示审核已用时间；重写脚本时与其他审核字段一起清空。
 - 生成前审核不触发自动修订。用户可选择意见、补充事实并确认重写，也可以看完建议后自行决定是否继续。审核期间、失败或版本不符时，镜头和一键渲染入口均拒绝提交。API 与 worker 都核对脚本、分镜、引导模式、声音、设定图版本和有序图片摘要（是否烧录字幕仅影响后期合成，不使生成前审核失效，同时兼容历史审核摘要）。仅剪辑已有素材不受影响。
 - 补充素材沿用首帧和参考图接口。已选建议只作补拍清单，上传图片不会启动改写。
 - 定向优化复用脚本队列，剧本只允许改标题、正文、发布文案和选定镜头的字幕。运镜只允许改选定镜头的画面描述及正负提示词。保留分镜时间、独立剪辑轨中手改过的字幕（同步未手改的分镜字幕）、引用和上次成片。没有实际修改或结果越界时保留原稿。
@@ -345,6 +349,7 @@ bot 校验在外部服务中执行，单独使用 `video-review` 队列，避免
 | 变量                                                        | 作用                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `VIDEO_ANALYSIS_TIMEOUT_MS`                                 | 单次 Agent 分析超时，默认 900000                                                                                                                                                                                                                             |
+| `VIDEO_REVIEW_VISUAL_TIMEOUT_MS` | 生成前审核视觉核验的单次超时，默认 300000，超时自动重试一次 |
 | `VIDEO_ANALYSIS_FRAME_COUNT`                                | 至少抽取的关键帧数（1–16），默认 8；镜头太少时按时长均匀补足                                                                                                                                                                                                 |
 | `VIDEO_ANALYSIS_MAX_FRAMES`                                 | 最多抽取的关键帧数（1–32），默认 24                                                                                                                                                                                                                          |
 | `VIDEO_ANALYSIS_SCENE_THRESHOLD`                            | 镜头切换检测阈值（ffmpeg scene 分数 0.05–0.9，越小越敏感），默认 0.3                                                                                                                                                                                         |
@@ -363,7 +368,7 @@ bot 校验在外部服务中执行，单独使用 `video-review` 队列，避免
 
 ## ComfyUI 镜头素材
 
-video-clips 队列只在 VideoWorkerModule 注册，执行镜头生成及后续合成，不阻塞 video-studio 的脚本任务。队列 attempts=1；查询与下载遇到可重试接入错误最多连续重试 3 次，耗尽后保留外部引用供下一次渲染恢复，付费提交不自动重试。
+video-clips 队列只在 VideoWorkerModule 注册，执行镜头生成及自动剪辑，不阻塞 video-studio 的脚本任务。video-compose 队列同样只在 worker 注册，由 VideoComposeProcessor 单并发执行用户提交的合成（任务编号 `<id>-compose-<attempt>`），只接受 `operation=compose`；合成运行状态先查 video-compose，再回退查本轮镜头任务（自动剪辑）。队列 attempts=1；查询与下载遇到可重试接入错误最多连续重试 3 次，耗尽后保留外部引用供下一次渲染恢复，付费提交不自动重试。
 
 - 新增 video_clips 实体及迁移：请求快照（固定版本与服务地址）、inputHash、唯一 requestKey、状态、prompt id、可取得的厂商 task id、storageKey。外部引用不作为 API 数据返回。
 - POST /video-generations/:id/render 可选 clipAudio、regenerateClipIds、clipResolution（480P/720P/1080P）与 clipModel（happywan/happywan-prime）。clipAudio、clipResolution、clipModel 未传沿用该任务设置（存于 video_generations.clip_audio / clip_resolution / clip_model，为空表示沿用服务端默认），clip_audio 默认 false。原 generateClips 开关已删除：每次渲染都生成镜头素材，提交前必须已确认三视图设定图（首帧模式还需首帧图）。未知/执行中素材不能勾选重做。渲染前检查所有镜头时长与参数，先条件更新生成任务再投递队列。
@@ -385,4 +390,6 @@ video-clips 队列只在 VideoWorkerModule 注册，执行镜头生成及后续�
 
 生成前审核、预览和执行使用共同的段首设置。分镜的可选 entryGuide 保存于原 shots JSON。tail 表示上段末帧起拍，context 表示末帧追加到已有参考图末尾，UUID 仅允许本任务的普通参考图。未设置沿用历史请求。上游版本与实际裁切时长参与匹配，预估不取媒体。worker 通过本模块 FFmpeg 封装抽取 PNG，按任务、来源版本及截点缓存，提交时使用真实文件哈希。新引导请求必须显式授权付费范围。素材响应可含 previousClipId 和 updatedAt。
 
-ClipRecoveryService 在 worker 逐企业检查失活的镜头任务。仍在执行、已明确失败、原队列记录缺失或需要新提交时保留人工处理。恢复使用空授权和旧轮次条件更新。合成可选 captionPosition，仅作用于字幕滤镜，默认位置保持兼容。
+ClipRecoveryService 在 worker 逐企业检查失活的镜头任务。仍在执行、已明确失败、原队列记录缺失或需要新提交时保留人工处理。恢复使用空授权和旧轮次条件更新。此外，执行中（running / generated）且已有厂商任务号、超过 5 分钟无人查单的镜头，只要所属生成任务没有存活的渲染任务（不论生成任务当前是 scripted、failed 还是其他状态），巡检都会按原快照查一次单：完成则下载入库并标记成功，明确失败则标记失败，仍在执行或网络异常则留待下次巡检；只查询不提交，不产生新费用，也不推进生成任务状态，下次预览会把它识别为可复用。
+
+轮询查单或下载出现可重试错误（网络中断、超时、5xx、限流）时继续重试，连续失败至少 3 次且持续超过 VIDEO_GEN_POLL_ERROR_TOLERANCE_MS（默认 600000）才判定本轮失败；每次失败都会记录带底层网络原因的警告日志。合成可选 captionPosition，仅作用于字幕滤镜，默认位置保持兼容。

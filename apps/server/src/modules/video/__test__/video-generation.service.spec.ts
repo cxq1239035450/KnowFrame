@@ -145,6 +145,7 @@ describe('VideoGenerationService', () => {
   let queue: FakeQueue
   let reviewQueue: FakeQueue
   let clipQueue: FakeQueue
+  let composeQueue: FakeQueue
   let storage: MockStorageAdapter
   let service: VideoGenerationService
   let scriptReview: VideoScriptReviewService
@@ -180,6 +181,7 @@ describe('VideoGenerationService', () => {
     queue = new FakeQueue()
     reviewQueue = new FakeQueue()
     clipQueue = new FakeQueue()
+    composeQueue = new FakeQueue()
     storage = new MockStorageAdapter()
     scriptReview = new VideoScriptReviewService(
       repository as never,
@@ -193,7 +195,11 @@ describe('VideoGenerationService', () => {
     )
     service = createGenerationService({
       repository,
-      activity: new VideoStudioActivityService(queue as never, clipQueue as never),
+      activity: new VideoStudioActivityService(
+        queue as never,
+        clipQueue as never,
+        composeQueue as never,
+      ),
       storage,
       composer: new MockClipComposer(),
       scriptReview,
@@ -838,6 +844,9 @@ describe('VideoGenerationService', () => {
     const row = repository.seed(scripted)
     const reviewed = await service.requestScriptReview(row.id)
     expect(reviewed.scriptReview).toMatchObject({ status: 'pending', running: true })
+    // 页面据提交时间计算审核已用时间，与状态更新时间同时写入
+    expect(reviewed.scriptReviewStartedAt).toBe(reviewed.scriptReview.updatedAt)
+    expect(reviewed.scriptReviewStartedAt).toEqual(expect.any(String))
     await expect(service.requestScriptReview(row.id)).rejects.toMatchObject({
       errorCode: ErrorCode.INVALID_STATE,
     })
@@ -1042,14 +1051,19 @@ describe('VideoGenerationService', () => {
     const row = repository.seed({ ...scripted, productViewsConfirmedIds: null })
     const edit = { clipIds: ['clip-1'], captionsEnabled: false, keepAudio: false, captions: [] }
     await expect(service.compose(row.id, { ...edit, attempt: 0 })).rejects.toThrow('任务已更新')
-    expect(clipQueue.jobs).toHaveLength(0)
+    expect(composeQueue.jobs).toHaveLength(0)
     expect(await service.compose(row.id, { ...edit, attempt: 1 })).toMatchObject({
       status: VideoGenerationStatus.COMPOSING,
       running: true,
     })
     expect(clips.editSources).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }), edit)
     expect(clips.validateRender).not.toHaveBeenCalled()
-    expect(clipQueue.jobs[0]?.data).toMatchObject({ operation: 'compose', attempt: 2 })
+    expect(clipQueue.jobs).toHaveLength(0)
+    expect(composeQueue.jobs[0]?.data).toMatchObject({ operation: 'compose', attempt: 2 })
+    expect(composeQueue.jobs[0]?.opts.jobId).toBe(`${row.id}-compose-2`)
+    expect(await service.get(row.id)).toMatchObject({ running: true })
+    composeQueue.states.clear()
+    expect(await service.get(row.id)).toMatchObject({ running: false, interrupted: true })
     expect(repository.rows.get(row.id)?.edit).toEqual(edit)
   })
   it('预估执行同一套审核与版本约束，正式提交前重新核验，失败素材未选重做时不投递', async () => {

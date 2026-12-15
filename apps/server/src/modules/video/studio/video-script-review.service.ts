@@ -103,6 +103,7 @@ export class VideoScriptReviewService {
     const generationId = current.id
     if (!current.script) throw BusinessException.invalidState('请先生成脚本')
     const reviewAttempt = current.scriptReviewAttempt + 1
+    const now = new Date()
     const result = await this.generationRepository.update(
       {
         id: generationId,
@@ -117,7 +118,8 @@ export class VideoScriptReviewService {
         scriptReviewAttempt: reviewAttempt,
         scriptReviewScorecard: null,
         scriptReviewError: null,
-        scriptReviewUpdatedAt: new Date(),
+        scriptReviewUpdatedAt: now,
+        scriptReviewStartedAt: now,
       },
     )
     if (!result.affected) {

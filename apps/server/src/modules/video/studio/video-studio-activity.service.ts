@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室任务运行状态
- * @description 使用当前轮次的队列状态判断任务能否修改，自动合成沿用本轮生成队列任务。退出或中断的任务可继续处理。
+ * @description 使用当前轮次的队列状态判断任务能否修改：脚本走 video-studio，镜头走 video-clips，手工合成走 video-compose，自动合成沿用本轮镜头队列任务。退出或中断的任务可继续处理。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Injectable } from '@nestjs/common'
@@ -23,10 +23,12 @@ export class VideoStudioActivityService {
   constructor(
     @InjectQueue(QueueName.VIDEO_STUDIO) private readonly studioQueue: Queue<StudioJobData>,
     @InjectQueue(QueueName.VIDEO_CLIPS) private readonly clipQueue: Queue<StudioJobData>,
+    @InjectQueue(QueueName.VIDEO_COMPOSE) private readonly composeQueue: Queue<StudioJobData>,
   ) {}
 
   queueOf(step: StudioStep): Queue<StudioJobData> {
-    return step === STUDIO_STEP.SCRIPT ? this.studioQueue : this.clipQueue
+    if (step === STUDIO_STEP.SCRIPT) return this.studioQueue
+    return step === STUDIO_STEP.COMPOSE ? this.composeQueue : this.clipQueue
   }
 
   async runtimeOf(

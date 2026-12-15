@@ -1,6 +1,6 @@
 /**
  * @file 镜头生成队列处理器
- * @description 每个 worker 按企业分配生成与合成槽位，繁忙企业延后让出槽位；付费提交不自动重试，恢复时复用数据库中的素材任务。
+ * @description 每个 worker 按企业分配镜头生成槽位（含自动剪辑；手工合成走 video-compose 队列），繁忙企业延后让出槽位；付费提交不自动重试，恢复时复用数据库中的素材任务。
  */
 import { Processor } from '@nestjs/bullmq'
 import { ConfigService } from '@nestjs/config'

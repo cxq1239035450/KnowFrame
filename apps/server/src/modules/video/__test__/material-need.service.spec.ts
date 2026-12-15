@@ -68,7 +68,11 @@ describe('MaterialNeedService', () => {
       new InMemoryRepository() as never,
       proposalQueue as never,
       imageQueue as never,
-      new VideoStudioActivityService(new FakeQueue() as never, clipQueue as never),
+      new VideoStudioActivityService(
+        new FakeQueue() as never,
+        clipQueue as never,
+        new FakeQueue() as never,
+      ),
     )
     generation = generations.seed({
       status: VideoGenerationStatus.SCRIPTED,

@@ -97,6 +97,7 @@ export function toVideoGenerationView(
       },
       runtime.scriptReviewRunning,
     ),
+    scriptReviewStartedAt: entity.scriptReviewStartedAt?.toISOString() ?? null,
     renderId: entity.renderId,
     videoUrl: entity.renderId ? renderMediaUrl(entity.renderId) : null,
     attempt: entity.attempt,

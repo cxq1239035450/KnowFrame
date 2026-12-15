@@ -1,6 +1,6 @@
 /**
  * @file 视频参考图服务
- * @description 首帧与参考图的上传、从素材库添加、素材拓展生成后加入（标注为 AI 生成，按 id 幂等，名称自动去重）、替换、改名、删除、存入素材库（AI 生成的固定标注为 AI 生成）及审核查询（AI 生成的参考图在审核说明中注明不能作为实拍依据）。从素材库添加时直接引用素材的存储文件（素材文件写入后不再改动、归档也不删除）。名称与素材说明只用于展示和审核，不进入渲染快照，任务执行中也可改名。按照本任务普通参考图的顺序提供绑定 ID，首帧不参与绑定。任务执行中不可改图，替换时保留旧文件供恢复。
+ * @description 首帧与参考图的上传、从素材库添加、素材拓展生成后加入（标注为 AI 生成，按 id 幂等，名称自动去重）、替换、改名、删除、存入素材库（AI 生成的固定标注为 AI 生成）及审核查询（AI 生成的参考图在审核说明中注明不能作为实拍依据，并附上素材拓展需求的名称、用途与提示词，供审核时代替画面分析）。从素材库添加时直接引用素材的存储文件（素材文件写入后不再改动、归档也不删除）。名称与素材说明只用于展示和审核，不进入渲染快照，任务执行中也可改名。按照本任务普通参考图的顺序提供绑定 ID，首帧不参与绑定。任务执行中不可改图，替换时保留旧文件供恢复。
  */
 import { randomUUID } from 'crypto'
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common'
@@ -27,6 +27,7 @@ import { sha256 } from '@utils/hash.util'
 import { sniffImage } from '@utils/image.util'
 import { type ClipImageRef, type ClipReferenceImages, imageRefOf } from '../clips/clip-plan'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
+import { VideoMaterialNeedEntity } from '../entities/video-material-need.entity'
 import { VideoReferenceImageEntity } from '../entities/video-reference-image.entity'
 import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
 import type { StoredMedia } from '../studio/media.util'
@@ -41,10 +42,19 @@ export interface UploadedReferenceImage {
 /** 渲染使用的首帧图与参考图（按上传时间正序） */
 export type RenderReferenceImages = ClipReferenceImages
 
+/** 素材拓展生成参考图时的需求说明 */
+export interface GeneratedImageNote {
+  name: string
+  purpose?: string
+  prompt?: string
+}
+
 /** 审核素材时对一张参考图的说明：用户起的名称，以及从素材库添加时的来源与真实性 */
 export interface ReferenceImageNote {
   name?: string
   origin?: string
+  /** 素材拓展 AI 生成的参考图：审核时用这段说明代替画面分析，不送视觉 Agent */
+  generated?: GeneratedImageNote
 }
 
 /** 素材拓展生成的一张图片 */
@@ -110,6 +120,8 @@ export class ReferenceImageService {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly activity: VideoStudioActivityService,
     private readonly assets: AssetLibraryService,
+    @InjectRepository(VideoMaterialNeedEntity)
+    private readonly needRepository: Repository<VideoMaterialNeedEntity>,
   ) {}
 
   async getSet(id: string): Promise<VideoReferenceImageSet> {
@@ -349,13 +361,20 @@ export class ReferenceImageService {
 
   /**
    * 参考图名称与素材来源只用于审核素材的说明，不进入渲染快照，改名或修改素材真实性不会让已有镜头请求失效。
-   * 素材已不存在时只保留名称。
+   * 素材已不存在时只保留名称。素材拓展生成的参考图附上需求的名称、用途与提示词，需求已删除时只用参考图名称。
    */
   async loadNotes(generationId: string): Promise<Map<string, ReferenceImageNote>> {
     const rows = await this.listRows(generationId)
     const assetNotes = await this.assets.reviewNotes(
       rows.flatMap(row => (row.assetId ? [row.assetId] : [])),
     )
+    const generatedIds = rows.flatMap(row =>
+      row.origin === VideoReferenceOrigin.AI_GENERATED ? [row.id] : [],
+    )
+    const needs = generatedIds.length
+      ? await this.needRepository.find({ where: { generationId, imageId: In(generatedIds) } })
+      : []
+    const needByImage = new Map(needs.map(need => [need.imageId, need]))
     return new Map(
       rows.flatMap(row => {
         const name = row.name?.trim()
@@ -370,9 +389,15 @@ export class ReferenceImageService {
               ]
             : []),
         ]
+        const need = needByImage.get(row.id)
         const note: ReferenceImageNote = {
           ...(name && { name }),
           ...(origins.length && { origin: origins.join('；') }),
+          ...(row.origin === VideoReferenceOrigin.AI_GENERATED && {
+            generated: need
+              ? { name: need.name, purpose: need.purpose, prompt: need.prompt }
+              : { name: name || '素材拓展图片' },
+          }),
         }
         return note.name || note.origin ? [[row.id, note] as const] : []
       }),

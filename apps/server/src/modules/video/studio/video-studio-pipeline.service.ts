@@ -101,6 +101,7 @@ export class VideoStudioPipelineService {
           isReviewInFlight(current.scriptReviewStatus) && {
             scriptReviewStatus: null,
             scriptReviewUpdatedAt: null,
+            scriptReviewStartedAt: null,
             scriptReviewError: null,
             scriptReviewScorecard: null,
           }),

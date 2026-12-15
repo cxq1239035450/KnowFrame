@@ -1,6 +1,6 @@
 /**
  * @file 百炼视频直连测试
- * @description 离线校验配置、素材顺序、付费提交边界、恢复路由与受限下载，不访问真实厂商。
+ * @description 离线校验配置、素材顺序、付费提交边界、恢复路由、查单网络错误原因与受限下载（独立超时），不访问真实厂商。
  */
 import { createHash } from 'node:crypto'
 import { ConfigService } from '@nestjs/config'
@@ -130,6 +130,25 @@ it('切换后只查询原通道，不把历史任务提交到新通道', async (
   await expect(api.submit(old, 'old')).rejects.toThrow('通道已切换')
   expect(await api.findSubmission(old, 'old')).toBeNull()
   expect(http.mock.calls[0]?.[0]).toBe('http://localhost:8188/queue')
+})
+it('查单网络错误可重试并带出底层原因，下载使用独立超时', async () => {
+  const reset = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('socket'), { code: 'ECONNRESET' }),
+  })
+  const url = 'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/out.mp4'
+  const timeout = jest.spyOn(AbortSignal, 'timeout')
+  jest
+    .spyOn(global, 'fetch')
+    .mockRejectedValueOnce(reset)
+    .mockResolvedValueOnce(result('SUCCEEDED', url))
+    .mockResolvedValueOnce(new Response(Buffer.from('0000ftypisom')))
+  const slow = generator({ ...direct, DASHSCOPE_VIDEO_DOWNLOAD_TIMEOUT_MS: '900000' })
+  await expect(slow.getStatus(request, 't1')).rejects.toMatchObject({
+    retryable: true,
+    message: expect.stringContaining('连接被对方重置（ECONNRESET）'),
+  })
+  await slow.getResult(request, 't1')
+  expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([120000, 120000, 900000])
 })
 it('限流后仅重查，拒绝非百炼下载地址', async () => {
   const http = jest

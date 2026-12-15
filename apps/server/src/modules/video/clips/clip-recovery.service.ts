@@ -1,6 +1,6 @@
 /**
  * @file 镜头队列中断恢复
- * @description 仅在 worker 内按企业巡检已经失去活跃队列任务的生成记录（支持仅生成素材与自动合成任务）。仅允许复用、查单、下载已有素材，任何新增提交都交给用户重新确认；同一任务连续自动恢复达到上限后熔断，防止外部异常卡单无限递增轮次。
+ * @description 仅在 worker 内按企业巡检已经失去活跃队列任务的生成记录（支持仅生成素材与自动合成任务）。仅允许复用、查单、下载已有素材，任何新增提交都交给用户重新确认；同一任务连续自动恢复达到上限后熔断，防止外部异常卡单无限递增轮次。另外逐个取回已无执行器跟进的执行中镜头（不论生成任务当前状态），只查单下载、不推进生成任务。
  */
 import {
   Injectable,
@@ -11,15 +11,17 @@ import {
 import { InjectQueue } from '@nestjs/bullmq'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
-import { LessThan, type Repository } from 'typeorm'
+import { In, IsNull, LessThan, Not, type Repository } from 'typeorm'
 import {
   VideoClipPlanAction as Action,
+  VideoClipStatus,
   VideoGenerationStatus,
   type VideoClipPlan,
 } from '@knowframe/shared'
 import { WorkspaceDirectoryService } from '@common/workspace/workspace-directory'
 import { runInWorkspace } from '@common/workspace/workspace-context'
 import { QueueName } from '@enums/queue.enum'
+import { VideoClipEntity } from '../entities/video-clip.entity'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import { VideoGenerationService } from '../studio/video-generation.service'
 import {
@@ -29,8 +31,12 @@ import {
   studioJobId,
   type StudioRenderJobData,
 } from '../studio/video-studio.jobs'
+import { VideoClipJobService } from './video-clip-job.service'
 
 export const MAX_AUTO_CLIP_RECOVERIES = 2
+/** 执行中的轮询每次查单都会刷新 updatedAt，超过该时长无更新说明已无执行器在跟进 */
+const ORPHAN_CLIP_IDLE_MS = 5 * 60_000
+const ORPHAN_CLIPS_PER_SWEEP = 20
 
 export function safeRecovery(plan: VideoClipPlan): boolean {
   return (
@@ -58,6 +64,8 @@ export class ClipRecoveryService implements OnApplicationBootstrap, OnApplicatio
     private readonly generations: Repository<VideoGenerationEntity>,
     @InjectQueue(QueueName.VIDEO_CLIPS) private readonly queue: Queue<StudioRenderJobData>,
     private readonly studio: VideoGenerationService,
+    @InjectRepository(VideoClipEntity) private readonly clips: Repository<VideoClipEntity>,
+    private readonly clipJobs: VideoClipJobService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -121,6 +129,7 @@ export class ClipRecoveryService implements OnApplicationBootstrap, OnApplicatio
               this.logger.warn({ msg: '暂无法恢复镜头，请检查任务状态', generationId: id, attempt })
             }
           }
+          await this.settleOrphanClips(workspaceId)
         }).catch(() => this.logger.warn({ msg: '工作空间镜头巡检未完成', workspaceId }))
       }
     } catch {
@@ -128,5 +137,56 @@ export class ClipRecoveryService implements OnApplicationBootstrap, OnApplicatio
     } finally {
       this.busy = false
     }
+  }
+
+  /**
+   * 渲染任务被中断（进程重启、查单失败耗尽）后，生成任务可能已不在渲染中，镜头却停留在执行中。
+   * 这里逐个按原任务号查单并取回已完成的视频，只查询不提交，不产生新费用。
+   */
+  private async settleOrphanClips(workspaceId: string): Promise<void> {
+    const clips = await this.clips.find({
+      where: {
+        status: In([VideoClipStatus.RUNNING, VideoClipStatus.GENERATED]),
+        externalId: Not(IsNull()),
+        updatedAt: LessThan(new Date(Date.now() - ORPHAN_CLIP_IDLE_MS)),
+      },
+      order: { updatedAt: 'ASC' },
+      take: ORPHAN_CLIPS_PER_SWEEP,
+    })
+    for (const clip of clips) {
+      try {
+        const generation = await this.generations.findOne({
+          where: { id: clip.generationId },
+          select: { id: true, attempt: true, status: true },
+        })
+        if (!generation || (await this.hasLiveRender(generation, workspaceId))) continue
+        const result = await this.clipJobs.settleOrphan(clip)
+        if (result !== 'running')
+          this.logger.log({
+            msg: result === 'succeeded' ? '已取回中断的镜头结果' : '中断镜头的原任务未成功',
+            generationId: clip.generationId,
+            clipId: clip.id,
+          })
+      } catch {
+        this.logger.warn({
+          msg: '暂无法核对中断镜头',
+          generationId: clip.generationId,
+          clipId: clip.id,
+        })
+      }
+    }
+  }
+
+  private async hasLiveRender(
+    generation: Pick<VideoGenerationEntity, 'id' | 'attempt' | 'status'>,
+    workspaceId: string,
+  ): Promise<boolean> {
+    if (generation.status !== VideoGenerationStatus.RENDERING) return false
+    const job = await this.queue.getJob(
+      studioJobId(generation.id, STUDIO_STEP.RENDER, generation.attempt),
+    )
+    return (
+      !!job && job.data.workspaceId === workspaceId && LIVE_JOB_STATES.has(await job.getState())
+    )
   }
 }

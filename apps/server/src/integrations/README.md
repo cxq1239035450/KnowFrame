@@ -72,6 +72,7 @@
   2. 每隔 `RAKAZO_POLL_INTERVAL_MS` 调用 `GET /tasks/:id`，直到 `completed`、`failed`、`cancelled` 或超过 `timeoutMs`。
   3. `needs_input` 时补发一次 `POST /tasks/:id/messages`（要求不要提问、直接回复 JSON），并跟随返回的任务 id（任务已结束时 Rakazo 会新建任务）；再次 `needs_input` 时报不可重试错误并带上 bot 的问题。
 - 评分表解析：从 `output` 中提取最后一个顶层 JSON 对象（允许说明文字与 json 代码块），Zod 校验 `verdict`、`score`（0–100，小数四舍五入）、`dimensions`（必须与给定维度的 key 完全一致，不多不少不重复，名称按 shared 中的维度补全）、`issues`、`summary`，超长文字截断到 shared 中的上限，最后用 `ScorecardSchema` 校验。
+- 归属核对：提示词要求 bot 原样回传 `reviewToken`（幂等键 sha256 的前 16 位）。同一 bot 并发处理多份材料时 Rakazo 曾返回另一份材料的评分表；回传的口令不一致时丢弃结果、忘记该任务并重建一次，仍不一致时报可重试错误；未回传口令时记录警告后照常接受。
 - 幂等：同一进程内以幂等键记住已创建的任务（最多 500 个），重试时复用进行中或已完成的任务，并发的同键调用共用一次执行；记住的任务已不存在（404）时重新创建。进程重启后会重新创建任务。
 - 错误：网络错误、请求超时、HTTP 408/429/5xx、任务 `failed`、整体超时（Rakazo 没有取消接口，任务保留，重试时继续等待）视为可重试；轮询中遇到 429 按 `Retry-After` 等待后继续。HTTP 401/403（检查 `RAKAZO_API_KEY`）、创建任务返回 404 或提到 bot 的 400（`Rakazo 中没有 bot「<名称>」，请先创建`）、任务 `cancelled`、坚持追问、回复中没有合规评分表视为不可重试。
 - 日志只记录任务 id、状态、结论、分数与耗时，不输出 API Key 与 bot 回复全文。
@@ -147,7 +148,7 @@
 
 VIDEO_GEN_PROVIDER=dashscope 启用 [HappyWan 异步 API](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)。设置同地域 DASHSCOPE_API_KEY 和 DASHSCOPE_VIDEO_ENDPOINT（如 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com，不带尾斜杠）。留空 VIDEO_GEN_PROVIDER 时禁用生成。两种通道均要求持久化存储，成片使用 FFmpeg。
 
-文生视频、首帧、按序多参考图共用一个适配器。提交前核对图片哈希，以 Base64 发送，较大的请求需注意网关体积限制。DASHSCOPE_VIDEO_RESOLUTION 默认 720P，DASHSCOPE_VIDEO_TIMEOUT_MS 默认 120000，DASHSCOPE_MAX_VIDEO_BYTES 默认 209715200。两种通道沿用 COMFYUI_POLL_INTERVAL_MS 和 COMFYUI_GENERATION_TIMEOUT_MS。
+文生视频、首帧、按序多参考图共用一个适配器。提交前核对图片哈希，以 Base64 发送，较大的请求需注意网关体积限制。DASHSCOPE_VIDEO_RESOLUTION 默认 720P，DASHSCOPE_VIDEO_TIMEOUT_MS 默认 120000（提交与查单），DASHSCOPE_VIDEO_DOWNLOAD_TIMEOUT_MS 默认 600000（结果视频存放在百炼 OSS，跨区下载可能只有几十 KB/s，单独放宽），DASHSCOPE_MAX_VIDEO_BYTES 默认 209715200。查单网络失败时错误信息附带底层原因（如连接被重置、域名解析失败），并标记为可重试。两种通道沿用 COMFYUI_POLL_INTERVAL_MS 和 COMFYUI_GENERATION_TIMEOUT_MS。
 
 切换前建议排空待提交任务。保留两端配置可按原快照查询和下载已提交任务，不会跨通道重提。通道不同的快照不共用生成哈希。百炼 task_id 可查询 24 小时，缺失任务号时无法按本地请求号反查，需在控制台核对计费和任务记录。密钥不写入快照。
 

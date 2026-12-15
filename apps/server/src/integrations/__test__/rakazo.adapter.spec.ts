@@ -1,6 +1,6 @@
 /**
  * @file Rakazo bot 校验适配器测试
- * @description 用替身 fetch 模拟 Rakazo bot API，验证评分提示词、任务创建与轮询、追问补发、JSON 评分表的提取与维度校验、错误的可重试判定、整体超时与同一幂等键的任务复用；同时验证 mock 校验适配器的确定性。
+ * @description 用替身 fetch 模拟 Rakazo bot API，验证评分提示词、任务创建与轮询、追问补发、JSON 评分表的提取与维度校验、错误的可重试判定、整体超时、同一幂等键的任务复用与评分表口令核对；同时验证 mock 校验适配器的确定性。
  */
 import { Logger } from '@nestjs/common'
 import { SCORECARD_DIMENSIONS, ScorecardSchema, ScorecardSubject } from '@knowframe/shared'
@@ -10,6 +10,7 @@ import {
   RakazoReviewerAdapter,
   extractLastJsonObject,
   parseRetryAfter,
+  reviewTokenOf,
   type RakazoReviewerAdapterOptions,
 } from '../reviewer/adapters/rakazo.adapter'
 import type { ReviewInput } from '../reviewer/reviewer.port'
@@ -339,6 +340,63 @@ describe('RakazoReviewerAdapter', () => {
       'GET /api/v1/tasks/task-1',
       'POST /api/v1/tasks',
     ])
+  })
+
+  it('提示词带由幂等键派生的校验口令，回传一致时接受', async () => {
+    const token = reviewTokenOf('collection-1-review-1')
+    route({
+      'POST /api/v1/tasks': [
+        () => json(task('completed', { output: JSON.stringify(botCard({ reviewToken: token })) })),
+      ],
+    })
+    const { scorecard } = await createAdapter().review(reviewInput())
+    expect(scorecard.score).toBe(82)
+    expect((calls[0]!.body as { input: string }).input).toContain(`"${token}"`)
+    expect(reviewTokenOf('other')).not.toBe(token)
+  })
+
+  it('回传其他材料的口令时丢弃结果并重建任务', async () => {
+    const token = reviewTokenOf('collection-1-review-1')
+    route({
+      'POST /api/v1/tasks': [
+        () =>
+          json(
+            task('completed', {
+              output: JSON.stringify(botCard({ reviewToken: reviewTokenOf('other'), score: 10 })),
+            }),
+          ),
+        () =>
+          json(
+            task('completed', {
+              id: 'task-2',
+              output: JSON.stringify(botCard({ reviewToken: token })),
+            }),
+          ),
+      ],
+    })
+    const { scorecard } = await createAdapter().review(reviewInput())
+    expect(scorecard.score).toBe(82)
+    expect(calls.map(c => `${c.method} ${c.path}`)).toEqual([
+      'POST /api/v1/tasks',
+      'POST /api/v1/tasks',
+    ])
+  })
+
+  it('重建后口令仍不一致时可重试，且不再复用错误的任务', async () => {
+    const adapter = createAdapter()
+    const wrong = JSON.stringify(botCard({ reviewToken: reviewTokenOf('other') }))
+    route({ 'POST /api/v1/tasks': [() => json(task('completed', { output: wrong }))] })
+    const error = await captureError(adapter.review(reviewInput()))
+    expect(error.retryable).toBe(true)
+    expect(error.message).toContain('其他校验材料')
+    expect(calls).toHaveLength(2)
+
+    calls = []
+    route({
+      'POST /api/v1/tasks': [() => json(task('completed', { output: JSON.stringify(botCard()) }))],
+    })
+    await adapter.review(reviewInput())
+    expect(calls.map(c => `${c.method} ${c.path}`)).toEqual(['POST /api/v1/tasks'])
   })
 
   it('listBots 解析 /models 返回的 bot 列表', async () => {

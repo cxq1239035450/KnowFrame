@@ -136,6 +136,7 @@ export class VideoScriptJobService {
           scriptReviewScorecard: null,
           scriptReviewStatus: null,
           scriptReviewUpdatedAt: null,
+          scriptReviewStartedAt: null,
           scriptReviewError: null,
           edit: null,
           scriptEngine: result.engine,

@@ -94,7 +94,11 @@ describe('素材图继续优化与版本', () => {
     imageQueue = new FakeQueue()
     storage = new MockStorageAdapter()
     agent = new MockAgentAdapter()
-    activity = new VideoStudioActivityService(new FakeQueue() as never, new FakeQueue() as never)
+    activity = new VideoStudioActivityService(
+      new FakeQueue() as never,
+      new FakeQueue() as never,
+      new FakeQueue() as never,
+    )
     const needService = new MaterialNeedService(
       generations as never,
       needs as never,
@@ -342,6 +346,7 @@ describe('素材图继续优化与版本', () => {
         storage,
         activity,
         {} as never,
+        needs as never,
       )
       const before = await referenceImages.loadForRender(generation)
       Object.assign(generation, {
