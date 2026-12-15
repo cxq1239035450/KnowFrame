@@ -1,6 +1,6 @@
 /**
  * @file Vite 配置
- * @description 配置 React 插件、@ 路径别名、IPv4 局域网访问，以及开发环境把 /api 与客户端来源转发到 NestJS 后端。
+ * @description 配置 React 插件、@ 路径别名、生产构建基础依赖分包、IPv4 局域网访问，以及开发环境把 /api 与客户端来源转发到 NestJS 后端。
  */
 import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
@@ -10,6 +10,37 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /[\\/]node_modules[\\/](react|react-dom|react-is|scheduler|react-router)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'vendor-data',
+              test: /[\\/]node_modules[\\/](@tanstack[\\/]react-query|@tanstack[\\/]query-core|zod)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-antd',
+              test: /[\\/]node_modules[\\/](antd|@ant-design|@rc-component|rc-[^\\/]+|dayjs)[\\/]/,
+              tags: ['$initial'],
+              priority: 25,
+            },
+            {
+              name: 'vendor-recharts',
+              test: /[\\/]node_modules[\\/](recharts|victory-vendor)[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     // 监听所有 IPv4 网卡，支持本机和局域网访问，同时避免 localhost 绑定到 ::1
