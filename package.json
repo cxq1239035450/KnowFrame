@@ -8,9 +8,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev:api": "pnpm --filter @knowframe/server exec cross-env API_RUN_WORKERS=false pnpm -w dev",
+    "dev": "pnpm --filter @knowframe/server exec cross-env API_RUN_WORKERS=false pnpm -w run dev:all",
+    "dev:all": "pnpm --filter @knowframe/shared build && pnpm --parallel --filter @knowframe/shared --filter @knowframe/server --filter @knowframe/web run \"/^dev(:worker)?$/\"",
+    "dev:inline": "pnpm --filter @knowframe/shared build && pnpm --parallel --filter @knowframe/shared --filter @knowframe/server --filter @knowframe/web dev",
+    "dev:api": "pnpm --filter @knowframe/server exec cross-env API_RUN_WORKERS=false pnpm -w run dev:inline",
     "dev:worker": "pnpm --filter @knowframe/server dev:worker",
-    "dev": "pnpm --filter @knowframe/shared build && pnpm --parallel --filter @knowframe/shared --filter @knowframe/server --filter @knowframe/web dev",
     "build": "pnpm --filter @knowframe/shared build && pnpm --filter @knowframe/server --filter @knowframe/web build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
