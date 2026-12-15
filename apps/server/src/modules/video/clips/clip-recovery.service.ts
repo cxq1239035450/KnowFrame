@@ -1,6 +1,6 @@
 /**
  * @file 镜头队列中断恢复
- * @description 仅在 worker 内按企业巡检已经失去活跃队列任务的生成记录（支持仅生成素材与自动合成任务）。仅允许复用、查单、下载已有素材，任何新增提交都交给用户重新确认；同一任务连续自动恢复达到上限后熔断，防止外部异常卡单无限递增轮次。另外逐个取回已无执行器跟进的执行中镜头（不论生成任务当前状态），只查单下载、不推进生成任务。
+ * @description 仅在 worker 内按企业巡检已经失去活跃队列任务的生成记录（支持仅生成素材与自动合成任务）。仅允许复用、查单、下载已有素材，不安全的计划按轮次结束并交给用户重新确认；同一任务连续自动恢复达到上限后熔断，防止外部异常卡单无限递增轮次。另外逐个取回已无执行器跟进的执行中镜头（不论生成任务当前状态），只查单下载、不推进生成任务。
  */
 import {
   Injectable,
@@ -15,6 +15,7 @@ import { In, IsNull, LessThan, Not, type Repository } from 'typeorm'
 import {
   VideoClipPlanAction as Action,
   VideoClipStatus,
+  VideoGenerationStage,
   VideoGenerationStatus,
   type VideoClipPlan,
 } from '@knowframe/shared'
@@ -120,7 +121,27 @@ export class ClipRecoveryService implements OnApplicationBootstrap, OnApplicatio
                 regenerateClipIds: [],
               }
               const plan = await this.studio.previewClips(id, recovery)
-              if (!safeRecovery(plan)) continue
+              if (!safeRecovery(plan)) {
+                const newShotCount = plan.items.filter(
+                  item => item.action === Action.CREATE || item.action === Action.REDO,
+                ).length
+                const error = newShotCount
+                  ? '计划有需要新增提交的镜头，请重新确认后渲染'
+                  : '计划无法自动恢复，请核对镜头并重新确认后渲染'
+                const result = await this.generations.update(
+                  { id, attempt, status: VideoGenerationStatus.RENDERING },
+                  {
+                    status: VideoGenerationStatus.FAILED,
+                    failedStage: VideoGenerationStage.VIDEO,
+                    error,
+                  },
+                )
+                if (result.affected) {
+                  this.recoveryAttempts.delete(key)
+                  this.logger.warn({ msg: error, generationId: id, attempt, newShotCount })
+                }
+                continue
+              }
               const clipsOnly = job.data.operation === RENDER_OPERATION.CLIPS
               await this.studio.render(id, recovery, clipsOnly)
               this.recoveryAttempts.set(key, { lastAttempt: attempt + 1, count: count + 1 })

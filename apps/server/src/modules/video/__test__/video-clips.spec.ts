@@ -1,6 +1,6 @@
 /**
  * @file 镜头素材恢复测试
- * @description 用离线替身验证分组范围、镜头复用、授权与未知提交核对、失败预检、重做、查单容错、下载恢复、中断镜头取回、声画设置与剪辑素材归属。
+ * @description 用离线替身验证分组范围、镜头复用、授权与未知提交核对、失败预检、重做、查单容错、下载恢复、并发查单异常时的结果复用与中断接手、声画设置与剪辑素材归属。
  */
 import {
   VideoClipGuideMode,
@@ -36,6 +36,22 @@ const refOf = (name: string): ClipImageRef => ({
   extension: 'png',
 })
 
+class LockedClipRepository extends InMemoryRepository<VideoClipEntity> {
+  private pending = Promise.resolve()
+  readonly manager = {
+    transaction: <T>(
+      run: (manager: { getRepository: () => LockedClipRepository }) => Promise<T>,
+    ) => {
+      const result = this.pending.then(() => run({ getRepository: () => this }))
+      this.pending = result.then(
+        () => undefined,
+        () => undefined,
+      )
+      return result
+    },
+  }
+}
+
 describe('镜头生成与恢复', () => {
   let clips: InMemoryRepository<VideoClipEntity>
   let generations: InMemoryRepository<VideoGenerationEntity>
@@ -49,7 +65,7 @@ describe('镜头生成与恢复', () => {
   let firstFrameAssets: ClipPlanAssets
 
   beforeEach(async () => {
-    clips = new InMemoryRepository<VideoClipEntity>()
+    clips = new LockedClipRepository()
     generations = new InMemoryRepository<VideoGenerationEntity>()
     adapter = new MockVideoGenAdapter()
     storage = new MockStorageAdapter()
@@ -568,6 +584,76 @@ describe('镜头生成与恢复', () => {
     expect(status).toHaveBeenCalledTimes(6)
     expect(submit).toHaveBeenCalledTimes(1)
     expect([...clips.rows.values()][0]?.status).toBe(VideoClipStatus.SUCCEEDED)
+  })
+
+  it('人工渲染与巡检同时查到生成完成时只下载并写入一次', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    const row = clips.rows.get(clip!.id)!
+    Object.assign(row, { status: VideoClipStatus.RUNNING, externalId: 'task-1' })
+    let release!: () => void
+    const both = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const lookup = jest.spyOn(clips, 'findOne')
+    let checks = 0
+    jest.spyOn(adapter, 'getStatus').mockImplementation(async () => {
+      if (++checks === 2) release()
+      await both
+      return { status: VideoClipStatus.GENERATED }
+    })
+    const download = jest.spyOn(adapter, 'getResult')
+    const put = jest.spyOn(storage, 'put')
+    const [orphan, rendered] = await Promise.all([
+      jobs.settleOrphan({ ...row }),
+      jobs.generate(generation, assets),
+    ])
+    expect(lookup).toHaveBeenCalledWith({
+      where: { id: row.id, externalId: 'task-1' },
+      lock: { mode: 'pessimistic_write' },
+    })
+    expect(orphan).toBe('succeeded')
+    expect(rendered[0]?.video).toEqual(await storage.get(row.storageKey!))
+    expect(row.status).toBe(VideoClipStatus.SUCCEEDED)
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(put).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])(
+    '人工查单期间巡检已保存素材，查单异常仍采用结果（retryable=%s）',
+    async retryable => {
+      const [clip] = await service.prepare(generation, assets)
+      const row = clips.rows.get(clip!.id)!
+      Object.assign(row, { status: VideoClipStatus.RUNNING, externalId: 'task-1' })
+      const snapshot = { ...row }
+      jest.spyOn(adapter, 'getStatus').mockImplementationOnce(async () => {
+        expect(await jobs.settleOrphan(snapshot)).toBe('succeeded')
+        throw new IntegrationError('video-gen', '查单异常', retryable)
+      })
+      const download = jest.spyOn(adapter, 'getResult')
+      const put = jest.spyOn(storage, 'put')
+      const [rendered] = await jobs.generate(generation, assets, [])
+      expect(rendered?.video).toEqual(await storage.get(row.storageKey!))
+      expect(row).toMatchObject({ status: VideoClipStatus.SUCCEEDED, error: null })
+      expect(download).toHaveBeenCalledTimes(1)
+      expect(put).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('下载方中断释放行锁后巡检接手 generated 镜头', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    const row = clips.rows.get(clip!.id)!
+    Object.assign(row, { status: VideoClipStatus.RUNNING, externalId: 'task-1' })
+    jest.spyOn(adapter, 'getResult').mockRejectedValueOnce(new Error('下载中断'))
+    expect(await jobs.settleOrphan({ ...row })).toBe('failed')
+    expect(row.status).toBe(VideoClipStatus.GENERATED)
+    const status = jest
+      .spyOn(adapter, 'getStatus')
+      .mockRejectedValue(new IntegrationError('video-gen', '厂商查单不可用', false))
+    const stale = { ...row, status: VideoClipStatus.RUNNING }
+    expect(await jobs.settleOrphan(stale)).toBe('succeeded')
+    expect(await jobs.settleOrphan({ ...row })).toBe('succeeded')
+    expect(status).not.toHaveBeenCalled()
+    expect(row.status).toBe(VideoClipStatus.SUCCEEDED)
   })
 
   it('中断巡检只查单取回，不提交也不推进生成任务', async () => {

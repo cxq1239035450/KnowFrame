@@ -1,13 +1,13 @@
 /**
  * @file 镜头素材执行服务
- * @description 在独立队列生成和保存素材，提交前持久化 submitting，重启后只核对已有提交，下载失败不重新付费生成；查单短暂失败在容忍时长内持续重试。先查单再按上游依赖并发，生成与剪辑从同一快照读取范围和原声设置。另为中断巡检提供单次查单取回，不推进生成任务状态。
+ * @description 在独立队列生成和保存素材，提交前持久化 submitting，重启后只核对已有提交，优先采用原任务的已完成状态，通过镜头行锁互斥下载，下载中断后可按原任务恢复；查单短暂失败在容忍时长内持续重试。先查单再按上游依赖并发，生成与剪辑从同一快照读取范围和原声设置。另为中断巡检提供单次查单取回，不推进生成任务状态。
  */
 import { buffer } from 'stream/consumers'
 import { setTimeout as delay } from 'timers/promises'
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
-import { In, Repository } from 'typeorm'
+import { In, IsNull, Repository } from 'typeorm'
 import {
   VIDEO_SEGMENT_MAX_SEC,
   videoClipSegments,
@@ -28,6 +28,7 @@ import {
   type VideoGenAssets,
   type VideoGenPort,
   type VideoGenRequest,
+  type VideoGenStatus,
 } from '@integrations/video-gen/video-gen.port'
 import { VideoClipEntity } from '../entities/video-clip.entity'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
@@ -293,7 +294,7 @@ export class VideoClipJobService {
       externalId = await this.generator.findSubmission(request, clip.requestKey)
       if (!externalId) {
         await this.clips.update(
-          { id: clip.id, status: In(UNFINISHED_STATUSES) },
+          { id: clip.id, externalId: IsNull(), status: In(UNFINISHED_STATUSES) },
           {
             status: VideoClipStatus.UNKNOWN,
             error: '未找到原提交，请在原视频生成服务核对；自动重提已阻止。',
@@ -302,7 +303,7 @@ export class VideoClipJobService {
         throw BusinessException.invalidState('未能确认原镜头提交，请在原视频生成服务核对后处理')
       }
       await this.clips.update(
-        { id: clip.id, status: In(UNFINISHED_STATUSES) },
+        { id: clip.id, externalId: IsNull(), status: In(UNFINISHED_STATUSES) },
         { externalId, status: VideoClipStatus.RUNNING, error: null },
       )
     }
@@ -337,15 +338,19 @@ export class VideoClipJobService {
       }
       await delay(this.config.get('COMFYUI_POLL_INTERVAL_MS', { infer: true }))
     }
-    await this.clips.update(
-      { id: clip.id, status: In(UNFINISHED_STATUSES) },
+    const timeout = await this.clips.update(
+      { id: clip.id, externalId, status: In([VideoClipStatus.RUNNING, VideoClipStatus.UNKNOWN]) },
       { error: '等待超时，原任务可能仍在执行。按原参数恢复生成会继续查询。' },
     )
+    if (!timeout.affected) {
+      const completed = await this.readCompleted(clip, request, externalId, generation.id)
+      if (completed) return completed
+    }
     throw BusinessException.invalidState('镜头生成等待超时，可恢复查询，不会重新付费提交')
   }
 
   /**
-   * 查一次厂商状态并在完成时下载入库，返回视频；仍在执行返回 null，明确失败抛错。
+   * 优先采用已落库的状态，必要时查一次厂商状态并在完成时下载入库，返回视频；仍在执行返回 null，明确失败抛错。
    * 只查询既有任务，不会产生新的提交费用。
    */
   private async checkOnce(
@@ -354,30 +359,78 @@ export class VideoClipJobService {
     externalId: string,
     generationId: string,
   ): Promise<Buffer | null> {
-    const state = await this.generator.getStatus(request, externalId)
-    await this.clips.update(
-      { id: clip.id, status: In(UNFINISHED_STATUSES) },
+    const saved = await this.readCompleted(clip, request, externalId, generationId)
+    if (saved) return saved
+    let state: VideoGenStatus
+    try {
+      state = await this.generator.getStatus(request, externalId)
+    } catch (error) {
+      // 查单期间另一执行器可能已确认完成或保存素材。
+      const completed = await this.readCompleted(clip, request, externalId, generationId)
+      if (completed) return completed
+      throw error
+    }
+    const where = { id: clip.id, externalId }
+    const result = await this.clips.update(
+      { ...where, status: In([VideoClipStatus.RUNNING, VideoClipStatus.UNKNOWN]) },
       {
         status: state.status,
         providerTaskId: state.providerTaskId ?? clip.providerTaskId,
         error: state.error ?? null,
       },
     )
-    if (state.status === VideoClipStatus.GENERATED) {
-      const video = await this.generator.getResult(request, externalId)
-      const storageKey = `video-studio/clips/${generationId}/${clip.id}.mp4`
-      await this.storage.put({ key: storageKey, body: video, contentType: 'video/mp4' })
-      await this.clips.update(
-        { id: clip.id, status: In(UNFINISHED_STATUSES) },
-        { storageKey, status: VideoClipStatus.SUCCEEDED, error: null },
-      )
-      clip.storageKey = storageKey
-      return video
+    if (!result.affected || state.status === VideoClipStatus.GENERATED) {
+      return this.retrieveResult(clip, request, externalId, generationId)
     }
     if (state.status === VideoClipStatus.FAILED || state.status === VideoClipStatus.UNKNOWN) {
       throw BusinessException.invalidState(state.error ?? '镜头生成未成功')
     }
     return null
+  }
+
+  private async readCompleted(
+    clip: VideoClipEntity,
+    request: VideoGenRequest,
+    externalId: string,
+    generationId: string,
+  ): Promise<Buffer | null> {
+    const row = await this.clips.findOne({
+      select: { status: true },
+      where: { id: clip.id, externalId },
+    })
+    if (!row) throw BusinessException.invalidState('镜头原任务已变更，请重新预览')
+    if (row.status !== VideoClipStatus.GENERATED && row.status !== VideoClipStatus.SUCCEEDED)
+      return null
+    return this.retrieveResult(clip, request, externalId, generationId)
+  }
+
+  private async retrieveResult(
+    clip: VideoClipEntity,
+    request: VideoGenRequest,
+    externalId: string,
+    generationId: string,
+  ): Promise<Buffer | null> {
+    const where = { id: clip.id, externalId }
+    return this.clips.manager.transaction(async manager => {
+      const repo = manager.getRepository(VideoClipEntity)
+      const row = await repo.findOne({ where, lock: { mode: 'pessimistic_write' } })
+      if (!row) throw BusinessException.invalidState('镜头原任务已变更，请重新预览')
+      if (row.status === VideoClipStatus.SUCCEEDED && row.storageKey) {
+        const video = await this.storage.get(row.storageKey)
+        if (!video) throw BusinessException.invalidState('原始镜头文件已丢失，请更换素材')
+        clip.storageKey = row.storageKey
+        return video
+      }
+      if (row.status === VideoClipStatus.FAILED || row.status === VideoClipStatus.UNKNOWN)
+        throw BusinessException.invalidState(row.error ?? '镜头生成未成功')
+      if (row.status !== VideoClipStatus.GENERATED) return null
+      const video = await this.generator.getResult(request, externalId)
+      const storageKey = `video-studio/clips/${generationId}/${clip.id}.mp4`
+      await this.storage.put({ key: storageKey, body: video, contentType: 'video/mp4' })
+      await repo.update(where, { storageKey, status: VideoClipStatus.SUCCEEDED, error: null })
+      clip.storageKey = storageKey
+      return video
+    })
   }
 
   private async recordClipError(clipId: string, error: string): Promise<void> {
