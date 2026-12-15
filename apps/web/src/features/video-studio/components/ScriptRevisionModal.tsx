@@ -1,6 +1,6 @@
 /**
  * @file 脚本优化确认弹窗
- * @description 用户确认建议文本与分镜范围后提交单项优化。完整重写单独提交，任何操作都不启动视频生成。
+ * @description 用户确认建议文本与分镜范围后提交单项优化，提交成功后通知调用方标记建议已处理。完整重写单独提交，任何操作都不启动视频生成。
  */
 import {
   VIDEO_MAX_REVISION_NOTE,
@@ -27,6 +27,8 @@ interface Props {
   target: VideoRevisionTarget | 'rewrite'
   disabled: boolean
   onClose: () => void
+  /** 定向优化提交成功后调用，用于把所选建议标为已处理 */
+  onDone?: () => void
 }
 
 const SCOPE = {
@@ -43,6 +45,7 @@ export function ScriptRevisionModal({
   target,
   disabled,
   onClose,
+  onDone,
 }: Props): React.JSX.Element {
   const { message } = App.useApp()
   const regenerate = useRegenerateVideoScript()
@@ -76,6 +79,7 @@ export function ScriptRevisionModal({
           body: { target, attempt, reviewedAt, shotNumbers, revisionNote },
         })
         message.success(`已提交${REVIEW_GROUPS[target]}，完成后可继续处理其他建议`)
+        onDone?.()
       }
       onClose()
     } catch (error) {

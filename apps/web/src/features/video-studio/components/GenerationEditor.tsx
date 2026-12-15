@@ -1,23 +1,25 @@
 /**
  * @file 镜头制作工作区
- * @description 统一管理素材、分镜、审核和镜头进度；不需要三视图的创作模板在素材准备中不展示三视图面板，素材拓展面板为可选项，不影响素材确认。在同一任务内保留草稿，送审前校验所需条件，提交生成前必须核对只读计划。
+ * @description 统一管理素材、分镜、审核与优化和镜头进度：第一步只确认必需的三视图、实拍素材与参考图（不需要三视图的创作模板不展示三视图面板）；素材拓展与按建议优化都在“审核与优化”环节循环进行，建议处理状态同时用于主按钮选择与生成确认。在同一任务内保留草稿，送审前校验所需条件，提交生成前必须核对只读计划。
  */
 import {
   BotReviewStatus,
   findVideoProductionGuardIssue,
+  ScorecardVerdict,
   VideoGenerationStatus,
   VideoGenerationStage,
   type VideoGeneration,
   type VideoStudioMeta,
 } from '@knowframe/shared'
 import { useIsMutating } from '@tanstack/react-query'
-import { Card, Flex, Tabs } from 'antd'
+import { Flex, Tabs } from 'antd'
 import { useState } from 'react'
 import { useReviewSubmission } from '../hooks/useReviewSubmission'
 import { useProductViews } from '../api/product-views.api'
 import { useReferenceImages } from '../api/reference-images.api'
 import { useVideoClips } from '../api/video-studio.api'
 import { useProductionDraft } from '../hooks/useProductionDraft'
+import { useReviewSuggestions } from '../hooks/useReviewSuggestions'
 import { matchesReviewedDraft, matchesSavedDraft } from '../production-review'
 import {
   initialProductionStage,
@@ -31,13 +33,12 @@ import { resourceIssue } from '../shot-resources'
 import { buildRenderRequest } from '../shots'
 import { buildClipRenderFields } from '../video-clips'
 import { ClipPlanModal } from './ClipPlanModal'
-import { MaterialNeedsPanel } from './MaterialNeedsPanel'
 import { ProductionResults } from './ProductionResults'
 import { ProductionControls } from './ProductionControls'
 import { ProductionStoryboard } from './ProductionStoryboard'
 import { ProductViewsPanel } from './ProductViewsPanel'
 import { ReferenceImagesPanel } from './ReferenceImagesPanel'
-import { ScriptReviewPanel } from './ScriptReviewPanel'
+import { ReviewOptimizeStage } from './ReviewOptimizeStage'
 
 interface Props {
   generation: VideoGeneration
@@ -56,6 +57,10 @@ export function GenerationEditor({ generation: g, clipEngine, onEdit }: Props): 
   const refs = useReferenceImages(g.id)
   const clips = useVideoClips(g.id, g.running, g.attempt)
   const assetChanges = useIsMutating({ mutationKey: ['video-production-assets'] })
+  const tracking = useReviewSuggestions(g)
+  const passed =
+    g.scriptReview.status === BotReviewStatus.COMPLETED &&
+    g.scriptReview.scorecard?.verdict === ScorecardVerdict.PASS
   const hasFirstFrame = canUseFirstFrameMode(refs.data)
   const fields = buildClipRenderFields({ regenerateClipIds: [], spec, modes, audio, hasFirstFrame })
   const result = buildRenderRequest(script, shots, g.durationSec)
@@ -120,7 +125,6 @@ export function GenerationEditor({ generation: g, clipEngine, onEdit }: Props): 
             />
           )}
           <ReferenceImagesPanel generation={g} locked={locked} />
-          <MaterialNeedsPanel generation={g} locked={locked} draftModified={contentModified} />
         </div>
       ),
     },
@@ -146,21 +150,17 @@ export function GenerationEditor({ generation: g, clipEngine, onEdit }: Props): 
     },
     {
       key: 'review',
-      label: checking ? '③ 正在审核' : '③ 审核与生成',
+      label: checking ? '③ 正在审核' : '③ 审核与优化',
       children: (
-        <Card size="small">
-          <ScriptReviewPanel
-            generation={g}
-            production
-            current={current}
-            reviewing={review.pending}
-            disabled={locked}
-            onReview={review.submit}
-            revisionDisabledReason={
-              contentModified ? '请先保存并审核，避免优化覆盖本次编辑。' : undefined
-            }
-          />
-        </Card>
+        <ReviewOptimizeStage
+          generation={g}
+          current={current}
+          reviewing={review.pending}
+          locked={locked}
+          contentModified={contentModified}
+          tracking={tracking}
+          onReview={review.submit}
+        />
       ),
     },
     {
@@ -198,6 +198,9 @@ export function GenerationEditor({ generation: g, clipEngine, onEdit }: Props): 
               status={status}
               modified={draft.modified}
               renderGuardIssue={renderGuardIssue}
+              reviewed={Boolean(g.scriptReview.scorecard)}
+              passed={passed}
+              pendingSuggestions={tracking.outstanding.pending.length}
               onReview={review.submit}
               onPreview={() => setPreview(true)}
               onEdit={onEdit}
@@ -209,6 +212,7 @@ export function GenerationEditor({ generation: g, clipEngine, onEdit }: Props): 
         <ClipPlanModal
           generation={g}
           body={body}
+          outstanding={tracking.outstanding}
           onClose={() => setPreview(false)}
           onSubmitted={() => {
             draft.discard()

@@ -1,6 +1,6 @@
 /**
  * @file 素材拓展面板
- * @description 生成视频页素材准备中的可选面板：请 Agent 按脚本分析需要补充的画面参考图，用户编辑、删除或手动新增后确认生成，由本机 Agent 逐张生成；完成的图片标注为 AI 生成并加入参考图、绑定到目标镜头，可存入素材库。需实拍的镜头不能选为目标，AI 图不能补充待补充的事实。不影响素材确认与生成流程的门槛。
+ * @description 生成视频页“审核与优化”环节中的可选面板：由审核素材建议转换而来的草稿或请 Agent 按脚本分析需要补充的画面参考图，用户编辑、删除或手动新增后确认生成，由本机 Agent 逐张生成；完成的图片标注为 AI 生成并加入参考图、绑定到目标镜头，可存入素材库。需实拍的镜头不能选为目标，AI 图不能补充待补充的事实。不影响素材确认与生成流程的门槛。
  */
 import { type VideoGeneration } from '@knowframe/shared'
 import { App, Button, Card, Flex, Skeleton, Tooltip, Typography } from 'antd'
@@ -9,7 +9,7 @@ import { NoticeAlert } from '@/components/NoticeAlert'
 import { getErrorMessage } from '@/lib/request'
 import { useMaterialNeeds, useProposeMaterialNeeds } from '../api/material-needs.api'
 import { useReferenceImages } from '../api/reference-images.api'
-import { editableSignature, isEditableNeed } from '../material-needs'
+import { editableSignature, isEditableNeed, type MaterialNeedRow } from '../material-needs'
 import { MaterialNeedEditor } from './MaterialNeedEditor'
 import { MaterialNeedResults } from './MaterialNeedResults'
 
@@ -18,15 +18,18 @@ interface MaterialNeedsPanelProps {
   locked: boolean
   /** 分镜有未送审的本地修改：生成完成后的绑定不会同步到当前草稿 */
   draftModified: boolean
+  /** 由审核建议转换来的草稿；id 变化时追加到编辑区 */
+  incoming?: { id: number; rows: MaterialNeedRow[] }
 }
 
 const HELP =
-  'Agent 会阅读分镜，建议哪些镜头可以补一张 AI 画面参考图（场景、道具、氛围等）。确认后由本机 Agent 逐张生成，每张可能需要几分钟。标注【需实拍素材】的镜头不会使用 AI 图；[待补充：…] 处缺的是真实资料，AI 图不能代替。'
+  '可以把上方审核的素材建议“转为素材需求”，也可以让 Agent 阅读分镜，建议哪些镜头可以补一张 AI 画面参考图（场景、道具、氛围等）。确认后由本机 Agent 逐张生成，每张可能需要几分钟。标注【需实拍素材】的镜头不会使用 AI 图；[待补充：…] 处缺的是真实资料，AI 图不能代替。'
 
 export function MaterialNeedsPanel({
   generation: g,
   locked,
   draftModified,
+  incoming,
 }: MaterialNeedsPanelProps): React.JSX.Element {
   const { message } = App.useApp()
   const needs = useMaterialNeeds(g.id)
@@ -111,6 +114,7 @@ export function MaterialNeedsPanel({
               referenceCount={refs.data?.references.length ?? 0}
               locked={locked || g.running}
               proposing={proposing}
+              incoming={incoming}
             />
           </>
         ) : (

@@ -1,6 +1,6 @@
 /**
  * @file 镜头制作操作栏回归测试
- * @description 失败后优先核对镜头计划，不能因残留旧片而跳过重试或素材确认。
+ * @description 失败后优先核对镜头计划，不能因残留旧片而跳过重试或素材确认；“审核与优化”环节只有一个主按钮，按审核是否有效与建议处理情况在重新审核和生成镜头之间切换。
  */
 import { type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -40,12 +40,28 @@ describe('镜头制作下一步', () => {
     expect(render({ stage: 'review', current: false, reviewFailed: true })).toContain(
       '重新提交审核',
     )
-    for (const stage of ['story', 'review'] as const) {
+    for (const [stage, label] of [
+      ['story', '查看生成计划'],
+      ['review', '生成镜头'],
+    ] as const) {
       const html = render({ stage })
-      expect(html).toContain('查看生成计划')
+      expect(html).toContain(label)
       expect(html).toContain('最后确认才提交')
       expect(html).not.toContain('确认生成')
     }
+  })
+  it('审核与优化：未通过且有待处理建议时主按钮为重新审核，可仍要生成；处理完或通过后生成镜头', () => {
+    const pending = render({ stage: 'review', pendingSuggestions: 2, passed: false })
+    expect(pending).toContain('还有 2 条审核建议待处理')
+    expect(pending).toContain('仍要生成镜头')
+    expect(pending.match(/ant-btn-primary/g)).toHaveLength(1)
+    expect(render({ stage: 'review', pendingSuggestions: 2, passed: true })).toContain('生成镜头')
+    const handled = render({ stage: 'review', pendingSuggestions: 0, passed: false })
+    expect(handled).toContain('生成前审核已完成')
+    expect(handled).not.toContain('仍要生成镜头')
+    const stale = render({ stage: 'review', current: false, reviewed: true })
+    expect(stale).toContain('内容有变化，需要重新审核')
+    expect(stale).toContain('重新审核')
   })
   it('审核中、生成中和合成中不提供重复提交入口', () => {
     expect(render({ stage: 'review', checking: true })).not.toContain('查看生成计划')

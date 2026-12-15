@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本与生成前审核面板
- * @description 展示初审和生成前审核，保留定向优化前的建议，提示用户按当前内容重新审核。
+ * @description 展示初审和生成前审核：结论、分数、审核中的已用时与可能卡住的提示，保留定向优化前的建议并提示用户按当前内容重新审核。生成前审核传入建议处理状态与素材需求转换，供“审核与优化”环节逐条处理。
  */
 import {
   BotReviewStatus,
@@ -8,9 +8,10 @@ import {
   type VideoGeneration,
   VideoRevisionTarget,
 } from '@knowframe/shared'
-import { Alert, Button, Flex, Spin, Tag, Typography } from 'antd'
+import { Alert, Button, Flex, Tag, Typography } from 'antd'
 import { VERDICT_META } from '@/components/scorecard'
-import { ReviewSuggestionList } from './ReviewSuggestionList'
+import { ReviewRunningStatus } from './ReviewRunningStatus'
+import { ReviewSuggestionList, type ReviewSuggestionListProps } from './ReviewSuggestionList'
 
 interface ScriptReviewPanelProps {
   generation: VideoGeneration
@@ -21,6 +22,9 @@ interface ScriptReviewPanelProps {
   current?: boolean
   reviewDisabledReason?: string
   revisionDisabledReason?: string
+  tracking?: ReviewSuggestionListProps['tracking']
+  onConvert?: ReviewSuggestionListProps['onConvert']
+  convertDisabledReason?: string
 }
 
 function ReviewDetails({ review }: { review: Scorecard }): React.JSX.Element {
@@ -50,8 +54,11 @@ function ReviewContent({
   current,
   reviewDisabledReason,
   revisionDisabledReason,
+  tracking,
+  onConvert,
+  convertDisabledReason,
 }: ScriptReviewPanelProps): React.JSX.Element {
-  const { status, running, scorecard, error } = generation.scriptReview
+  const { status, running, scorecard, error, updatedAt } = generation.scriptReview
   const busy = reviewing || running
   const review = status === BotReviewStatus.COMPLETED && !busy ? scorecard : null
   const stale = Boolean(generation.revisedTarget) || (production && !current)
@@ -74,6 +81,9 @@ function ReviewContent({
               {VERDICT_META[review.verdict].label}
             </Tag>
           )}
+          {review && production && (
+            <Typography.Text type="secondary">{review.score} 分</Typography.Text>
+          )}
         </Flex>
         {!busy && !production && !reviewed && (
           <Button
@@ -86,10 +96,10 @@ function ReviewContent({
         )}
       </Flex>
       {busy ? (
-        <Flex align="center" gap={8} role="status">
-          <Spin size="small" />
-          Bot 正在检查素材、剧本和运镜…
-        </Flex>
+        <ReviewRunningStatus
+          since={generation.scriptReviewStartedAt ?? updatedAt}
+          running={running}
+        />
       ) : (
         <>
           {status === BotReviewStatus.FAILED ? (
@@ -103,7 +113,7 @@ function ReviewContent({
             <Typography.Text type="secondary">
               {generation.revisedTarget === VideoRevisionTarget.CAMERA ? '运镜' : '剧本'}已优化。
               可继续处理上次审核的其他建议，完成后请
-              {production ? '点击“提交分镜审核”' : '在生成视频页重新审核'}。
+              {production ? '点击“重新审核”' : '在生成视频页重新审核'}。
             </Typography.Text>
           ) : stale ? (
             <Typography.Text type="secondary">
@@ -137,6 +147,9 @@ function ReviewContent({
             review={review}
             disabled={disabled}
             revisionDisabledReason={revisionDisabledReason}
+            tracking={tracking}
+            onConvert={onConvert}
+            convertDisabledReason={convertDisabledReason}
           />
         </>
       )}

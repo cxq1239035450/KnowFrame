@@ -1,25 +1,23 @@
 /**
  * @file 生成镜头确认窗口
- * @description 先只读匹配已保存的素材，按实际分段展示新生成、复用、失败与待核对的请求。提交出错时保留用户已勾选的重做项，只有最终确认才按并发上限和自动合成选项提交任务。
+ * @description 先只读匹配已保存的素材，按实际分段展示新生成、复用、失败与待核对的请求；审核建议仍待处理或被忽略时列出简短清单供用户确认。提交出错时保留用户已勾选的重做项，只有最终确认才按并发上限和自动合成选项提交任务。
  */
-import {
-  ScorecardVerdict,
-  type VideoGeneration,
-  type VideoFinish,
-  type RenderVideoRequest,
-} from '@knowframe/shared'
+import { type VideoGeneration, type VideoFinish, type RenderVideoRequest } from '@knowframe/shared'
 import { Alert, App, Button, Flex, Modal, Skeleton, Typography } from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { useClipPlan, useGenerateClips } from '../api/video-studio.api'
 import { clipPlanSummary } from '../clip-plan'
+import type { OutstandingSuggestions } from '../review-suggestion-status'
 import { isLinked } from '../segment-guidance'
 import { formatClipSpec, CLIP_GUIDE_MODE_META, CLIP_SPLIT_MODE_META } from '../video-clips'
 import { ClipPlanBody } from './ClipPlanBody'
+import { UnhandledSuggestionsAlert } from './UnhandledSuggestionsAlert'
 
 interface Props {
   generation: VideoGeneration
   body: RenderVideoRequest
+  outstanding?: OutstandingSuggestions
   onClose: () => void
   onSubmitted: () => void
 }
@@ -27,6 +25,7 @@ interface Props {
 export function ClipPlanModal({
   generation,
   body,
+  outstanding,
   onClose,
   onSubmitted,
 }: Props): React.JSX.Element {
@@ -141,9 +140,7 @@ export function ClipPlanModal({
             .filter(Boolean)
             .join(' · ')}
         </Typography.Text>
-        {review && (review.verdict !== ScorecardVerdict.PASS || review.issues.length > 0) && (
-          <Alert type="warning" showIcon title="审核仍有修改建议，请确认已核对素材和分镜。" />
-        )}
+        <UnhandledSuggestionsAlert review={review} outstanding={outstanding} />
         {error ? (
           <Alert
             type="error"

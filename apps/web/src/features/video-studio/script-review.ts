@@ -24,6 +24,13 @@ export const REVIEW_GROUPS = {
   [VideoRevisionTarget.CAMERA]: '优化运镜',
 } as const
 
+/** 审核与优化页的分组页签名称 */
+export const REVIEW_GROUP_TABS = {
+  materials: '素材',
+  [VideoRevisionTarget.SCRIPT]: '剧本',
+  [VideoRevisionTarget.CAMERA]: '运镜',
+} as const
+
 function suggestionGroup(type: string): ScriptSuggestion['group'] {
   if (/素材|材料|实拍|参考图|首帧|补拍|materials?/i.test(type)) return 'materials'
   if (/运镜|景别|镜头|转场|机位|camera/i.test(type)) return VideoRevisionTarget.CAMERA

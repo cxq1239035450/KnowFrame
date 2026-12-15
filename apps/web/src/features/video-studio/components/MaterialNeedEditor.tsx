@@ -1,6 +1,6 @@
 /**
  * @file 素材拓展需求编辑区
- * @description 编辑待确认与失败的素材需求：修改目标镜头、用途、提示词与名称，删除或手动新增，保存后整体替换服务端的待确认项；勾选已保存的项确认生成，弹窗说明 AI 图的用途限制与耗时。编辑区由父组件按服务端待确认项的签名重新挂载，有未保存修改时不能分析或生成。
+ * @description 编辑待确认与失败的素材需求：修改目标镜头、用途、提示词与名称，删除或手动新增，追加由审核建议转换来的草稿（名称不重复、不超过条数上限），保存后整体替换服务端的待确认项；勾选已保存的项确认生成，弹窗说明 AI 图的用途限制与耗时。编辑区由父组件按服务端待确认项的签名重新挂载，有未保存修改时不能分析或生成。
  */
 import { PlusOutlined } from '@ant-design/icons'
 import {
@@ -12,6 +12,7 @@ import {
 import { App, Button, Flex, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
+import { appendNeedDrafts } from '../material-suggestions'
 import { useGenerateMaterialNeeds, useSaveMaterialNeeds } from '../api/material-needs.api'
 import {
   buildSaveRequest,
@@ -31,6 +32,7 @@ interface MaterialNeedEditorProps {
   referenceCount: number
   locked: boolean
   proposing: boolean
+  incoming?: { id: number; rows: MaterialNeedRow[] }
 }
 
 export function MaterialNeedEditor({
@@ -40,16 +42,33 @@ export function MaterialNeedEditor({
   referenceCount,
   locked,
   proposing,
+  incoming,
 }: MaterialNeedEditorProps): React.JSX.Element | null {
   const { message, modal } = App.useApp()
   const [rows, setRows] = useState(() => toNeedRows(set))
   const [selected, setSelected] = useState(
     () => new Set(rows.flatMap(row => (row.id ? [row.id] : []))),
   )
+  const [applied, setApplied] = useState(incoming?.id)
+  const [notice, setNotice] = useState<string>()
   const save = useSaveMaterialNeeds()
   const generate = useGenerateMaterialNeeds()
   const options = materialShotOptions(shots)
   const inFlight = set.items.filter(isInFlightNeed).length
+  if (incoming && incoming.id !== applied) {
+    const next = appendNeedDrafts(rows, incoming.rows, inFlight)
+    setApplied(incoming.id)
+    setRows(next.rows)
+    setNotice(
+      [
+        next.added > 0 &&
+          `已从审核建议添加 ${next.added} 项草稿：请选择目标镜头，把提示词改写为画面描述后保存。`,
+        next.dropped > 0 && `${next.dropped} 项超出 ${VIDEO_MAX_MATERIAL_NEEDS} 项上限未添加。`,
+      ]
+        .filter(Boolean)
+        .join(''),
+    )
+  }
   const dirty = needRowsChanged(rows, set)
   const busy = save.isPending || generate.isPending || proposing
   const ids = rows.flatMap(row => (row.id && selected.has(row.id) ? [row.id] : []))
@@ -121,6 +140,7 @@ export function MaterialNeedEditor({
   if (!rows.length && !set.items.length && !shots.length) return null
   return (
     <Flex vertical gap={12}>
+      {notice && <Typography.Text type="warning">{notice}</Typography.Text>}
       {rows.length === 0 && (
         <Typography.Text type="secondary">
           {set.items.length

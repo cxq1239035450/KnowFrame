@@ -1,25 +1,36 @@
 /**
  * @file 视频审核建议分组
- * @description 各组独立勾选。补充图片、定向优化和完整重写分别确认，定向优化只接收当前组的建议。
+ * @description 按素材、剧本、运镜分组展示审核建议，各组独立勾选。传入处理状态时每条显示待处理、已处理或忽略，完成补充素材、转为素材需求或定向优化后自动标为已处理；补充素材、定向优化和完整重写分别确认，定向优化只接收当前组的建议。
  */
 import { type Scorecard, type VideoGeneration, VideoRevisionTarget } from '@knowframe/shared'
-import { Button, Checkbox, Flex, Tabs, Typography } from 'antd'
+import { Button, Flex, Tabs, Typography } from 'antd'
 import { useState } from 'react'
 import {
-  REVIEW_GROUPS,
+  SuggestionStatus,
+  type SuggestionTracking,
+  suggestionKey,
+  suggestionStatusOf,
+} from '../review-suggestion-status'
+import {
+  REVIEW_GROUP_TABS,
   type ScriptSuggestion,
   scriptSuggestions,
   selectedSuggestions,
   suggestionText,
 } from '../script-review'
 import { ReviewMaterialsModal } from './ReviewMaterialsModal'
+import { ReviewSuggestionGroup } from './ReviewSuggestionGroup'
 import { ScriptRevisionModal } from './ScriptRevisionModal'
 
-interface Props {
+export interface ReviewSuggestionListProps {
   generation: VideoGeneration
   review: Scorecard | null
   disabled: boolean
   revisionDisabledReason?: string
+  tracking?: Pick<SuggestionTracking, 'statuses' | 'mark'>
+  /** 把素材建议转为素材需求草稿；不传时素材组只能上传 */
+  onConvert?: (items: ScriptSuggestion[]) => void
+  convertDisabledReason?: string
 }
 
 type Group = ScriptSuggestion['group']
@@ -30,7 +41,10 @@ export function ReviewSuggestionList({
   review,
   disabled,
   revisionDisabledReason,
-}: Props): React.JSX.Element {
+  tracking,
+  onConvert,
+  convertDisabledReason,
+}: ReviewSuggestionListProps): React.JSX.Element {
   const [selected, setSelected] = useState<number[]>([])
   const [dialog, setDialog] = useState<Group | 'rewrite'>()
   const suggestions = review ? scriptSuggestions(review, generation.shots) : []
@@ -41,64 +55,46 @@ export function ReviewSuggestionList({
   )
   const noRevision = disabled || Boolean(revisionDisabledReason)
   const close = (): void => setDialog(undefined)
+  const markDone = (items: readonly ScriptSuggestion[]): void =>
+    tracking?.mark(items.map(suggestionKey), SuggestionStatus.DONE)
 
   const groupTab = (group: Group) => {
     const options = suggestions.flatMap((item, i) => (item.group === group ? [i] : []))
-    const checked = options.filter(i => selected.includes(i))
-    const uploading = group === 'materials'
-    const blocked = uploading ? disabled : noRevision || !generation.shots.length
+    const pending = tracking
+      ? options.filter(i => {
+          const item = suggestions[i]
+          return item && suggestionStatusOf(tracking.statuses, item) === SuggestionStatus.PENDING
+        }).length
+      : 0
     const updateSelection = (next: number[]): void => {
       setSelected(previous => [...previous.filter(i => !options.includes(i)), ...next])
     }
     return {
       key: group,
-      label: `${REVIEW_GROUPS[group]} (${options.length})`,
+      label: tracking
+        ? `${REVIEW_GROUP_TABS[group]}（${pending ? `${pending} 条待处理` : options.length ? '已处理' : '无'}）`
+        : `${REVIEW_GROUP_TABS[group]} (${options.length})`,
       children: (
-        <Flex vertical gap={10}>
-          {options.length ? (
-            <Checkbox.Group<number> value={checked} onChange={updateSelection} disabled={blocked}>
-              <Flex vertical gap={8} style={{ maxHeight: 220, overflowY: 'auto', width: '100%' }}>
-                {options.map(index => {
-                  const suggestion = suggestions[index]
-                  return (
-                    suggestion && (
-                      <Checkbox key={index} value={index} style={{ alignItems: 'flex-start' }}>
-                        <Typography.Text strong>{suggestion.label}</Typography.Text>
-                        <span style={{ display: 'block', whiteSpace: 'pre-wrap' }}>
-                          {suggestion.detail}
-                        </span>
-                      </Checkbox>
-                    )
-                  )
-                })}
-              </Flex>
-            </Checkbox.Group>
-          ) : (
-            <Typography.Text type="secondary">本组暂无修改建议。</Typography.Text>
-          )}
-          <Flex gap={10} wrap align="center">
-            <Button
-              disabled={blocked || (options.length > 0 && !checked.length)}
-              onClick={() => setDialog(group)}
-            >
-              {REVIEW_GROUPS[group]}
-              {checked.length > 0 && `（已选 ${checked.length} 条）`}
-            </Button>
-            {options.length > 1 && (
-              <Button
-                type="link"
-                size="small"
-                disabled={blocked}
-                onClick={() => updateSelection(checked.length === options.length ? [] : options)}
-              >
-                {checked.length === options.length ? '清空本组' : '全选本组'}
-              </Button>
-            )}
-            {!uploading && !generation.shots.length && (
-              <Typography.Text type="secondary">缺少分镜，请完整重写脚本。</Typography.Text>
-            )}
-          </Flex>
-        </Flex>
+        <ReviewSuggestionGroup
+          group={group}
+          suggestions={suggestions}
+          shots={generation.shots}
+          options={options}
+          checked={options.filter(i => selected.includes(i))}
+          blocked={group === 'materials' ? disabled : noRevision || !generation.shots.length}
+          tracking={tracking}
+          convert={
+            onConvert && {
+              disabledReason: convertDisabledReason,
+              run: items => {
+                onConvert(items)
+                updateSelection([])
+              },
+            }
+          }
+          onSelect={updateSelection}
+          onOpen={() => setDialog(group)}
+        />
       ),
     }
   }
@@ -125,6 +121,13 @@ export function ReviewSuggestionList({
           generation={generation}
           suggestions={scoped.map(suggestionText)}
           onClose={close}
+          onDone={
+            tracking &&
+            (() => {
+              markDone(scoped)
+              close()
+            })
+          }
         />
       ) : (
         dialog && (
@@ -134,6 +137,7 @@ export function ReviewSuggestionList({
             suggestions={scoped}
             disabled={noRevision}
             onClose={close}
+            onDone={() => markDone(scoped)}
           />
         )
       )}
