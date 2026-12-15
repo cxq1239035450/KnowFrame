@@ -47,7 +47,7 @@ export function assertLocalAccess(
     (forwarded !== undefined && !forwarded.split(',').every(local))
   ) {
     throw new BusinessException(
-      ErrorCode.HTTP_ERROR,
+      ErrorCode.WORKSPACE_ACCESS_DENIED,
       '请先在服务端配置工作空间访问密钥，再进行生产部署或网络访问',
       HttpStatus.FORBIDDEN,
     )
@@ -63,7 +63,7 @@ export function workspaceAccess(
   const grant = token && keys[createHash('sha256').update(token).digest('hex')]
   if (!grant)
     throw new BusinessException(
-      ErrorCode.HTTP_ERROR,
+      ErrorCode.WORKSPACE_KEY_INVALID,
       '请输入有效的工作空间访问密钥',
       HttpStatus.UNAUTHORIZED,
     )
@@ -72,7 +72,7 @@ export function workspaceAccess(
 
 export function forbiddenWorkspace(): BusinessException {
   return new BusinessException(
-    ErrorCode.HTTP_ERROR,
+    ErrorCode.WORKSPACE_ACCESS_DENIED,
     '当前访问范围不允许此操作，请检查企业工作空间',
     HttpStatus.FORBIDDEN,
   )

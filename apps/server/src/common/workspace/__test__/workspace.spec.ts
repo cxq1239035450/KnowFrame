@@ -39,7 +39,9 @@ describe('企业访问范围', () => {
     expect(workspaceAccess(keys, 'Bearer admin')).toBe('*')
     expect(workspaceAccess(keys, 'Bearer staff')).toEqual([A])
     for (const auth of [undefined, 'Bearer unknown', 'Basic admin', 'Bearer ' + hash('staff')]) {
-      expect(() => workspaceAccess(keys, auth)).toThrow(expect.objectContaining({ status: 401 }))
+      expect(() => workspaceAccess(keys, auth)).toThrow(
+        expect.objectContaining({ status: 401, errorCode: 'WORKSPACE_KEY_INVALID' }),
+      )
     }
   })
 
@@ -62,7 +64,9 @@ describe('企业访问范围', () => {
       expect.objectContaining({ status: 409 }),
     )
     expect(() => selectWorkspace('bad', [A])).toThrow(expect.objectContaining({ status: 400 }))
-    expect(() => selectWorkspace(B, [A])).toThrow(expect.objectContaining({ status: 403 }))
+    expect(() => selectWorkspace(B, [A])).toThrow(
+      expect.objectContaining({ status: 403, errorCode: 'WORKSPACE_ACCESS_DENIED' }),
+    )
   })
 
   it('并发异步链和嵌套的创建上下文彼此独立', async () => {

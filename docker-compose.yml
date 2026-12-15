@@ -1,5 +1,6 @@
 # 本地开发依赖：PostgreSQL（含 pgvector）与 Redis
 name: knowframe
+# 跨机访问时将所需 ports 映射中的 127.0.0.1 替换为宿主机的局域网 IP，再运行 docker compose up -d。
 
 services:
   postgres:
@@ -11,7 +12,7 @@ services:
       POSTGRES_PASSWORD: knowframe_dev
       POSTGRES_DB: knowframe
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -27,7 +28,7 @@ services:
     # BullMQ 依赖 Redis 持久化保证任务不丢失，且要求 noeviction
     command: redis-server --appendonly yes --maxmemory-policy noeviction
     ports:
-      - '6379:6379'
+      - '127.0.0.1:6379:6379'
     volumes:
       - redis_data:/data
     healthcheck:

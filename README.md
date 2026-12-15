@@ -227,7 +227,9 @@ pnpm dev                                     # 同时启动 shared（watch）、
 - 前端：http://localhost:5180（开发服务器把 `/api` 代理到后端）
 - 后端接口：http://localhost:3100/api/v1
 - 接口文档：http://localhost:3100/api/docs
-- 健康检查：http://localhost:3100/api/v1/health
+- 健康检查：http://localhost:3100/api/v1/health（依赖故障时仍返回 200 并标记 `degraded`）
+- 存活探针：http://localhost:3100/api/v1/health/live（只检查进程）
+- 就绪探针：http://localhost:3100/api/v1/health/ready（PostgreSQL 或 Redis 不可用、超过 2 秒未响应时返回 503，详见[健康检查说明](./apps/server/src/common/modules/health/README.md)）
 
 首次启动先创建企业画像。仅本机开发允许留空 `WORKSPACE_ACCESS_KEYS`。生产、局域网和多人使用需按[工作空间部署说明](./docs/enterprise-workspaces.md)配置管理员和企业访问密钥。升级已有数据库前请备份，单企业库的未归属记录会归入该企业，多企业库需核查历史归属。
 

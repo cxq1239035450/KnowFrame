@@ -4,6 +4,10 @@
  */
 
 export const ErrorCode = {
+  /** 工作空间访问密钥缺失或无效 */
+  WORKSPACE_KEY_INVALID: 'WORKSPACE_KEY_INVALID',
+  /** 工作空间访问受限 */
+  WORKSPACE_ACCESS_DENIED: 'WORKSPACE_ACCESS_DENIED',
   /** 请求参数校验失败 */
   VALIDATION_FAILED: 'VALIDATION_FAILED',
   /** 资源不存在 */
