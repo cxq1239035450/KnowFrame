@@ -11,9 +11,21 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default defineConfig(
-  // tools/ 下是独立安装依赖的子项目（如 remotion-video），各自维护 lint 配置
+  // tools/ 下是独立安装依赖的子项目（如 remotion-video），各自维护 lint 配置；
+  // storage、.agent-office、.fa-orch 与 .tmp-* 是本地运行数据或临时目录，不属于源码
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '**/*.tsbuildinfo', 'tools/**'],
+    ignores: [
+      '**/dist/**',
+      '**/node_modules/**',
+      '**/coverage/**',
+      '**/*.tsbuildinfo',
+      'tools/**',
+      'storage/**',
+      'apps/server/storage/**',
+      '.agent-office/**',
+      '.fa-orch/**',
+      '.tmp-*/**',
+    ],
   },
   js.configs.recommended,
   tseslint.configs.recommended,
