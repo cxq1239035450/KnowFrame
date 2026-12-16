@@ -6,12 +6,23 @@
 
 后端写法沿用 [nestadmin](https://github.com/cxq1239035450/nestadmin) 的约定：`common/` 分层目录、路径别名、统一响应 `{ code, msg, data }`、全局异常过滤器、Swagger、TypeORM 数据源与迁移、`__test__` 测试目录。
 
+## 0. 项目阶段
+
+当前处于**开发阶段**：尚未正式发布，也没有前端与本仓库代码之外的接口调用方。部分规则按阶段区分，以下以“发布前 / 发布后”标注；正式发布或首个外部调用方接入时，更新本节并启用“发布后”规则。
+
+| 规则 | 发布前 | 发布后 |
+| --- | --- | --- |
+| 对外接口变更（§6） | 可直接修改 v1，同一次提交同步更新 shared schema、前端、测试与文档 | 破坏性变更必须升级版本号 |
+| 兼容代码 | 不为旧字段、旧接口保留兼容分支，改完即删 | 按版本策略保留并标注下线时间 |
+| 数据库迁移（§9.4） | 已合入 `main` 的迁移不修改，调整一律新增迁移 | 同左，另需考虑回滚与线上数据 |
+
 ## 1. 开始工作前
 
 - 先读 `README.md` 了解整体架构，再读要修改的模块目录下的 `README.md`。
 - 确认改动属于哪一层：前端、后端业务模块、接入层还是共享包。
 - 涉及前后端接口的改动，先改 `packages/shared` 中的 schema，再改两端实现。
 - 不确定模块归属或接口设计时，先提问，不要自行扩大改动范围。
+- 工作区里不属于本次任务的未提交改动视为他人工作，不覆盖、不回退、不顺手提交。
 
 ## 2. 文件头注释（必须）
 
@@ -50,9 +61,9 @@
 | --- | --- |
 | `intel` | `knowledge`（仅入库审批服务 `KnowledgeCandidateService`，采集结果不直接入库）、`enterprise`（仅企业画像查询服务 `EnterpriseProfileQueryService`） |
 | `knowledge` | 无 |
-| `video` | `knowledge`（仅检索服务 `KnowledgeSearchService` 与入库审批服务 `KnowledgeCandidateService`）、`enterprise`（仅企业画像查询服务 `EnterpriseProfileQueryService`）、`asset`（仅素材库服务 `AssetLibraryService`：手动存入、取用为参考图、读取审核说明） |
+| `video` | `knowledge`（仅检索服务 `KnowledgeSearchService` 与入库审批服务 `KnowledgeCandidateService`）、`enterprise`（仅企业画像查询服务 `EnterpriseProfileQueryService`）、`asset`（仅素材库服务 `AssetLibraryService`：手动存入、取用为参考图、读取审核说明、校验选用的角色卡并读取角色设定与主图） |
 | `enterprise` | `knowledge`（仅入库审批服务 `KnowledgeCandidateService`；对外只导出企业画像查询服务 `EnterpriseProfileQueryService`，供采集批次与视频分析结合画像） |
-| `asset` | 无（对外只导出素材库服务 `AssetLibraryService`；只接受调用方交来的图片与来源说明，不反向读取生成任务） |
+| `asset` | 无（同时负责角色卡与角色设定图生成，设定图处理器只注册在 `asset-worker.module.ts`；对外只导出素材库服务 `AssetLibraryService`；只接受调用方交来的图片与来源说明，不反向读取生成任务） |
 | `home` | `intel`、`knowledge`、`video`（看板使用各模块的首页概览服务 `*OverviewService`；对话工具只使用各模块导出的业务服务，写操作按风险分级：L1 低风险任务在用户明确指令下执行，L2 审批入库、渲染、发布只生成待确认单，用户确认后才执行；不对外导出服务） |
 
 - 模块之间只能使用对方 Nest Module `exports` 的 Service 和对方公开的事件定义（`*.events.ts`），禁止 import 对方的 entity、repository 或内部文件。
@@ -63,7 +74,7 @@
 
 ## 5. 接入层规范（apps/server/src/integrations）
 
-外部能力（`agent`、`reviewer`、`llm`、`crawler`、`tts`、`video-gen`、`storage`、`wiki`）全部按“接口 + 适配器”的方式接入。
+外部能力（`agent`、`reviewer`、`llm`、`crawler`、`tts`、`video-gen`、`video-download`、`media-probe`、`publisher`、`storage`、`wiki`）全部按“接口 + 适配器”的方式接入。
 
 ### 5.1 目录结构
 
@@ -75,7 +86,7 @@ integrations/
     ├── agent.module.ts          # 根据 AGENT_PROVIDER 选择适配器
     └── adapters/
         ├── mock.adapter.ts      # 默认实现，用于开发与测试
-        └── mastra.adapter.ts    # 具体接入（后续添加）
+        └── mastra.adapter.ts    # 具体接入
 ```
 
 ### 5.2 规则
@@ -114,9 +125,9 @@ export class IntelCollectorService {
 - 错误响应由 `AllExceptionFilter` 统一生成：`{ code, errorCode, msg, data: null, details?, requestId, timestamp, path }`。`code` 为 HTTP 状态码，`errorCode` 为 `packages/shared` 中 `ErrorCode` 定义的稳定业务错误码。
 - 业务错误抛 `BusinessException`（带 `errorCode`），不要直接抛 `Error`。
 - 列表接口统一分页参数（`page`、`pageSize`）和返回结构（`items`、`total`、`page`、`pageSize`）。
-- 机器调用（外部 Agent、服务）使用 API Key 鉴权，与用户登录鉴权分开（鉴权在后续迭代加入，放在 `common/guards`）。
+- 业务接口按企业工作空间隔离：请求头带 `Authorization: Bearer <访问密钥>`（`WORKSPACE_ACCESS_KEYS` 未配置时仅允许非生产环境本机访问）与 `X-Workspace-Id`，由 `common/workspace` 的拦截器校验，详见 `docs/enterprise-workspaces.md`。外部 Agent 的独立 API Key 鉴权尚未实现，加入时放在 `common/guards`。
 - 长耗时操作（采集、视频制作）接口立即返回任务，客户端轮询状态，不同步等待。
-- 破坏性的接口变更需要升级版本号（`/api/v2`），不能直接修改 v1 的语义。
+- 接口版本按 §0 的阶段执行：发布前可直接修改 v1 并同步两端；发布后破坏性变更（删除或重命名字段、收紧校验、改变语义）需要升级版本号（`/api/v2`），新增可选字段和新接口不算破坏性变更。
 
 ## 7. TypeScript 通用规范
 
@@ -152,7 +163,8 @@ src/
 ├── worker.ts                # worker 进程入口（只消费队列，不启动 HTTP）
 ├── app.module.ts / worker.module.ts / workers.module.ts
 ├── common/
-│   ├── decorators/  dtos/  exceptions/  filters/  guards/  interceptors/  middlewares/  pipes/
+│   ├── dtos/  exceptions/  filters/  interceptors/  middlewares/   # decorators/ guards/ pipes/ 按需创建
+│   ├── workspace/           # 企业工作空间：访问校验、上下文、数据源、队列与媒体签名
 │   └── modules/             # infra（配置、TypeORM、BullMQ、事件）、health
 ├── configs/                 # 环境变量、ORM、队列、Swagger、常量
 ├── enums/                   # 仅后端使用的枚举（队列名等），前后端共用的放 shared
@@ -189,6 +201,7 @@ src/
 - 每一列都要写 `comment`；时间列用 `timestamptz`；主键用 `uuid`。
 - 数据库列名由 `SnakeNamingStrategy` 自动转为 snake_case，实体属性保持 camelCase，不要手写 `name`。
 - 表结构只通过迁移变更，任何环境都不开 `synchronize`。修改实体后执行 `pnpm --filter @knowframe/server migration:generate src/migrations/<名称>` 生成迁移并人工检查。
+- 已合入 `main` 的迁移不再修改（其他环境可能已执行），需要调整时新增迁移；迁移必须提供可用的 `down`。
 - TypeORM 无法表达的结构（pgvector 扩展、HNSW 索引）在迁移中手写，并在实体上用 `synchronize: false` 声明，防止下次生成迁移时被删除。
 - 向量检索 SQL 的 `ORDER BY` 必须直接使用距离表达式（`embedding <=> $1`），才能命中 HNSW 索引。
 
@@ -199,6 +212,15 @@ src/
 - 处理器（`@Processor`）只注册在 `<模块>-worker.module.ts`，由 `WorkersModule` 汇总；API 进程是否同时消费由 `API_RUN_WORKERS` 控制，生产环境单独运行 worker。
 - 处理器失败时抛出错误交给 BullMQ 重试；重试耗尽后再把对应业务记录标记为失败。
 - 先提交状态变更，再投递队列任务。在事务中改状态时，必须等事务提交后再投递：worker 的回报是带前置状态的条件更新，提交前看不到新状态，回报会被丢弃。
+- 投递任务使用 `workspaceJob` 携带企业 ID，处理器继承 `WorkspaceWorkerHost`，保证重试与失败回写仍在原企业范围内。
+
+### 9.6 企业工作空间隔离
+
+- 每个请求与队列任务都绑定一个企业工作空间；没有工作空间上下文的常规查询读不到业务数据。
+- 新业务表必须声明企业归属列（`workspace-row.ts`）、企业内唯一键和 `kf_workspace` 下的对应视图；增删列时同步维护视图定义。
+- 归属只由运行上下文决定，接口入参与普通更新不得写入或改写 `workspaceId`。
+- 业务 SQL 禁止显式查询 `public` schema 绕开过滤。
+- 本地媒体只通过工作空间签名链接对外提供，不把访问密钥写进 URL。
 
 ## 10. 前端规范（apps/web）
 
@@ -208,7 +230,7 @@ src/
 src/
 ├── app/            # 根组件、路由、布局
 ├── pages/          # 路由页面，只做组合，可以组合多个 feature
-├── features/       # 按业务划分：home、intel、enterprise、knowledge、knowledge-approvals、video-analysis、video-studio、asset-library
+├── features/       # 按业务划分：home、intel、enterprise、knowledge、knowledge-approvals、task-center、video-analysis、video-studio、asset-library、character-library
 │   └── intel/
 │       ├── api/intel.api.ts   # 请求函数与 Query hooks
 │       ├── components/
@@ -263,6 +285,8 @@ src/
 - 前端：Vitest，纯函数与 hook 优先测试，接口请求使用 mock。
 - `packages/shared` 中的 schema 要有测试（Vitest），覆盖合法与非法样例。
 - 异步流程至少覆盖：正常完成、步骤失败后重试、重试耗尽后标记失败。
+- 修复缺陷时先写能复现问题的测试，再修改实现。
+- 涉及界面的改动，除自动化测试外还要在浏览器中实际操作一遍受影响的功能。
 
 ## 16. 提交前检查
 
@@ -283,6 +307,8 @@ pnpm build
   - `fix(web): 修复情报列表分页`
   - `refactor(shared): 拆分情报 schema`
 - 一个提交只做一件事；改动接口或 schema 的提交需同时更新相关文档。
+- 只暂存本次任务相关的文件，提交前检查 `git status` 与暂存区 diff；本地运行数据、临时文件（`storage/`、`.tmp-*`）和 `.env` 不进入提交。
+- 不改写已推送的历史，不使用 `--no-verify` 跳过钩子。
 
 ## 18. 文档同步
 
