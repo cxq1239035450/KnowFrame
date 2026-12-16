@@ -9,7 +9,6 @@ import {
   type ExecutableAssistantAction,
 } from '@knowframe/shared'
 import { App } from 'antd'
-import type { ComponentProps } from 'react'
 import { useNavigate } from 'react-router'
 import { getErrorMessage } from '@/lib/request'
 import {
@@ -17,12 +16,24 @@ import {
   useExecuteAssistantAction,
   useConfirmAssistantToolCall,
 } from '../api/assistant.api'
-import type { ChatMessages } from '../components/ChatMessages'
+import type { ToolConfirmingState } from '@/components/assistant/AssistantToolTrace'
 import { sectionPath } from '../home'
 
-export function useAssistantActions(
-  conversationId: string | undefined,
-): Omit<ComponentProps<typeof ChatMessages>, 'messages' | 'retryableId'> {
+export interface AssistantActionHandlers {
+  retryingId: string | undefined
+  executingActionKey: string | undefined
+  confirming: ToolConfirmingState | undefined
+  onRetry: (messageId: string) => void
+  onNavigate: (section: AppSection) => void
+  onExecuteAction: (
+    messageId: string,
+    actionIndex: number,
+    action: ExecutableAssistantAction,
+  ) => void
+  onDecideToolCall: (messageId: string, toolCallId: string, decision: AssistantToolDecision) => void
+}
+
+export function useAssistantActions(conversationId: string | undefined): AssistantActionHandlers {
   const navigate = useNavigate()
   const { message } = App.useApp()
   const retry = useRetryAssistantMessage()

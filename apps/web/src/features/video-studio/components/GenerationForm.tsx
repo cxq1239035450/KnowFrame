@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本创作表单
- * @description 使用当前企业的文案或图片创建任务，提供分场景示例、草稿恢复和可覆盖的推荐值；可由父级传入一次性的预填文案（如视频分析摘要）。提交成功后由父级打开脚本详情。
+ * @description 使用当前企业的文案或产品原图创建任务，提供分场景示例、草稿恢复和可覆盖的推荐值，提交前确定视频生成方式（首帧起拍时另传首帧图）；可由父级传入一次性的预填文案（如视频分析摘要）。提交成功后由父级打开脚本详情。
  */
 import { ArrowRightOutlined, DeleteOutlined, FormOutlined } from '@ant-design/icons'
 import {
@@ -24,6 +24,7 @@ import { useEffect, useRef } from 'react'
 import { WorkspaceProfileField } from '@/components/WorkspaceProfileField'
 import { useGenerationBrief } from '../hooks/useGenerationBrief'
 import { BriefSettings } from './BriefSettings'
+import { ClipStartFields } from './ClipStartFields'
 import { EngineHint } from './EngineHint'
 import { ImagePicker } from './ImagePicker'
 import '../video-brief.css'
@@ -88,7 +89,7 @@ export function GenerationForm({
           size="small"
           extra={
             <Typography.Text className="video-brief-note" type="secondary">
-              文案和图片至少提供一项
+              文案和产品原图至少提供一项
             </Typography.Text>
           }
         >
@@ -158,19 +159,26 @@ export function GenerationForm({
         </Card>
         <BriefSettings mode={mode} />
       </div>
+      <ClipStartFields
+        firstFrame={brief.firstFrame}
+        missingFirstFrame={brief.missingFirstFrame}
+        disabled={pending}
+      />
       <div className="video-submit-bar">
         {brief.error && <Alert type="error" showIcon title={brief.error} />}
         <Flex justify="space-between" align="center" gap={10} wrap>
           <Flex align="center" gap={10} wrap>
             <Flex vertical gap={2}>
               <Typography.Text strong>
-                {image.preparing
-                  ? '正在处理参考图…'
+                {image.preparing || brief.firstFrame.preparing
+                  ? '正在处理图片…'
                   : brief.missingImage
-                    ? '请重新选择参考图，或选择不使用图片'
+                    ? '请重新选择产品原图，或选择不使用图片'
                     : !inputText?.trim() && !image.image
-                      ? '先填写创作文案，或上传一张参考图'
-                      : '本步生成脚本和分镜，视频稍后单独确认。'}
+                      ? '先填写创作文案，或上传产品原图'
+                      : brief.missingFirstFrame
+                        ? '首帧起拍需要上传首帧图'
+                        : '本步生成脚本和分镜，视频稍后单独确认。'}
               </Typography.Text>
               <EngineHint />
             </Flex>
@@ -209,7 +217,11 @@ export function GenerationForm({
               iconPlacement="end"
               loading={pending}
               disabled={
-                image.preparing || !brief.ready || brief.missingImage || Boolean(image.error)
+                image.preparing ||
+                brief.firstFrame.preparing ||
+                !brief.ready ||
+                brief.missingImage ||
+                Boolean(image.error)
               }
             >
               {pending ? '正在提交脚本任务' : '生成脚本'}

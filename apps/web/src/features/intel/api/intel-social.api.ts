@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置、爆款内容与用户画像接口及 Query hooks
- * @description 封装行业采集配置的列表、新增与修改（含启停；名称重复时服务端返回 409），爆款内容的列表与详情，用户画像的列表（默认每个行业采集配置 × 版位 × 市场 × 语言的最新版本）与重新生成，以及每日定时采集状态；有画像在推断中时轮询画像列表。
+ * @description 封装行业采集配置的列表、新增、修改（含启停；名称重复时服务端返回 409）、关联历史数据数量与删除（软删除，删除后刷新配置、定时状态、企业画像与带配置名称的批次、资讯、内容、画像列表），爆款内容的列表与详情，用户画像的列表（默认每个行业采集配置 × 版位 × 市场 × 语言的最新版本）与重新生成，以及定时采集状态；有画像在推断中时轮询画像列表。
  */
 import {
   AudiencePersonaSchema,
@@ -10,12 +10,15 @@ import {
   IntelScheduleSchema,
   IntelTopicSchema,
   type IntelTopicListQuery,
+  IntelTopicUsageSchema,
   pageResultSchema,
   SocialVideoSchema,
   type SocialVideoListQuery,
   type UpdateIntelTopicRequest,
 } from '@knowframe/shared'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { z } from 'zod'
+import { enterpriseKeys } from '@/lib/enterprise-profiles'
 import { request } from '@/lib/request'
 import { hasGeneratingPersona } from '../audience-persona'
 
@@ -66,7 +69,7 @@ function useIntelTopicMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
     mutationFn,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: socialKeys.topics })
-      // 启用中的配置数显示在定时采集状态里
+      // 参与定时的配置数与下次执行时间显示在定时采集状态里
       void queryClient.invalidateQueries({ queryKey: socialKeys.schedule })
     },
   })
@@ -76,6 +79,36 @@ export function useCreateIntelTopic() {
   return useIntelTopicMutation((body: CreateIntelTopicRequest) =>
     request('/intel-topics', { method: 'POST', body, schema: IntelTopicSchema }),
   )
+}
+
+export function useIntelTopicUsage(id: string) {
+  return useQuery({
+    queryKey: [...socialKeys.topics, 'usage', id] as const,
+    queryFn: ({ signal }) =>
+      request(`/intel-topics/${id}/usage`, { schema: IntelTopicUsageSchema, signal }),
+  })
+}
+
+/** 删除后历史数据显示的配置名称会带“（已删除）”，相关列表一起刷新 */
+export function useDeleteIntelTopic() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      request(`/intel-topics/${id}`, { method: 'DELETE', schema: z.null() }),
+    onSuccess: () => {
+      for (const queryKey of [
+        socialKeys.topics,
+        socialKeys.schedule,
+        socialKeys.videos,
+        socialKeys.personas,
+        ['intel-collections'],
+        ['intel-items'],
+        enterpriseKeys.profiles,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    },
+  })
 }
 
 export function useUpdateIntelTopic() {

@@ -6,11 +6,13 @@ import { type ComponentType, lazy } from 'react'
 import {
   APPROVALS_PATH,
   ASSET_LIBRARY_PATH,
+  CHARACTER_LIBRARY_PATH,
   ENTERPRISE_PATH,
   HOME_PATH,
   INTEL_PATH,
   KNOWLEDGE_PATH,
   VIDEO_ANALYSIS_PATH,
+  VIDEO_CANVAS_PATH,
   VIDEO_EDITING_PATH,
   VIDEO_PRODUCTION_PATH,
   VIDEO_PUBLISHING_PATH,
@@ -30,12 +32,16 @@ export const PAGE_LOADERS: Readonly<Record<string, PageLoader>> = {
     import('@/pages/VideoStudioPage').then(m => ({ default: m.VideoStudioPage })),
   [VIDEO_PRODUCTION_PATH]: () =>
     import('@/pages/VideoProductionPage').then(m => ({ default: m.VideoProductionPage })),
+  [VIDEO_CANVAS_PATH]: () =>
+    import('@/pages/VideoCanvasPage').then(m => ({ default: m.VideoCanvasPage })),
   [VIDEO_EDITING_PATH]: () =>
     import('@/pages/VideoEditingPage').then(m => ({ default: m.VideoEditingPage })),
   [VIDEO_PUBLISHING_PATH]: () =>
     import('@/pages/VideoPublishingPage').then(m => ({ default: m.VideoPublishingPage })),
   [ASSET_LIBRARY_PATH]: () =>
     import('@/pages/AssetLibraryPage').then(m => ({ default: m.AssetLibraryPage })),
+  [CHARACTER_LIBRARY_PATH]: () =>
+    import('@/pages/CharacterLibraryPage').then(m => ({ default: m.CharacterLibraryPage })),
   [KNOWLEDGE_PATH]: () => import('@/pages/KnowledgePage').then(m => ({ default: m.KnowledgePage })),
   [APPROVALS_PATH]: () =>
     import('@/pages/KnowledgeApprovalsPage').then(m => ({ default: m.KnowledgeApprovalsPage })),

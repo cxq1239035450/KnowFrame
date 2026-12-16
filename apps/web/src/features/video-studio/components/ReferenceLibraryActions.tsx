@@ -10,9 +10,13 @@ import {
   VideoReferenceRole,
 } from '@knowframe/shared'
 import { App, Button, Tooltip, Typography } from 'antd'
+import { AssetPickerModal } from '@/components/AssetPickerModal'
 import { getErrorMessage } from '@/lib/request'
-import { useAttachAssetReference, useSaveReferenceToLibrary } from '../api/asset-library.api'
-import { AssetPickerModal } from './AssetPickerModal'
+import {
+  useAttachAssetReference,
+  usePickableAssets,
+  useSaveReferenceToLibrary,
+} from '../api/asset-library.api'
 import { SaveToLibraryModal } from './SaveToLibraryModal'
 
 export interface SavingReference {
@@ -85,6 +89,7 @@ export function ReferenceLibraryModals({
         open={Boolean(picking)}
         title={firstFrame ? '从素材库选择首帧图' : '从素材库添加参考图'}
         submitting={attach.isPending}
+        usePickableAssets={usePickableAssets}
         onPick={pick}
         onClose={onClosePicker}
       />

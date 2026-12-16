@@ -12,7 +12,6 @@ import {
 } from '@knowframe/shared'
 import { Alert, App, Button, Card, Empty, Flex, Select, Space, Table, Tag, Typography } from 'antd'
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
 import { HelpTip } from '@/components/HelpTip'
 import { getErrorMessage } from '@/lib/request'
 import {
@@ -24,7 +23,7 @@ import {
   useVideoPublicationStats,
 } from '../api/video-publication.api'
 import { PUBLICATION_STATUS_META } from '../video-publication'
-import { videoWorkflowUrl } from '../video-workflow'
+import { useWorkflowNavigate } from '../workflow-navigation'
 import { buildPublicationColumns } from './publication-columns'
 import { PublicationStatsCards } from './PublicationStatsCards'
 import { PublicationTrendPanel } from './PublicationTrendPanel'
@@ -58,7 +57,7 @@ export function PublicationTab({
   onGoVideos,
 }: PublicationTabProps): React.JSX.Element {
   const { message } = App.useApp()
-  const navigate = useNavigate()
+  const go = useWorkflowNavigate()
   const [page, setPage] = useState(1)
   const [platform, setPlatform] = useState<PublishPlatform>()
   const [status, setStatus] = useState<VideoPublicationStatus>()
@@ -115,7 +114,7 @@ export function PublicationTab({
     retryingId: retry.isPending ? retry.variables : undefined,
     onSyncOne: id => void syncOne(id),
     onRetryOne: id => void retryOne(id),
-    onOpenTask: id => void navigate(videoWorkflowUrl('edit', id)),
+    onOpenTask: id => go({ step: 'edit', generationId: id }),
   })
   const error = list.error ?? stats.error
 

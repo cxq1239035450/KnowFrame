@@ -1,6 +1,6 @@
 /**
  * @file 审核与优化环节渲染测试
- * @description 验证第三步同时展示审核结论与分数、按素材/剧本/运镜分组的建议及处理状态、素材建议的“转为素材需求”与“上传/从素材库选择”（全部需实拍时只能上传），素材拓展面板位于本环节；审核超过 5 分钟显示已用时与可能卡住的提示且不提供重复提交。渲染不发请求。
+ * @description 验证第三步同时展示审核结论与分数、按素材/剧本/运镜分组的建议及处理状态、素材建议的“转为素材需求”与“上传/从素材库选择”（全部需实拍时只能上传），素材拓展面板已移到上一步、不在本环节；审核过期时列出原因与重新审核入口；审核超过 5 分钟显示已用时与可能卡住的提示且不提供重复提交。渲染不发请求。
  */
 import type { Scorecard, VideoGeneration, VideoMaterialNeedSet } from '@knowframe/shared'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -77,7 +77,7 @@ function generation(patch: Partial<VideoGeneration['scriptReview']> = {}): Video
   } as unknown as VideoGeneration
 }
 
-function render(g: VideoGeneration, done: string[] = []): string {
+function render(g: VideoGeneration, done: string[] = [], stale: string[] = []): string {
   const suggestions = scriptSuggestions(scorecard, g.shots)
   const statuses = Object.fromEntries(
     suggestions.filter(s => done.includes(s.detail)).map(s => [suggestionKey(s), 'done' as const]),
@@ -96,13 +96,24 @@ function render(g: VideoGeneration, done: string[] = []): string {
       locked={false}
       contentModified={false}
       tracking={tracking}
+      staleReasons={stale}
       onReview={vi.fn()}
+      onConvertedNeeds={vi.fn()}
     />,
   )
 }
 
 describe('审核与优化环节', () => {
-  it('展示结论与分数、分组建议的处理状态和素材操作，素材拓展在本环节', () => {
+  it('审核过期时列出原因并提供重新审核', () => {
+    const html = render(generation(), [], ['首帧图已更换', '模型已更改'])
+    expect(html).toContain('审核结论已过期')
+    expect(html).toContain('首帧图已更换')
+    expect(html).toContain('模型已更改')
+    expect(html).toContain('重新审核')
+    expect(render(generation())).not.toContain('审核结论已过期')
+  })
+
+  it('展示结论与分数、分组建议的处理状态和素材操作，素材拓展不在本环节', () => {
     const html = render(generation(), ['补充夜景参考图'])
     expect(html).toContain('61 分')
     expect(html).toContain('素材（1 条待处理）')
@@ -113,8 +124,7 @@ describe('审核与优化环节', () => {
     expect(html).toContain('需实拍')
     expect(html).toContain('转为素材需求')
     expect(html).toContain('上传/从素材库选择')
-    expect(html).toContain('素材拓展（可选）')
-    expect(html).toContain('让 Agent 分析')
+    expect(html).not.toContain('素材拓展（可选）')
     expect(mutate).not.toHaveBeenCalled()
   })
 
@@ -141,5 +151,12 @@ describe('审核与优化环节', () => {
     })
     expect(html).toContain('已用时 7:0')
     expect(html).toContain('审核时间较长，可能卡住')
+  })
+
+  it('长时间停留在 pending 排队状态时明确提示后台队列消费者可能未运行', () => {
+    const since = new Date(Date.now() - 6 * 60_000).toISOString()
+    const html = render(generation({ status: 'pending', running: true, updatedAt: since }))
+    expect(html).toContain('审核任务正在排队等待后台执行')
+    expect(html).toContain('审核长时间排队未开始，后台队列可能未运行')
   })
 })

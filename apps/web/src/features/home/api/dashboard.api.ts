@@ -5,7 +5,7 @@
 import { DashboardSchema } from '@knowframe/shared'
 import { useQuery } from '@tanstack/react-query'
 import { request } from '@/lib/request'
-import { getUserTimeZone } from '../home'
+import { getUserTimeZone } from '@/components/assistant/assistant-tools'
 
 const REFRESH_INTERVAL_MS = 60_000
 

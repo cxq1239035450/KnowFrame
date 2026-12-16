@@ -6,13 +6,12 @@ import { ReloadOutlined, UploadOutlined } from '@ant-design/icons'
 import type { VideoPublication, VideoRender } from '@knowframe/shared'
 import { Alert, Button, Card, Empty, Flex, Modal, Space, Table, Typography } from 'antd'
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router'
 import { VideoPlayer } from '@/components/VideoPlayer'
 import { getErrorMessage } from '@/lib/request'
 import { useBatchRenderPublications } from '../api/video-publication.api'
 import { useVideoRenders } from '../api/video-studio.api'
 import { renderDisplayName } from '../video-render'
-import { videoWorkflowUrl } from '../video-workflow'
+import { useWorkflowNavigate } from '../workflow-navigation'
 import { type PublishTarget, PublishRenderModal } from './PublishRenderModal'
 import { buildRenderColumns } from './render-list-columns'
 import { RenderTechDetails } from './RenderTechDetails'
@@ -31,7 +30,7 @@ export function RenderListTab({
   generationId,
   onViewPublications,
 }: RenderListTabProps): React.JSX.Element {
-  const navigate = useNavigate()
+  const go = useWorkflowNavigate()
   const [page, setPage] = useState(1)
   const [previewing, setPreviewing] = useState<VideoRender>()
   const [uploading, setUploading] = useState(false)
@@ -52,7 +51,7 @@ export function RenderListTab({
 
   const columns = buildRenderColumns({
     onPreview: setPreviewing,
-    onOpenTask: id => void navigate(videoWorkflowUrl('edit', id)),
+    onOpenTask: id => go({ step: 'edit', generationId: id }),
     currentGenerationId: generationId ?? undefined,
     publicationsByRender,
     publicationsLoading: publications.isLoading,
@@ -106,10 +105,7 @@ export function RenderListTab({
           locale={{
             emptyText: (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有成片。">
-                <Button
-                  type="primary"
-                  onClick={() => void navigate(videoWorkflowUrl('edit', generationId))}
-                >
+                <Button type="primary" onClick={() => go({ step: 'edit', generationId })}>
                   去视频剪辑
                 </Button>
               </Empty>

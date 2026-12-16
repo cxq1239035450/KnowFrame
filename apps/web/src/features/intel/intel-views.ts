@@ -36,6 +36,6 @@ export const INTEL_VIEW_META: Record<IntelTab, IntelViewMeta> = {
   topics: {
     title: '行业采集配置',
     description: '维护每个行业要采集的关键词与版位。',
-    help: '配置包含关键词、Hashtag、版位、市场与语言，每日定时采集按启用中的配置执行，也可以按某份配置立即采集。',
+    help: '配置包含关键词、Hashtag、版位、市场、语言与定时设置，定时采集按各配置的频率与执行时间执行，也可以按某份配置立即采集。',
   },
 }

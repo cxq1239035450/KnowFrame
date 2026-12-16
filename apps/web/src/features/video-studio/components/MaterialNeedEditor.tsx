@@ -1,6 +1,6 @@
 /**
  * @file 素材拓展需求编辑区
- * @description 编辑待确认与失败的素材需求：修改目标镜头、用途、提示词与名称，删除或手动新增，追加由审核建议转换来的草稿（名称不重复、不超过条数上限），保存后整体替换服务端的待确认项；勾选已保存的项确认生成，弹窗说明 AI 图的用途限制与耗时。编辑区由父组件按服务端待确认项的签名重新挂载，有未保存修改时不能分析或生成。
+ * @description 编辑待确认与失败的素材需求：修改目标镜头、用途、提示词与名称，删除或手动新增，追加由审核建议转换来的草稿（名称不重复、不超过条数上限），保存后整体替换服务端的待确认项；勾选已保存的项确认生成，弹窗说明 AI 图的用途限制与耗时，审核仍有效时提醒生成会使审核失效。编辑区由父组件按服务端待确认项的签名重新挂载，有未保存修改时不能分析或生成。
  */
 import { PlusOutlined } from '@ant-design/icons'
 import {
@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { appendNeedDrafts } from '../material-suggestions'
 import { useGenerateMaterialNeeds, useSaveMaterialNeeds } from '../api/material-needs.api'
+import { REVIEW_EXPIRY_WARNING } from '../production-review'
 import {
   buildSaveRequest,
   isInFlightNeed,
@@ -21,6 +22,7 @@ import {
   type MaterialNeedRow,
   needRowsChanged,
   remainingMaterialSlots,
+  singleMaterialRetryBlock,
   toNeedRows,
 } from '../material-needs'
 import { MaterialNeedRowFields } from './MaterialNeedRowFields'
@@ -33,6 +35,8 @@ interface MaterialNeedEditorProps {
   locked: boolean
   proposing: boolean
   incoming?: { id: number; rows: MaterialNeedRow[] }
+  /** 生成前审核仍有效：确认生成时提醒会使审核失效 */
+  reviewCurrent?: boolean
 }
 
 export function MaterialNeedEditor({
@@ -43,6 +47,7 @@ export function MaterialNeedEditor({
   locked,
   proposing,
   incoming,
+  reviewCurrent = false,
 }: MaterialNeedEditorProps): React.JSX.Element | null {
   const { message, modal } = App.useApp()
   const [rows, setRows] = useState(() => toNeedRows(set))
@@ -125,6 +130,9 @@ export function MaterialNeedEditor({
             生成的图片会标注为“AI
             生成”，加入参考图并绑定到目标镜头，只能参考构图、场景与外观：不能代替【需实拍素材】的镜头，也不能补充[待补充：…]的事实。
           </Typography.Text>
+          {reviewCurrent && (
+            <Typography.Text type="warning">素材拓展{REVIEW_EXPIRY_WARNING}</Typography.Text>
+          )}
         </Flex>
       ),
       okText: '确认生成',
@@ -134,6 +142,25 @@ export function MaterialNeedEditor({
           .mutateAsync({ generationId, body: { ids } })
           .then(() => void message.success('已开始生成，完成后会自动加入参考图'))
           .catch((error: unknown) => void message.error(getErrorMessage(error))),
+    })
+  }
+
+  const retryOne = (needId: string, name: string): void => {
+    const send = (): Promise<void> =>
+      generate
+        .mutateAsync({ generationId, body: { ids: [needId] } })
+        .then(() => void message.success(`已重新提交「${name}」，完成后自动加入参考图`))
+        .catch((error: unknown) => void message.error(getErrorMessage(error)))
+    if (!reviewCurrent) {
+      void send()
+      return
+    }
+    modal.confirm({
+      title: `重新生成「${name}」？`,
+      content: `素材拓展${REVIEW_EXPIRY_WARNING}`,
+      okText: '确认重新生成',
+      cancelText: '取消',
+      onOk: send,
     })
   }
 
@@ -148,19 +175,40 @@ export function MaterialNeedEditor({
             : '还没有素材需求。可以让 Agent 按分镜分析，也可以手动添加。'}
         </Typography.Text>
       )}
-      {rows.map(row => (
-        <MaterialNeedRowFields
-          key={row.key}
-          row={row}
-          need={set.items.find(item => item.id === row.id)}
-          options={options}
-          checked={Boolean(row.id && selected.has(row.id))}
-          disabled={busy}
-          onChange={patch => update(row.key, patch)}
-          onCheck={checked => row.id && toggle(row.id, checked)}
-          onRemove={() => setRows(items => items.filter(item => item.key !== row.key))}
-        />
-      ))}
+      {rows.map(row => {
+        const currentNeed = set.items.find(item => item.id === row.id)
+        const retryReason = dirty
+          ? '请先保存修改后再重新生成'
+          : currentNeed
+            ? singleMaterialRetryBlock({
+                need: currentNeed,
+                set,
+                referenceCount,
+                shots,
+                locked,
+              })
+            : undefined
+        return (
+          <MaterialNeedRowFields
+            key={row.key}
+            row={row}
+            need={currentNeed}
+            options={options}
+            checked={Boolean(row.id && selected.has(row.id))}
+            disabled={busy}
+            retrying={
+              generate.isPending &&
+              generate.variables?.body.ids.length === 1 &&
+              generate.variables.body.ids[0] === row.id
+            }
+            retryReason={retryReason}
+            onChange={patch => update(row.key, patch)}
+            onCheck={checked => row.id && toggle(row.id, checked)}
+            onRetry={row.id ? () => retryOne(row.id!, row.name || currentNeed?.name || '该素材') : undefined}
+            onRemove={() => setRows(items => items.filter(item => item.key !== row.key))}
+          />
+        )
+      })}
       <Flex gap={8} wrap justify="space-between">
         <Button
           icon={<PlusOutlined />}

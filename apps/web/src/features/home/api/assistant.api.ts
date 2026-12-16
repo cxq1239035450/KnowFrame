@@ -19,8 +19,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { z } from 'zod'
 import { getErrorMessage, request } from '@/lib/request'
-import { hasExecutingTicket, isAwaitingScriptFollowUp } from '../assistant-tools'
-import { getUserTimeZone, hasPendingReply } from '../home'
+import {
+  getUserTimeZone,
+  hasExecutingTicket,
+  hasPendingReply,
+  isAwaitingScriptFollowUp,
+} from '@/components/assistant/assistant-tools'
 
 const POLL_INTERVAL_MS = 3_000
 /** 等待脚本写完后的系统跟进（几分钟级），放慢轮询 */

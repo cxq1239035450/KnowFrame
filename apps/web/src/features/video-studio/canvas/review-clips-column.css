@@ -1,0 +1,196 @@
+/* 画布第三列的双审清单、分段状态与镜头版本选择。 */
+.kf-review-clips-col .kf-canvas-card {
+  padding: 14px 15px;
+}
+
+.kf-review-clips-col .kf-canvas-card__title {
+  font-size: 16px;
+}
+
+.kf-review-clips-col .ant-tag {
+  margin: 0;
+  border-radius: 5px;
+}
+
+.kf-review-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.kf-review-gate > .kf-canvas-card__head {
+  margin-bottom: 0;
+  padding-bottom: 11px;
+  border-bottom: 1px solid #dfe6f0;
+}
+
+.kf-review-gate__row {
+  display: grid;
+  grid-template-columns: 17px 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 35px;
+  color: #51627d;
+  font-size: 13px;
+}
+
+.kf-review-gate__row strong,
+.kf-clip-slots strong {
+  font-size: 14px;
+  color: #14223a;
+}
+
+.kf-review-gate__row .anticon {
+  font-size: 16px;
+}
+
+.kf-review-gate__row[data-tone='success'] > :is(.anticon, span:last-child) {
+  color: #087c62;
+}
+
+.kf-review-gate__row[data-tone='error'] > :is(.anticon, .kf-review-gate__summary),
+.kf-review-gate [role='alert'] {
+  color: #c03537;
+}
+
+.kf-review-gate__row[data-tone='warning'] > .anticon {
+  color: #a25b09;
+}
+
+.kf-review-gate__summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kf-review-gate__row .ant-btn,
+.kf-clip-card__body .ant-btn {
+  padding-inline: 0;
+  font-size: 13px;
+}
+
+.kf-review-gate__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-top: 1px solid #dfe6f0;
+  padding-top: 13px;
+}
+
+.kf-review-gate__actions .ant-btn {
+  min-height: 34px;
+  font-size: 13px;
+}
+
+.kf-review-gate__actions .ant-btn-primary {
+  flex: 1;
+}
+
+.kf-clip-slots,
+.kf-clip-pending {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.kf-clip-slots > .kf-canvas-card__head {
+  margin-bottom: 4px;
+}
+
+.kf-clip-pending__item,
+.kf-clip-card {
+  padding: 12px;
+  border: 1px solid #e1eafb;
+  border-radius: 8px;
+  background: #f4f8ff;
+}
+
+.kf-clip-pending__item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 72px;
+  gap: 8px;
+}
+
+.kf-clip-pending__item .kf-canvas-meta {
+  margin-top: 5px;
+}
+
+.kf-clip-card {
+  background: #f7f9fc;
+  border-color: #dfe6f0;
+}
+
+.kf-clip-card > .kf-canvas-card__head {
+  margin-bottom: 3px;
+}
+
+.kf-clip-card__body {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.kf-clip-card__versions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.kf-clip-card__thumb {
+  position: relative;
+  width: 82px;
+  height: 56px;
+  overflow: hidden;
+  cursor: pointer;
+  background: #162136;
+  border-radius: 6px;
+  padding: 0;
+  border: none;
+  color: white;
+}
+
+.kf-clip-card__thumb[aria-pressed='true'] {
+  outline: 2px solid #225ce4;
+}
+
+.kf-clip-card__thumb:focus-visible {
+  outline: 3px solid #225ce4;
+  outline-offset: 3px;
+}
+
+.kf-clip-card__thumb > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.kf-clip-card__thumb > span {
+  position: absolute;
+  font-size: 11px;
+  padding: 1px 5px;
+  background: #162136ce;
+  border-radius: 4px;
+  left: 4px;
+  top: 4px;
+}
+
+.kf-clip-card__thumb > .anticon {
+  inset: auto 4px 4px auto;
+  background: #225ce4;
+  padding: 3px;
+}
+
+.kf-clip-card__media {
+  width: 100%;
+  max-height: 54vh;
+  border-radius: 8px;
+  background: #101827;
+}

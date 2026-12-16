@@ -2,12 +2,7 @@
  * @file 单条分镜编辑行
  * @description 展示单条分镜的生成段边界、起止时间调节、是否不含主产品设定图、大屏编辑/拆分/删除按钮、画面运镜输入框及已绑定的参考图胶囊。
  */
-import {
-  DeleteOutlined,
-  ExpandOutlined,
-  PictureOutlined,
-  ScissorOutlined,
-} from '@ant-design/icons'
+import { DeleteOutlined, ExpandOutlined, PictureOutlined, ScissorOutlined } from '@ant-design/icons'
 import {
   findVideoResourceMentions,
   VIDEO_MAX_SHOT_VISUAL,

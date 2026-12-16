@@ -10,8 +10,9 @@ import {
   clipAudioLabel,
   clipShotLabel,
   describeClipEngine,
-  effectiveGuideMode,
   formatClipSpec,
+  guideModeIssue,
+  guideModeState,
   initialClipModes,
   initialClipSpec,
   isSilentAndUncaptioned,
@@ -75,10 +76,22 @@ describe('生成方式与引导方式', () => {
     })
   })
 
-  it('没有首帧图时首帧优先退回参考图优先', () => {
-    expect(effectiveGuideMode('first_frame', true)).toBe('first_frame')
-    expect(effectiveGuideMode('first_frame', false)).toBe('reference')
-    expect(effectiveGuideMode('reference', false)).toBe('reference')
+  it('首帧起拍缺少首帧图时明确标出问题，不退回参考图', () => {
+    expect(guideModeState('first_frame', true)).toEqual({
+      label: '首帧起拍',
+      missingFirstFrame: false,
+    })
+    expect(guideModeState('first_frame', false)).toEqual({
+      label: '首帧起拍（缺少首帧图）',
+      missingFirstFrame: true,
+    })
+    expect(guideModeState('reference', false)).toEqual({
+      label: '参考图保持一致',
+      missingFirstFrame: false,
+    })
+    expect(guideModeIssue('first_frame', false)).toContain('请在素材准备中上传首帧图')
+    expect(guideModeIssue('first_frame', true)).toBeUndefined()
+    expect(guideModeIssue('reference', false)).toBeUndefined()
   })
 
   it('渲染字段始终包含规格、方式与声音设置，不再发送 generateClips', () => {
@@ -87,7 +100,6 @@ describe('生成方式与引导方式', () => {
       spec: SPEC,
       modes: MODES,
       audio: true,
-      hasFirstFrame: true,
     }
     expect(buildClipRenderFields(input)).toEqual({
       regenerateClipIds: ['c1'],
@@ -98,9 +110,10 @@ describe('生成方式与引导方式', () => {
       clipAudio: true,
     })
     expect(buildClipRenderFields(input)).not.toHaveProperty('captionsEnabled')
-    expect(buildClipRenderFields({ ...input, hasFirstFrame: false }).clipGuideMode).toBe(
-      'reference',
-    )
+    expect(
+      buildClipRenderFields({ ...input, modes: { ...MODES, guideMode: 'reference' } })
+        .clipGuideMode,
+    ).toBe('reference')
     const silent = buildClipRenderFields({ ...input, audio: false })
     expect(silent.clipAudio).toBe(false)
     expect(silent).not.toHaveProperty('generateClips')

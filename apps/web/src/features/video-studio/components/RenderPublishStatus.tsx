@@ -27,7 +27,8 @@ export function RenderPublishStatus({
 }: RenderPublishStatusProps): React.JSX.Element {
   const single = useRenderPublications(batchedItems === undefined ? renderId : undefined)
   const isLoading = batchedItems === undefined ? single.isLoading : Boolean(loading)
-  const hasError = batchedItems === undefined ? Boolean(single.error || !single.data) : Boolean(failed)
+  const hasError =
+    batchedItems === undefined ? Boolean(single.error || !single.data) : Boolean(failed)
   const list = batchedItems ?? single.data?.items ?? []
   if (isLoading) return <Tag>读取中…</Tag>
   if (hasError) return <Tag>—</Tag>

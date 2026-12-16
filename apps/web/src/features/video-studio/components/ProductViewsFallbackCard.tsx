@@ -83,11 +83,7 @@ export function ProductViewsFallbackCard({
             生成产品三视图
           </Button>
           {uploadButton('上传三视图')}
-          <Button
-            loading={confirming}
-            disabled={generationRunning || busy}
-            onClick={onSkip}
-          >
+          <Button loading={confirming} disabled={generationRunning || busy} onClick={onSkip}>
             本片无需三视图，下一步
           </Button>
         </Flex>

@@ -9,17 +9,21 @@ import { getErrorMessage } from '@/lib/request'
 import { useVideoStudioMeta } from '../api/video-studio.api'
 import { getFailureText, getProgressText, hasGeneratedScript } from '../generation-status'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
+import type { ProductionStage } from '../production-stage'
 import { GenerationEditor } from './GenerationEditor'
 import '../production.css'
 
 interface ProductionVideoPanelProps {
   generation: VideoGeneration
+  /** 打开时直接进入的环节，缺省按任务状态选择 */
+  initialStage?: ProductionStage
   onEdit: () => void
   onBackToScript: (generationId: string) => void
 }
 
 export function ProductionVideoPanel({
   generation: g,
+  initialStage,
   onEdit,
   onBackToScript,
 }: ProductionVideoPanelProps): React.JSX.Element {
@@ -68,6 +72,7 @@ export function ProductionVideoPanel({
         key={[g.id, g.attempt, g.status === VideoGenerationStatus.SCRIPTING].join('|')}
         generation={g}
         clipEngine={meta.clipEngine}
+        initialStage={initialStage}
         onEdit={onEdit}
       />
     </Flex>

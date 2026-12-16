@@ -1,6 +1,6 @@
 /**
  * @file 脚本任务会话草稿
- * @description 仅在当前企业与标签页保存经校验的表单参数。图片仅记是否需要重新选择，不存储文件、地址或工作空间凭据。
+ * @description 仅在当前企业与标签页保存经校验的表单参数。图片仅记是否需要重新选择，不存储文件、地址或工作空间凭据；旧草稿缺少视频生成方式时补默认值。
  */
 import {
   CreateVideoGenerationRequestSchema,
@@ -10,7 +10,7 @@ import {
 import { z } from 'zod'
 import { workspaceStorageKey } from '@/lib/workspace'
 import { RECOMMENDED_FIELDS, type RecommendedField } from './generation-defaults'
-import type { GenerationFormValues } from './generation-form'
+import { type GenerationFormValues, INITIAL_GENERATION_VALUES } from './generation-form'
 
 const DraftSchema = z.object({
   workspaceId: WorkspaceIdSchema,
@@ -50,6 +50,8 @@ export function loadGenerationDraft(workspaceId: string): GenerationDraft | unde
         mode,
         enterpriseProfileId: workspaceId,
         visualStyle: values.visualStyle ?? '',
+        clipGuideMode: values.clipGuideMode ?? INITIAL_GENERATION_VALUES.clipGuideMode,
+        clipSplitMode: values.clipSplitMode ?? INITIAL_GENERATION_VALUES.clipSplitMode,
       },
     }
   } catch {

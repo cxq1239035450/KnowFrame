@@ -1,6 +1,6 @@
 /**
  * @file 分镜大屏编辑器
- * @description 直接编辑分镜画面与本镜字幕草稿，显示起止时间与本镜时长，右侧常驻展示参考图与产品设定图。跨多镜重命名已关联资源前二次确认，避免误改其他分镜正文。
+ * @description 直接编辑分镜画面与本镜字幕草稿，显示起止时间与本镜时长，右侧常驻展示参考图与产品设定图。跨多镜重命名已关联资源前二次确认，避免误改其他分镜正文。首帧起拍时第 1 段的分镜不能新增参考图绑定（服务端会丢弃），已有绑定仍可查看与解除。
  */
 import {
   findVideoResourceMentions,
@@ -22,6 +22,7 @@ import {
 } from '../shot-editor-state'
 import { saveResourceBinding } from '../shot-resources'
 import { coversShot } from '../clip-segments'
+import { FIRST_SEGMENT_REFERENCE_BLOCKED } from '../first-frame-guard'
 import { chainShots, formatSec, updateShot, type ShotDraft } from '../shots'
 import { ShotEditorTools, ShotResourceStrip } from './ShotEditorTools'
 import { ShotEditorWorkspace } from './ShotEditorWorkspace'
@@ -82,6 +83,11 @@ export function ShotEditor(p: ShotEditorProps): React.JSX.Element | null {
   const shot = chained[index]
   if (!shot) return null
   const shotSeconds = Math.round((shot.endSec - shot.startSec) * 10) / 10
+  const firstSegment = p.segments[0]
+  const bindBlocked = Boolean(p.firstFrameOnly && firstSegment && coversShot(firstSegment, index))
+  const rejectBinding = (): void => {
+    void message.warning({ key: 'first-frame-binding', content: FIRST_SEGMENT_REFERENCE_BLOCKED })
+  }
   const aside = visibleAside(panel, materials)
   const active = new Set(
     findVideoResourceMentions(shot.visual, catalog).map(hit => hit.resource.name),
@@ -98,10 +104,12 @@ export function ShotEditor(p: ShotEditorProps): React.JSX.Element | null {
   }
   const open = (name?: string): void => {
     if (p.uploading) return
+    if (bindBlocked && !catalog.some(item => item.name === name)) return rejectBinding()
     setPanel(openResourcePanel(catalog, name, selection))
   }
   const link = (imageId: string): void => {
     if (p.uploading) return
+    if (bindBlocked) return rejectBinding()
     setPanel(linkResourcePanel(imageId, selection))
   }
   const switchShot = (offset: number): void => {
@@ -124,6 +132,7 @@ export function ShotEditor(p: ShotEditorProps): React.JSX.Element | null {
   }
   const save = (resource: VideoShotResource, prev?: string): void => {
     if (p.disabled) return
+    if (bindBlocked && !prev) return rejectBinding()
     if (prev && prev !== resource.name) {
       const otherMentions = p.shots.filter(
         (item, i) =>
@@ -211,8 +220,7 @@ export function ShotEditor(p: ShotEditorProps): React.JSX.Element | null {
           <ShotEditorWorkspace
             index={index}
             shot={shot}
-            firstSegment={p.segments[0]}
-            firstFrameOnly={p.firstFrameOnly}
+            bindBlocked={bindBlocked}
             guide={guide}
             editorRef={editor}
             disabled={p.disabled}

@@ -1,7 +1,8 @@
 /**
  * @file 镜头素材列表面板
- * @description 展示当前任务的所有镜头版本，兼容只有成片的旧任务（提供打开剪辑的次按钮），失败时允许单独重试素材查询。
+ * @description 展示镜头版本与成片状态。工作台提供返回合成预览的入口，独立页面可打开视频剪辑，查询失败时可重试。
  */
+import { useCanvasSurface } from '../canvas/canvas-surface'
 import { type VideoGeneration, videoClipSegments } from '@knowframe/shared'
 import { Alert, Button, Card, Empty, Skeleton } from 'antd'
 import { getErrorMessage } from '@/lib/request'
@@ -17,6 +18,7 @@ export function ProductionResults({
   clips: ReturnType<typeof useVideoClips>
   onEdit: () => void
 }): React.JSX.Element {
+  const canvas = useCanvasSurface()
   return (
     <Card size="small">
       {clips.error ? (
@@ -40,7 +42,9 @@ export function ProductionResults({
             g.running ? '正在准备素材…' : g.renderId ? '已有历史成片。' : '尚未生成镜头素材。'
           }
         >
-          {!g.running && g.renderId && <Button onClick={onEdit}>打开视频剪辑</Button>}
+          {!g.running && g.renderId && (
+            <Button onClick={onEdit}>{canvas ? '返回合成预览' : '打开视频剪辑'}</Button>
+          )}
         </Empty>
       )}
     </Card>

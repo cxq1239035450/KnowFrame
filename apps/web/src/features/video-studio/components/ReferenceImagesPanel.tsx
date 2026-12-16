@@ -1,8 +1,8 @@
 /**
  * @file 参考图与首帧面板
- * @description 生成视频页和补充素材弹窗共用首帧与参考图管理。弹窗中先暂存所选文件，确认后上传；从素材库选择的图片确认后直接添加。生成或审核中禁止改图，存入素材库不受限制；参考图名称只是标签，随时可改，上传时默认取文件名。
+ * @description 生成视频页和补充素材弹窗共用首帧与参考图管理。弹窗中先暂存所选文件，确认后上传；从素材库选择的图片确认后直接添加。生成或审核中禁止改图，存入素材库不受限制；参考图名称只是标签，随时可改，上传时默认取文件名。首帧起拍时提示首帧图必填、参考图只作用于后续分段（引导方式默认取任务已保存的值，镜头制作页传入草稿中的值）。
  */
-import { type VideoGeneration, VideoReferenceRole } from '@knowframe/shared'
+import { VideoClipGuideMode, type VideoGeneration, VideoReferenceRole } from '@knowframe/shared'
 import { App, Button, Card, Flex, Result, Skeleton, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
@@ -20,12 +20,14 @@ interface ReferenceImagesPanelProps {
   generation: VideoGeneration
   embedded?: boolean
   locked?: boolean
+  firstFrameMode?: boolean
 }
 
 export function ReferenceImagesPanel({
   generation,
   locked: parentLocked,
   embedded,
+  firstFrameMode = generation.clipGuideMode === VideoClipGuideMode.FIRST_FRAME,
 }: ReferenceImagesPanelProps): React.JSX.Element {
   const locked = !!parentLocked || generation.running || generation.scriptReview.running
   const notice = locked && <Tag color="processing">任务执行中，暂不可修改</Tag>
@@ -35,6 +37,7 @@ export function ReferenceImagesPanel({
       generationId={generation.id}
       locked={locked}
       embedded={embedded}
+      firstFrameMode={firstFrameMode}
     />
   )
   if (embedded)
@@ -55,10 +58,12 @@ function ImageEditor({
   generationId,
   locked,
   embedded,
+  firstFrameMode,
 }: {
   generationId: string
   locked: boolean
   embedded?: boolean
+  firstFrameMode: boolean
 }): React.JSX.Element {
   const { message } = App.useApp()
   const { data: set, isLoading, error, refetch } = useReferenceImages(generationId)
@@ -120,6 +125,7 @@ function ImageEditor({
     <>
       <ReferenceImageGrid
         set={set}
+        firstFrameMode={firstFrameMode}
         disabled={disabled}
         uploadingRole={upload.isPending ? upload.variables?.role : undefined}
         deletingId={remove.isPending ? remove.variables?.imageId : undefined}

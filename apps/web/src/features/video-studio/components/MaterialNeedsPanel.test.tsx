@@ -138,6 +138,7 @@ describe('素材拓展面板', () => {
     expect(html).toContain('采用此版')
     expect(html).toContain('v3')
     expect(html).toContain('agy 超时')
+    expect(html).toContain('aria-label="重新生成 v3"')
     expect(html).toContain('/v2.png')
     expect(mutate).not.toHaveBeenCalled()
   })
@@ -157,6 +158,7 @@ describe('素材拓展面板', () => {
       ],
     })
     expect(html).toContain('上次生成失败：agy 超时')
+    expect(html).toContain('aria-label="重新生成 夜景"')
     expect(html).toContain('生成选中项（1）')
     expect(html).toContain('Agent 建议')
   })

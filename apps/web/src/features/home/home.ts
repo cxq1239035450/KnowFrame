@@ -1,14 +1,11 @@
 /**
  * @file 首页展示配置与纯函数
- * @description 管理首页路由（看板数字与待办按标识落到具体子视图）与状态文案、最近会话筛选、回答状态判断和待办指令。
+ * @description 管理首页路由（看板数字与待办按标识落到具体子视图）与状态文案、最近会话筛选和待办指令。
  */
 import {
   APP_SECTION_LABELS,
   AppSection,
   type AssistantConversation,
-  type AssistantMessage,
-  AssistantMessageRole,
-  AssistantMessageStatus,
   type DashboardMetric,
   type DashboardTodo,
   type DashboardTrend,
@@ -64,15 +61,6 @@ export const TODO_LEVEL_META: Record<DashboardTodoLevel, { color: string; label:
   [DashboardTodoLevel.INFO]: { color: 'processing', label: '可推进' },
 }
 
-/** 浏览器所在的 IANA 时区，取不到时按 UTC */
-export function getUserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
-  }
-}
-
 /** 仅突出有同口径日趋势的情报指标。其余指标继续按接口顺序排列。 */
 export function groupDashboardMetrics(
   metrics: readonly DashboardMetric[],
@@ -101,25 +89,6 @@ export function filterConversations(
   return keyword
     ? conversations.filter(item => item.title.toLowerCase().includes(keyword))
     : conversations
-}
-
-/** 回答仍在排队或执行，需要继续轮询 */
-export function isReplyPending(message: AssistantMessage): boolean {
-  return message.status === AssistantMessageStatus.RUNNING && !message.interrupted
-}
-
-export function hasPendingReply(messages: readonly AssistantMessage[] | undefined): boolean {
-  return messages?.some(isReplyPending) ?? false
-}
-
-/** 只有会话中最后一条失败或中断的回答可以重新回答，与后端规则一致 */
-export function findRetryableReply(
-  messages: readonly AssistantMessage[] | undefined,
-): AssistantMessage | undefined {
-  const last = messages?.[messages.length - 1]
-  if (!last || last.role !== AssistantMessageRole.ASSISTANT) return undefined
-  const stuck = last.status === AssistantMessageStatus.RUNNING && last.interrupted
-  return last.status === AssistantMessageStatus.FAILED || stuck ? last : undefined
 }
 
 /** “交给 Agent”时发送的指令：带上事项所在功能页，要求先查明原因再按风险分级处理 */

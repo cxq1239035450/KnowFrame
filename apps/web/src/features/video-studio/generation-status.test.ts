@@ -1,6 +1,6 @@
 /**
  * @file 生成任务状态展示测试
- * @description 覆盖状态标签、操作可见性、进度与失败提示文案，以及脚本 bot 校验的轮询判断。
+ * @description 覆盖状态标签、操作可见性、进度与失败提示文案，以及生成前审核的轮询判断。
  */
 import { type VideoGeneration, VideoGenerationStatus } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
@@ -62,7 +62,6 @@ const BASE: VideoGeneration = {
   clipSplitMode: 'per_shot',
   clipGuideMode: 'reference',
   attempt: 1,
-  autoRevisionCount: 0,
   running: false,
   interrupted: false,
   createdAt: '2026-01-01T00:00:00.000Z',

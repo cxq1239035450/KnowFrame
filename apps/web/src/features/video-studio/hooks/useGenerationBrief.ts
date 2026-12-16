@@ -1,6 +1,6 @@
 /**
  * @file 脚本创作表单控制器
- * @description 维护推荐设置、手动覆盖和当前空间的会话草稿。文件需重新选择，校验通过后才提交，防止重复创建。
+ * @description 维护推荐设置、手动覆盖和当前空间的会话草稿。产品原图与首帧图分别管理，文件需重新选择；首帧起拍必须选好首帧图，校验通过后才提交，防止重复创建。
  */
 import type { VideoGeneration } from '@knowframe/shared'
 import { App, Form, type FormInstance } from 'antd'
@@ -18,6 +18,7 @@ import {
   buildGenerationFormData,
   type GenerationFormValues,
   INITIAL_GENERATION_VALUES,
+  needsFirstFrame,
 } from '../generation-form'
 import { usePreparedImage, type PreparedImageState } from './usePreparedImage'
 
@@ -25,6 +26,9 @@ interface GenerationBriefState {
   form: FormInstance<GenerationFormValues>
   mode: GenerationFormValues['mode']
   image: PreparedImageState
+  firstFrame: PreparedImageState
+  /** 首帧起拍但还没有可用的首帧图 */
+  missingFirstFrame: boolean
   topics: ReturnType<typeof useIndustryTopics>
   change: (changed: Partial<GenerationFormValues>) => void
   reset: () => void
@@ -62,10 +66,17 @@ export function useGenerationBrief(
   const submitLock = useRef(false)
   const create = useCreateVideoGeneration()
   const image = usePreparedImage()
+  const firstFrame = usePreparedImage()
   const missingImage = expectsImage && !image.image && !image.preparing && !image.error
   const topics = useIndustryTopics()
   const topicId = Form.useWatch('topicId', form)
   const mode = Form.useWatch('mode', form) ?? draft?.values.mode ?? INITIAL_GENERATION_VALUES.mode
+  const guideMode =
+    Form.useWatch('clipGuideMode', form) ??
+    draft?.values.clipGuideMode ??
+    INITIAL_GENERATION_VALUES.clipGuideMode
+  const missingFirstFrame =
+    needsFirstFrame({ clipGuideMode: guideMode }) && !firstFrame.image && !firstFrame.preparing
   const topic = topics.data?.items.find(item => item.id === topicId)
 
   const save = (overrides = manual, hadImage = expectsImage): void => {
@@ -114,8 +125,10 @@ export function useGenerationBrief(
       coreMessage: '',
       targetBuyer: '',
       topicId: undefined,
+      characterIds: [],
     })
     image.clear()
+    firstFrame.clear()
     setExpectsImage(false)
     setManual([])
     setError('')
@@ -125,9 +138,15 @@ export function useGenerationBrief(
 
   const finish = async (values: GenerationFormValues): Promise<void> => {
     if (submitLock.current || !ready || image.preparing || missingImage || image.error) return
+    if (firstFrame.preparing) return
     if (!values.inputText?.trim() && !image.image) {
-      form.setFields([{ name: 'inputText', errors: ['请填写文案或上传一张参考图。'] }])
+      form.setFields([{ name: 'inputText', errors: ['请填写文案或上传产品原图。'] }])
       form.scrollToField('inputText', { focus: true, block: 'center' })
+      return
+    }
+    if (needsFirstFrame(values) && !firstFrame.image) {
+      setError('首帧起拍需要上传首帧图，或改用参考图保持一致。')
+      form.scrollToField('clipGuideMode', { block: 'center' })
       return
     }
     if (values.topicId && !topic) {
@@ -139,7 +158,9 @@ export function useGenerationBrief(
     setError('')
     let generation: VideoGeneration
     try {
-      generation = await create.mutateAsync(buildGenerationFormData(values, image.image))
+      generation = await create.mutateAsync(
+        buildGenerationFormData(values, image.image, firstFrame.image),
+      )
     } catch (reason) {
       submitLock.current = false
       setError('提交失败，' + getErrorMessage(reason))
@@ -154,6 +175,14 @@ export function useGenerationBrief(
     form,
     mode,
     image: { ...image, select: selectImage, clear: dismissImage },
+    firstFrame: {
+      ...firstFrame,
+      select: async (file: File) => {
+        setError('')
+        await firstFrame.select(file)
+      },
+    },
+    missingFirstFrame,
     topics,
     change,
     reset,

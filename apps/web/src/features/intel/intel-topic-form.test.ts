@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置表单转换与校验测试
- * @description 覆盖配置与表单之间的转换（语言“不限”、补充维度）、新增与修改请求体构造（名称、关键词 / Hashtag 至少一个、Hashtag 规范化与无效提示、版位顺序与至少一个、补充维度与检索策略的顺序与可以为空），以及手动采集表单的预填参数。
+ * @description 覆盖配置与表单之间的转换（语言“不限”、补充维度、定时设置）、新增与修改请求体构造（名称、关键词 / Hashtag 至少一个、Hashtag 规范化与无效提示、版位顺序与至少一个、补充维度与检索策略的顺序与可以为空、定时设置的规范化与完整性校验），以及手动采集表单的预填参数。
  */
 import {
   ALL_SOCIAL_PLACEMENTS,
@@ -28,12 +28,18 @@ const TOPIC: IntelTopic = {
   enabled: false,
   analysisAspects: ['virality'],
   searchStrategies: ['rotate-angles'],
+  scheduleFrequency: 'weekly',
+  scheduleTimes: ['08:00', '20:00'],
+  scheduleWeekdays: [1, 5],
+  collectNews: false,
+  collectSocial: true,
+  nextScheduledAt: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
 
 describe('表单转换', () => {
-  it('新增表单默认全部版位、全球通用、语言不限、启用、全部补充维度', () => {
+  it('新增表单默认全部版位、全球通用、语言不限、启用、全部补充维度、每天 08:00 采集全部内容', () => {
     expect(EMPTY_INTEL_TOPIC_FORM).toMatchObject({
       placements: [...ALL_SOCIAL_PLACEMENTS],
       market: 'global',
@@ -41,6 +47,11 @@ describe('表单转换', () => {
       enabled: true,
       analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
       searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
+      scheduleFrequency: 'daily',
+      scheduleTimes: ['08:00'],
+      scheduleWeekdays: [1],
+      collectNews: true,
+      collectSocial: true,
     })
   })
 
@@ -55,6 +66,11 @@ describe('表单转换', () => {
       enabled: false,
       analysisAspects: ['virality'],
       searchStrategies: ['rotate-angles'],
+      scheduleFrequency: 'weekly',
+      scheduleTimes: ['08:00', '20:00'],
+      scheduleWeekdays: [1, 5],
+      collectNews: false,
+      collectSocial: true,
     })
   })
 
@@ -95,6 +111,11 @@ describe('buildCreateIntelTopicRequest', () => {
         enabled: true,
         analysisAspects: ['audiovisual', 'virality'],
         searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
+        scheduleFrequency: 'daily',
+        scheduleTimes: ['08:00'],
+        scheduleWeekdays: [1],
+        collectNews: true,
+        collectSocial: true,
       },
     })
   })
@@ -153,6 +174,60 @@ describe('buildCreateIntelTopicRequest', () => {
   })
 })
 
+describe('定时设置', () => {
+  const base = { ...EMPTY_INTEL_TOPIC_FORM, name: 'a', keywords: ['a'] }
+
+  it('执行时间去重并按先后排列，星期升序', () => {
+    const result = buildCreateIntelTopicRequest({
+      ...base,
+      scheduleFrequency: 'weekly',
+      scheduleTimes: ['20:00', '08:00', '20:00'],
+      scheduleWeekdays: [5, 1, 5],
+    })
+    expect(result.ok && result.value).toMatchObject({
+      scheduleTimes: ['08:00', '20:00'],
+      scheduleWeekdays: [1, 5],
+    })
+  })
+
+  it('定时时要求执行时间、每周的执行日与至少一种采集内容', () => {
+    expect(buildCreateIntelTopicRequest({ ...base, scheduleTimes: [] })).toEqual({
+      ok: false,
+      error: '请至少设置一个执行时间',
+    })
+    expect(
+      buildCreateIntelTopicRequest({ ...base, scheduleFrequency: 'weekly', scheduleWeekdays: [] }),
+    ).toEqual({ ok: false, error: '每周执行时请至少选择一天' })
+    expect(
+      buildCreateIntelTopicRequest({ ...base, collectNews: false, collectSocial: false }),
+    ).toEqual({ ok: false, error: '定时采集请至少选择一种采集内容' })
+  })
+
+  it('仅手动时不检查定时设置，并保留已填的值', () => {
+    const result = buildUpdateIntelTopicRequest({
+      ...base,
+      scheduleFrequency: 'manual',
+      scheduleTimes: [],
+      collectNews: false,
+      collectSocial: false,
+    })
+    expect(result.ok && result.value).toMatchObject({
+      scheduleFrequency: 'manual',
+      scheduleTimes: [],
+      collectNews: false,
+      collectSocial: false,
+    })
+  })
+
+  it('执行时间超过上限时提示', () => {
+    const result = buildCreateIntelTopicRequest({
+      ...base,
+      scheduleTimes: ['06:00', '08:00', '12:00', '20:00'],
+    })
+    expect(result).toEqual({ ok: false, error: '执行时间最多 3 个' })
+  })
+})
+
 describe('buildUpdateIntelTopicRequest', () => {
   it('提交全部字段，含启用状态', () => {
     expect(buildUpdateIntelTopicRequest(toIntelTopicFormValues(TOPIC))).toEqual({
@@ -167,6 +242,11 @@ describe('buildUpdateIntelTopicRequest', () => {
         enabled: false,
         analysisAspects: ['virality'],
         searchStrategies: ['rotate-angles'],
+        scheduleFrequency: 'weekly',
+        scheduleTimes: ['08:00', '20:00'],
+        scheduleWeekdays: [1, 5],
+        collectNews: false,
+        collectSocial: true,
       },
     })
   })

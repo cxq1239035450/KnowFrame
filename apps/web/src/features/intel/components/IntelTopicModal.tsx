@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置编辑弹窗
- * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）、启用状态、新采集内容自动拆解的补充维度（默认全部）与爆款内容检索策略（默认全部）；提交前在前端校验（至少一个关键词或 Hashtag），服务端错误（如名称重复 409）显示在弹窗内；保存成功后把配置交给上层（用于提示立即采集）。
+ * @description 新增或修改行业采集配置：名称、关键词、Hashtag（输入后规范化，无效时提示）、按平台分组的版位（默认全部）、目标市场、内容语言（可不限）、启用状态、定时采集设置（频率、执行时间、执行日与采集内容，默认每天 08:00 采集全部内容）、新采集内容自动拆解的补充维度（默认全部）与爆款内容检索策略（默认全部）；提交前在前端校验（至少一个关键词或 Hashtag、定时设置完整），服务端错误（如名称重复 409）显示在弹窗内；保存成功后把配置交给上层（用于提示立即采集）。
  */
 import {
   INTEL_TOPIC_MAX_HASHTAGS,
@@ -30,6 +30,7 @@ import {
   PlacementsField,
   SearchStrategiesField,
 } from './SearchFields'
+import { TopicScheduleFields } from './TopicScheduleFields'
 
 interface IntelTopicModalProps {
   /** 修改的配置；未提供时为新增 */
@@ -135,12 +136,13 @@ export function IntelTopicModal({
               name="enabled"
               label="启用"
               valuePropName="checked"
-              tooltip="停用后不参与每日定时采集"
+              tooltip="停用后不参与定时采集"
             >
               <Switch />
             </Form.Item>
           </Col>
         </Row>
+        <TopicScheduleFields />
         <Form.Item
           name="analysisAspects"
           label="自动拆解的补充维度"

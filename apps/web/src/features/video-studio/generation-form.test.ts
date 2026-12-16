@@ -1,6 +1,6 @@
 /**
  * @file 生成表单取值与提交数据测试
- * @description 覆盖初始值（默认自由创作、预填的外贸预设默认值、默认投放位置的推荐规格）、按模式发送的创作模板、选择投放位置时按模式预填的规格、multipart 表单字段的构造（含可选行业、企业画像、内容/画面风格、创作参数，以及外贸预设字段只在外贸预设模式发送），以及选择行业时预填的市场与语言。
+ * @description 覆盖初始值（默认自由创作、预填的外贸预设默认值、默认投放位置的推荐规格）、按模式发送的创作模板、选择投放位置时按模式预填的规格、multipart 表单字段的构造（含可选行业、企业画像、选用的角色、内容/画面风格、创作参数，以及外贸预设字段只在外贸预设模式发送），以及选择行业时预填的市场与语言；视频生成方式随请求发送，首帧图只在首帧起拍时作为 firstFrame 上传。
  */
 import {
   DEFAULT_PUBLISH_PLACEMENT,
@@ -16,6 +16,7 @@ import {
   getPlacementChangeDefaults,
   getTopicDefaults,
   INITIAL_GENERATION_VALUES,
+  needsFirstFrame,
 } from './generation-form'
 import { getTradePresetDefaults } from './trade-preset-form'
 
@@ -158,6 +159,22 @@ describe('buildGenerationFormData', () => {
     }
   })
 
+  it('两种模式都用逗号连接选用的角色，未选角色时不发送', () => {
+    const characterIds = [
+      '00000000-0000-4000-8000-000000000011',
+      '00000000-0000-4000-8000-000000000012',
+    ]
+    for (const mode of ['trade', 'free'] as const) {
+      const form = buildGenerationFormData(
+        { ...INITIAL_GENERATION_VALUES, mode, characterIds },
+        undefined,
+      )
+      expect(form.get('characterIds')).toBe(characterIds.join(','))
+    }
+    const none = buildGenerationFormData({ ...FREE_VALUES, characterIds: [] }, undefined)
+    expect(none.has('characterIds')).toBe(false)
+  })
+
   it('选择了行业时发送 topicId', () => {
     const topicId = '00000000-0000-4000-8000-000000000001'
     const form = buildGenerationFormData({ ...FREE_VALUES, topicId }, undefined)
@@ -184,5 +201,36 @@ describe('getTopicDefaults', () => {
       outputLanguage: 'en',
     })
     expect(getTopicDefaults({ market: 'jp', language: null })).toEqual({ market: 'jp' })
+  })
+})
+
+describe('视频生成方式', () => {
+  const image = { blob: new Blob(['p'], { type: 'image/png' }), name: 'product.png' }
+  const first = { blob: new Blob(['f'], { type: 'image/png' }), name: 'first.png' }
+
+  it('默认参考图保持一致与智能分组，不选模型时不发送，首帧图不上传', () => {
+    const form = buildGenerationFormData(FREE_VALUES, image, first)
+    expect(form.get('clipGuideMode')).toBe('reference')
+    expect(form.get('clipSplitMode')).toBe('smart')
+    expect(form.has('clipModel')).toBe(false)
+    expect(form.has('image')).toBe(true)
+    expect(form.has('firstFrame')).toBe(false)
+    expect(needsFirstFrame(FREE_VALUES)).toBe(false)
+  })
+
+  it('首帧起拍时上传首帧图，产品原图仍走 image 字段', () => {
+    const values: GenerationFormValues = {
+      ...FREE_VALUES,
+      clipGuideMode: 'first_frame',
+      clipSplitMode: 'single',
+      clipModel: 'happywan-prime',
+    }
+    const form = buildGenerationFormData(values, image, first)
+    expect(needsFirstFrame(values)).toBe(true)
+    expect(form.get('clipGuideMode')).toBe('first_frame')
+    expect(form.get('clipSplitMode')).toBe('single')
+    expect(form.get('clipModel')).toBe('happywan-prime')
+    expect((form.get('firstFrame') as File).name).toBe('first.png')
+    expect((form.get('image') as File).name).toBe('product.png')
   })
 })

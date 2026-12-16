@@ -80,7 +80,7 @@ describe('视频剪辑页', () => {
     expect(html).toContain('示例字幕')
     expect(html).toContain('中文旁白')
     expect(html).toContain('叠加片头标题')
-    expect(html).toContain('轻音乐')
+    expect(html).toContain('配乐')
     expect(html).toContain('所选素材均为静音')
     expect(html).toContain('重新合成')
   })

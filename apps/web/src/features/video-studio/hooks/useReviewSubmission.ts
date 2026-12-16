@@ -1,10 +1,9 @@
 /**
  * @file 分镜保存与审核提交
- * @description 提交已校验的当前任务版本，排除生成指令。影响现有剪辑时间轴的变动需用户再次确认。
+ * @description 提交已校验的当前任务版本（附带轮次与草稿版本号），排除生成指令。影响现有剪辑时间轴的变动需用户再次确认。提交失败交给调用方处理，以便统一提示草稿版本冲突。
  */
 import type { RenderVideoRequest, VideoGeneration } from '@knowframe/shared'
 import { App } from 'antd'
-import { getErrorMessage } from '@/lib/request'
 import { useProductionReview } from '../api/video-studio.api'
 import { changesEditTimeline } from '../production-review'
 
@@ -12,6 +11,7 @@ export function useReviewSubmission(
   g: VideoGeneration,
   body: RenderVideoRequest | undefined,
   afterSave: () => void,
+  onError: (error: unknown) => void,
 ): { pending: boolean; submit: () => Promise<void> } {
   const { message, modal } = App.useApp()
   const review = useProductionReview()
@@ -24,7 +24,7 @@ export function useReviewSubmission(
         afterSave()
         message.success('分镜已保存，正在审核')
       } catch (error) {
-        message.error(getErrorMessage(error))
+        onError(error)
       }
     }
     if (g.edit && changesEditTimeline(g, body)) {

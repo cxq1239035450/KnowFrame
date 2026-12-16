@@ -1,6 +1,6 @@
 /**
  * @file 首帧与参考图双栏网格
- * @description 渲染首帧图卡片与参考图网格（含名称编辑、删除、上传与从素材库选择/存入素材库操作）；素材拓展生成的参考图带“AI 生成”标记。
+ * @description 渲染首帧图卡片与参考图网格（含名称编辑、删除、上传与从素材库选择/存入素材库操作）；素材拓展生成的参考图带“AI 生成”标记。首帧起拍时标明首帧图必填、参考图只作用于第 1 段之后的分段。
  */
 import { PictureOutlined } from '@ant-design/icons'
 import {
@@ -11,6 +11,7 @@ import {
 } from '@knowframe/shared'
 import { Button, Col, Flex, Row, Tag, Tooltip, Typography } from 'antd'
 import type React from 'react'
+import { FIRST_FRAME_TASK_REFERENCE_NOTE } from '../first-frame-guard'
 import { remainingReferenceSlots } from '../reference-images'
 import { ReferenceImageName } from './ReferenceImageName'
 import { SaveToLibraryButton, type SavingReference } from './ReferenceLibraryActions'
@@ -20,6 +21,8 @@ const REFERENCE_COL = { xs: 12, sm: 8, lg: 6, xl: 12, xxl: 8 }
 
 interface Props {
   set: VideoReferenceImageSet
+  /** 当前引导方式为首帧起拍 */
+  firstFrameMode: boolean
   disabled: boolean
   uploadingRole: VideoReferenceRole | undefined
   deletingId: string | undefined
@@ -31,6 +34,7 @@ interface Props {
 
 export function ReferenceImageGrid({
   set,
+  firstFrameMode,
   disabled,
   uploadingRole,
   deletingId,
@@ -59,8 +63,11 @@ export function ReferenceImageGrid({
     </Button>
   )
 
-  const hint = (text: string): React.JSX.Element => (
-    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+  const hint = (
+    text: string,
+    type: 'secondary' | 'warning' | 'danger' = 'secondary',
+  ): React.JSX.Element => (
+    <Typography.Text type={type} style={{ fontSize: 12 }}>
       {text}
     </Typography.Text>
   )
@@ -69,8 +76,14 @@ export function ReferenceImageGrid({
     <Row gutter={[24, 16]}>
       <Col xs={24} sm={8} lg={6} xl={9} xxl={7}>
         <Flex vertical gap={8}>
-          <Typography.Text strong>首帧图（可选）</Typography.Text>
-          {hint('仅在首帧优先时用作开头。再次上传会替换。')}
+          <Typography.Text strong>
+            {firstFrameMode ? '首帧图（必填）' : '首帧图（可选）'}
+          </Typography.Text>
+          {!firstFrameMode
+            ? hint('仅在首帧起拍时用作视频开头。再次上传会替换。')
+            : firstFrame
+              ? hint('首帧起拍：作为视频开头，第 1 段只使用这张图。再次上传会替换。')
+              : hint('当前为首帧起拍，请上传首帧图，否则不能审核与生成。', 'danger')}
           {firstFrame ? (
             <ReferenceImageTile
               imageUrl={firstFrame.imageUrl}
@@ -108,6 +121,7 @@ export function ReferenceImageGrid({
           {hint(
             '最多 24 张。绑定分镜资源时只发送每段正文中提及的参考图（每段最多 6 张），未绑定时在 6 张内作为全局参考图。',
           )}
+          {firstFrameMode && hint(FIRST_FRAME_TASK_REFERENCE_NOTE, 'warning')}
           <Row gutter={[12, 12]}>
             {set.references.map((image, index) => (
               <Col key={image.id} {...REFERENCE_COL}>

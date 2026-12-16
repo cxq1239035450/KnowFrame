@@ -1,0 +1,19 @@
+/* 助手对话输入框：首页助手与创作助手共用 */
+.assistant-composer {
+  padding: 4px;
+  border: 1px solid #cdd6e6;
+  border-radius: 13px;
+  background: white;
+  box-shadow: 0 3px 12px rgb(38 64 105 / 5%);
+}
+.assistant-composer:focus-within {
+  border-color: var(--kf-blue);
+  box-shadow: 0 0 0 3px #eaf1ff;
+}
+.assistant-send-row {
+  padding: 4px 5px 5px 11px;
+}
+.assistant-input-help {
+  color: var(--kf-muted);
+  font-size: 12px;
+}

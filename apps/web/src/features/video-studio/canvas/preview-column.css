@@ -1,0 +1,113 @@
+/* 画布合成预览列：限制竖屏预览高度，字幕与合成设置保持只读，合成、下载并排展示。 */
+.kf-preview-player {
+  position: relative;
+  display: grid;
+  width: 100%;
+  max-height: clamp(220px, calc(var(--kf-viewport-height, 730px) - 322px), 406px);
+  margin-inline: auto;
+  overflow: hidden;
+  background: #101827;
+  border-radius: 8px;
+}
+.kf-preview-player--loading {
+  width: 100% !important;
+  height: 360px !important;
+}
+.kf-preview-player__media {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.kf-preview-player__empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+.kf-preview-player__empty .anticon-video-camera {
+  font-size: 28px;
+}
+.kf-preview-player__caption {
+  position: absolute;
+  bottom: 15%;
+  inset-inline: 7%;
+  width: fit-content;
+  max-width: 86%;
+  margin-inline: auto;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #fff;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  background: rgb(0 0 0 / 72%);
+  border-radius: 5px;
+}
+.kf-preview-player__caption[data-position='bottom'],
+.kf-preview-player__caption[data-position='left'] {
+  bottom: 7%;
+}
+.kf-preview-player__caption[data-position='left'] {
+  margin-inline: 0;
+  text-align: start;
+}
+.kf-preview-player__caption[data-position='top'] {
+  top: 8%;
+  bottom: auto;
+}
+.kf-preview-settings {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.kf-preview-settings__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kf-preview-settings__row dt {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #51627d;
+}
+.kf-preview-settings__row dt .anticon {
+  font-size: 15px;
+  color: #718098;
+}
+.kf-preview-settings__row dd {
+  margin: 0;
+  color: #17243b;
+  text-align: right;
+}
+.kf-preview-status {
+  padding-top: 10px;
+  border-top: 1px solid #e5eaf2;
+  font-size: 12px;
+  line-height: 18px;
+  color: #61708b;
+  overflow-wrap: anywhere;
+}
+.kf-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.kf-preview-actions .ant-btn {
+  flex: 1 1 110px;
+  height: 36px;
+}
+.kf-preview-col .ant-tag {
+  margin-inline-end: 0;
+}

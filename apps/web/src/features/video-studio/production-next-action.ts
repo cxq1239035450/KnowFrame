@@ -1,6 +1,6 @@
 /**
  * @file 镜头制作下一步
- * @description 按阶段与任务状态决定操作栏的标题、说明和唯一主按钮（确认素材、提交分镜审核、重新审核、生成镜头、查看进度、进入视频剪辑）：生成或审核进行中只引导查看进度；“审核与优化”环节审核过期、或未通过且仍有待处理建议时主按钮为重新审核，通过或建议都已处理时为生成镜头。纯函数，不含展示。
+ * @description 根据素材预检、审核进度和建议处理情况决定下一步主操作，并判断是否可以跳过生成前审核直接查看生成计划。镜头就绪后，按调用场景返回合成预览或进入独立剪辑页。
  */
 import { type ProductionStage, type productionBlock } from './production-stage'
 import { reviewPrimaryAction } from './review-loop'
@@ -27,9 +27,12 @@ export interface ProductionControlsState {
   passed?: boolean
   /** 最近一次审核中仍待处理的建议条数 */
   pendingSuggestions?: number
+  /** 送审不可用的原因（素材图生成中、预检有错误） */
+  reviewBlock?: string
   onReview: () => void
   onPreview: () => void
   onEdit: () => void
+  simpleCompose?: boolean
 }
 
 export interface ProductionAction {
@@ -38,6 +41,23 @@ export interface ProductionAction {
   label?: string
   run?: () => void
   disabled?: boolean
+  /** 主按钮不可用时的提示 */
+  disabledReason?: string
+}
+
+/** 只差生成前审核（尚未审核或已过期）时，可以跳过审核直接打开只读生成计划 */
+export function canSkipReview(p: ProductionControlsState): boolean {
+  return (
+    !p.current &&
+    !p.block &&
+    !p.locked &&
+    !p.checking &&
+    !p.generating &&
+    !p.composing &&
+    !p.renderGuardIssue &&
+    p.available &&
+    (p.stage === 'story' || p.stage === 'materials' || p.stage === 'review')
+  )
 }
 
 /** 审核仍有效但未通过、还有待处理建议：先按建议优化再审核 */
@@ -72,8 +92,10 @@ export function nextProductionAction(p: ProductionControlsState): ProductionActi
   if (stage === 'results' && p.canEdit && !p.recover)
     return {
       title: '镜头已就绪',
-      hint: '下一步在剪辑页选择镜头、调整字幕和声音并合成。',
-      label: '进入视频剪辑',
+      hint: p.simpleCompose
+        ? '返回画布核对镜头版本，即可合成并下载成片。'
+        : '下一步在剪辑页选择镜头、调整字幕和声音并合成。',
+      label: p.simpleCompose ? '返回合成预览' : '进入视频剪辑',
       run: p.onEdit,
     }
   if (block) {
@@ -116,7 +138,8 @@ export function nextProductionAction(p: ProductionControlsState): ProductionActi
         hint: '按建议优化后重新审核；不采纳的建议可以标为忽略，全部处理后即可生成镜头。',
         label: '重新审核',
         run: p.onReview,
-        disabled: p.locked,
+        disabled: p.locked || Boolean(p.reviewBlock),
+        disabledReason: p.reviewBlock,
       }
     const retry = stage === 'results' && p.recover
     return {
@@ -134,16 +157,29 @@ export function nextProductionAction(p: ProductionControlsState): ProductionActi
       label: '核对分镜',
       run: () => move('story'),
     }
+  if (stage === 'story' && !p.reviewFailed)
+    return {
+      title: '核对分镜和生成设置',
+      hint: '下一步可让 Agent 补充 AI 画面参考图，也可以跳过直接提交审核。',
+      label: '下一步：素材拓展',
+      run: () => move('materials'),
+    }
   const again = stage === 'review' && p.reviewed
   return {
     title: p.reviewFailed
       ? '审核未完成'
       : again
         ? '内容有变化，需要重新审核'
-        : '核对分镜和生成设置',
-    hint: '提交会保存当前内容并审核素材、脚本和运镜，不会生成付费视频。',
+        : stage === 'materials'
+          ? '素材拓展完成后提交审核'
+          : '核对分镜和生成设置',
+    hint:
+      stage === 'materials'
+        ? '素材拓展可以跳过。提交会保存当前内容并审核素材、脚本和运镜，不会生成付费视频。'
+        : '提交会保存当前内容并审核素材、脚本和运镜，不会生成付费视频。',
     label: p.reviewFailed ? '重新提交审核' : again ? '重新审核' : '提交分镜审核',
     run: p.onReview,
-    disabled: p.locked,
+    disabled: p.locked || Boolean(p.reviewBlock),
+    disabledReason: p.reviewBlock,
   }
 }

@@ -1,12 +1,15 @@
 /**
  * @file 视频创作接口与 Query hooks
- * @description 封装工作室的生成任务、脚本审核、定向优化、剪辑合成与成片管理请求，任务执行中自动轮询并刷新相关缓存。
+ * @description 封装工作室的生成任务、生成前审核与预检、定向优化、剪辑合成与成片管理请求，任务执行中自动轮询并刷新相关缓存。
  */
 import {
   type IntelTopic,
   IntelTopicSchema,
   type PageResult,
   pageResultSchema,
+  type ProductionCheckRequest,
+  type ProductionCheckResult,
+  ProductionCheckResultSchema,
   type RegenerateVideoScriptRequest,
   type ProductionReviewRequest,
   type VideoRevisionRequest,
@@ -221,26 +224,37 @@ export function useClipPlan(id: string, body: RenderVideoRequest): UseQueryResul
   })
 }
 
+/**
+ * 按页面当前草稿做生成前预检（不保存、不送审）。refreshKey 随任务更新变化，
+ * 使参考图等不在草稿里的改动也会重新预检。
+ */
+export function useProductionCheck(
+  id: string,
+  body: ProductionCheckRequest | undefined,
+  refreshKey?: string,
+): UseQueryResult<ProductionCheckResult> {
+  return useQuery({
+    queryKey: ['video-production-check', id, refreshKey, body],
+    queryFn: ({ signal }) =>
+      request(`/video-generations/${id}/production-checks`, {
+        method: 'POST',
+        body,
+        schema: ProductionCheckResultSchema,
+        signal,
+      }),
+    enabled: Boolean(body),
+    retry: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function useGenerateClips(): UseMutationResult<
   VideoGeneration,
   Error,
   { id: string; body: RenderVideoRequest }
 > {
   return useGenerationStepMutation<RenderVideoRequest>('clip-runs')
-}
-
-export function useRetryScriptReview(): UseMutationResult<VideoGeneration, Error, string> {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) =>
-      request(`/video-generations/${id}/script-reviews`, {
-        method: 'POST',
-        schema: VideoGenerationSchema,
-      }),
-    onSuccess: generation => {
-      queryClient.setQueryData(videoStudioKeys.generation(generation.id), generation)
-    },
-  })
 }
 
 export function useUpdatePublishCopy(): UseMutationResult<
@@ -271,7 +285,11 @@ export function useVideoRenders(query: PageQuery): UseQueryResult<PageResult<Vid
   })
 }
 
-export function useUploadVideoRender(): UseMutationResult<UploadVideoRenderResult, Error, FormData> {
+export function useUploadVideoRender(): UseMutationResult<
+  UploadVideoRenderResult,
+  Error,
+  FormData
+> {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (form: FormData) =>

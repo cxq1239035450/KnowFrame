@@ -1,6 +1,6 @@
 /**
  * @file 剪辑草稿存储测试
- * @description 使用内存会话存储验证跨空间、跨任务、跨分组与跨版本隔离，未完成的校对保留，地址和密钥不落盘。
+ * @description 使用内存会话存储验证跨空间、跨任务、跨分组与跨版本隔离，未完成的校对保留，地址和密钥不落盘，以及包装选项（含音乐库曲目）的修改判断。
  */
 import { VideoClipSplitMode, type VideoEdit } from '@knowframe/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -108,5 +108,16 @@ describe('剪辑草稿', () => {
     ])
       expect(sameEdit(edit, { ...edit, ...change })).toBe(false)
     expect(sameEdit(edit, { ...edit, finish: { titleCard: false } })).toBe(true)
+    const track = '2f0256d9-1437-4a99-8239-1c88ed8d5dbc'
+    const generated = { ...edit, finish: { music: true } }
+    expect(sameEdit(generated, { ...edit, finish: { music: true, musicAssetId: track } })).toBe(
+      false,
+    )
+    expect(
+      sameEdit(
+        { ...edit, finish: { music: true, musicAssetId: track } },
+        { ...edit, finish: { music: true, musicAssetId: track } },
+      ),
+    ).toBe(true)
   })
 })

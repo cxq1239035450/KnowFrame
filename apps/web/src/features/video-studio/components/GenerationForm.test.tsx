@@ -1,6 +1,6 @@
 /**
  * @file 脚本创作入口测试
- * @description 使用服务端静态渲染和模拟接口检查默认输入方式、企业限制与草稿恢复时的图片提示。
+ * @description 使用服务端静态渲染和模拟接口检查默认输入方式（含出镜角色选择与视频生成方式）、企业限制与草稿恢复时的图片提示。
  */
 import { EnterpriseProfileStatus } from '@knowframe/shared'
 import { App } from 'antd'
@@ -17,6 +17,9 @@ vi.mock('../api/video-studio.api', () => ({
   useCreateVideoGeneration: () => ({ isPending: false }),
   useIndustryTopics: () => ({ data: { items: [] } }),
   useVideoStudioMeta: () => ({}),
+}))
+vi.mock('../api/characters.api', () => ({
+  useSelectableCharacters: () => ({ data: { items: [] }, isLoading: false, isError: false }),
 }))
 
 const enterprise = '00000000-0000-4000-8000-000000000001'
@@ -39,7 +42,20 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('新建任务默认自由创作，能填入示例或拖入图片、切换到外贸产品并开始生成', () => {
   const html = render()
-  for (const action of ['填入示例', '拖入参考图', '示例企业', '自由创作', '外贸产品', '不需要产品三视图', '生成脚本']) {
+  for (const action of [
+    '填入示例',
+    '拖入产品原图',
+    '不作为视频首帧',
+    '视频生成方式',
+    '参考图保持一致',
+    '首帧起拍',
+    '示例企业',
+    '自由创作',
+    '外贸产品',
+    '不需要产品三视图',
+    '出镜角色',
+    '生成脚本',
+  ]) {
     expect(html).toContain(action)
   }
   expect(html).not.toContain('内容预设')

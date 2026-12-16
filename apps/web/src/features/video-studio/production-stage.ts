@@ -1,32 +1,45 @@
 /**
  * @file 镜头制作步骤判断
- * @description 进入任务时将用户定位到可继续操作的环节，生成判断同时核对设定图、脚本和素材，不因已有旧成片跳过审核。
+ * @description 镜头制作按“确认素材 → 核对分镜 → 素材拓展（可跳过）→ 生成前审核 → 生成结果”推进。进入任务时将用户定位到可继续操作的环节：生成或合成正在运行时看进度；已有旧成片但审核不再对应当前内容时停在审核环节，不因旧成片跳过审核；生成判断同时核对设定图、脚本和素材。
  */
 import {
   VideoGenerationStage,
   VideoGenerationStatus,
   type VideoGeneration,
 } from '@knowframe/shared'
-export const PRODUCTION_STAGES = ['assets', 'story', 'review', 'results'] as const
+export const PRODUCTION_STAGES = ['assets', 'story', 'materials', 'review', 'results'] as const
 export type ProductionStage = (typeof PRODUCTION_STAGES)[number]
+
+const RESULT_STATUSES: readonly string[] = [
+  VideoGenerationStatus.RENDERING,
+  VideoGenerationStatus.CLIPS_READY,
+  VideoGenerationStatus.COMPOSING,
+  VideoGenerationStatus.RENDERED,
+]
 
 export function initialProductionStage(
   g: Pick<
     VideoGeneration,
-    'status' | 'failedStage' | 'productViewsConfirmed' | 'productionReviewCurrent' | 'revisedTarget'
+    | 'status'
+    | 'failedStage'
+    | 'productViewsConfirmed'
+    | 'productionReviewCurrent'
+    | 'revisedTarget'
+    | 'running'
   >,
   reviewRunning: boolean,
 ): ProductionStage {
   if (g.productViewsConfirmed && reviewRunning) return 'review'
-  if (
-    g.status === VideoGenerationStatus.RENDERING ||
-    g.status === VideoGenerationStatus.CLIPS_READY ||
-    g.status === VideoGenerationStatus.COMPOSING ||
-    g.status === VideoGenerationStatus.RENDERED ||
+  const rendering =
+    g.running &&
+    (g.status === VideoGenerationStatus.RENDERING || g.status === VideoGenerationStatus.COMPOSING)
+  if (rendering) return 'results'
+  const hasResults =
+    RESULT_STATUSES.includes(g.status) ||
     g.failedStage === VideoGenerationStage.VIDEO ||
     g.failedStage === VideoGenerationStage.COMPOSE
-  )
-    return 'results'
+  if (hasResults)
+    return g.productViewsConfirmed && !g.productionReviewCurrent ? 'review' : 'results'
   if (!g.productViewsConfirmed) return 'assets'
   return g.productionReviewCurrent || g.revisedTarget ? 'review' : 'story'
 }

@@ -1,6 +1,6 @@
 /**
  * @file 参考图与首帧展示规则测试
- * @description 覆盖首帧优先模式的可用条件、剩余参考图数量、上传表单字段与图片名称规则。
+ * @description 覆盖首帧起拍模式的可用条件、剩余参考图数量、上传表单字段与图片名称规则。
  */
 import {
   VIDEO_MAX_REFERENCE_IMAGES,

@@ -1,13 +1,16 @@
 /**
  * @file 生成镜头确认窗口
- * @description 先只读匹配已保存的素材，按实际分段展示新生成、复用、失败与待核对的请求；审核建议仍待处理或被忽略时列出简短清单供用户确认。提交出错时保留用户已勾选的重做项，只有最终确认才按并发上限和自动合成选项提交任务。
+ * @description 先只读匹配已保存的素材，按实际分段展示新生成、复用、失败与待核对的请求；审核建议仍待处理或被忽略时列出简短清单供用户确认。提交出错时保留用户已勾选的重做项，只有最终确认才按并发上限和自动合成选项提交任务；未审核、审核已过期或结论不是通过时先弹窗说明情况，用户确认跳过审核才带 skipReview 提交，服务端以审核未通过拒绝时同样弹窗确认后重试。
  */
 import { type VideoGeneration, type VideoFinish, type RenderVideoRequest } from '@knowframe/shared'
 import { Alert, App, Button, Flex, Modal, Skeleton, Typography } from 'antd'
+import { useCanvasSurface } from '../canvas/canvas-surface'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { useClipPlan, useGenerateClips } from '../api/video-studio.api'
 import { clipPlanSummary } from '../clip-plan'
+import { useReviewGateConfirm } from '../hooks/useReviewGateConfirm'
+import { isReviewNotPassedError, reviewGatePrompt } from '../review-gate'
 import type { OutstandingSuggestions } from '../review-suggestion-status'
 import { isLinked } from '../segment-guidance'
 import { formatClipSpec, CLIP_GUIDE_MODE_META, CLIP_SPLIT_MODE_META } from '../video-clips'
@@ -31,6 +34,7 @@ export function ClipPlanModal({
 }: Props): React.JSX.Element {
   const { message } = App.useApp()
   const [parallelism, setParallelism] = useState(1)
+  const canvas = useCanvasSurface()
   const [auto, setAuto] = useState(false)
   const [finish, setFinish] = useState<VideoFinish>(generation.edit?.finish ?? {})
   const [rate, setRate] = useState<number | null>(null)
@@ -40,6 +44,7 @@ export function ClipPlanModal({
     regenerateClipIds: selected,
   })
   const render = useGenerateClips()
+  const confirmReviewGate = useReviewGateConfirm()
   const review = generation.scriptReview.scorecard
   const summary = data && clipPlanSummary(data, selected)
   const shots = body.shots ?? generation.shots
@@ -55,8 +60,8 @@ export function ClipPlanModal({
   const blocked =
     overBudget || !summary || !!error || isFetching || summary.failed > 0 || render.isPending
 
-  const submit = async (): Promise<void> => {
-    if (blocked || !summary) return
+  const send = async (accept: boolean): Promise<void> => {
+    if (!summary) return
     try {
       await render.mutateAsync({
         id: generation.id,
@@ -66,20 +71,42 @@ export function ClipPlanModal({
           ...(auto && { autoEdit: finish }),
           regenerateClipIds: summary.regenerateClipIds,
           approvedNewShotIndices: summary.approvedNewShotIndices,
+          ...(accept && { skipReview: true }),
         },
       })
       message.success('任务已提交，可在生成结果中查看进度')
       onSubmitted()
     } catch (err) {
+      if (!accept && isReviewNotPassedError(err)) {
+        const prompt = reviewGatePrompt(generation)
+        confirmReviewGate(
+          prompt ?? {
+            kind: 'verdict',
+            verdict: getErrorMessage(err),
+            score: null,
+            issues: [],
+            more: 0,
+          },
+          () => send(true),
+        )
+        return
+      }
       message.error(getErrorMessage(err))
       void refetch()
     }
   }
 
+  const submit = async (): Promise<void> => {
+    if (blocked || !summary) return
+    const prompt = reviewGatePrompt(generation)
+    if (prompt) confirmReviewGate(prompt, () => send(true))
+    else await send(false)
+  }
+
   return (
     <Modal
       open
-      width={660}
+      width={canvas ? 930 : 660}
       title="确认视频生成计划"
       cancelText="返回调整"
       centered

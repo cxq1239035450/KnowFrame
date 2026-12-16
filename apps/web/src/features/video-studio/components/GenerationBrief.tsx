@@ -1,6 +1,6 @@
 /**
  * @file 当前生成任务的素材
- * @description 脚本页显示创作输入、画面规格与脚本引擎。
+ * @description 脚本页显示创作输入、选用的角色（创建时的名称快照）、画面规格与脚本引擎。
  */
 import { PlusOutlined } from '@ant-design/icons'
 import {
@@ -98,6 +98,15 @@ export function GenerationBrief({ generationId, onNew }: GenerationBriefProps): 
           {formatPublishLabel(generation, true)}
         </Descriptions.Item>
         <Descriptions.Item label="行业">{topicName}</Descriptions.Item>
+        {generation.characters?.length ? (
+          <Descriptions.Item label="出镜角色">
+            {generation.characters.map(character => (
+              <Tag key={character.id} bordered={false}>
+                {character.name}
+              </Tag>
+            ))}
+          </Descriptions.Item>
+        ) : null}
         {generation.trade && (
           <Descriptions.Item label="外贸预设">
             {formatTradeSummary(generation.trade)}

@@ -1,0 +1,159 @@
+/* 画布资产快捷操作气泡：无标题紧凑外壳、完整显示的图片预览、版本条、参考图网格与素材需求列表 */
+.kf-asset-quick {
+  display: flex;
+  flex-direction: column;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+}
+.kf-asset-quick__body {
+  max-height: min(64vh, 560px);
+  padding: 14px 14px 12px;
+  overflow-y: auto;
+}
+.kf-asset-quick__foot {
+  padding: 6px 8px 6px 14px;
+  border-top: 1px solid #eef1f6;
+}
+.kf-asset-quick__hint {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kf-asset-quick__empty {
+  height: 96px;
+  padding: 0 16px;
+  text-align: center;
+}
+.kf-asset-quick__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 图片一律完整显示（contain），用浅底色衬出留白，避免裁切 */
+.kf-asset-quick__stage,
+.kf-asset-quick__frame,
+.kf-asset-quick__need-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #f2f4f8;
+}
+.kf-asset-quick__stage {
+  height: 220px;
+}
+.kf-asset-quick__stage .ant-image,
+.kf-asset-quick__frame .ant-image,
+.kf-asset-quick__need-thumb .ant-image {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+.kf-asset-quick__stage .ant-image-img,
+.kf-asset-quick__frame .ant-image-img,
+.kf-asset-quick__need-thumb .ant-image-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.kf-asset-quick__version {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 64px;
+  padding: 3px;
+  border: 1px solid #e3e8f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #52617a;
+  font-size: 12px;
+  cursor: pointer;
+}
+.kf-asset-quick__version img {
+  width: 100%;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: #f2f4f8;
+}
+.kf-asset-quick__version:hover:not(:disabled) {
+  border-color: #8fb0f5;
+}
+.kf-asset-quick__version--on {
+  border-color: #255ee8;
+  color: #164bbf;
+  cursor: default;
+}
+
+.kf-asset-quick__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.kf-asset-quick__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.kf-asset-quick__frame {
+  position: relative;
+  height: 96px;
+}
+.kf-asset-quick__tile figcaption {
+  min-width: 0;
+  font-size: 12px;
+}
+.kf-asset-quick__badge.ant-tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+}
+.kf-asset-quick__tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  border-radius: 6px;
+  background: #ffffffe6;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.kf-asset-quick__frame:hover .kf-asset-quick__tools,
+.kf-asset-quick__tools:focus-within {
+  opacity: 1;
+}
+
+.kf-asset-quick__need {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid #eef1f6;
+  border-radius: 10px;
+}
+.kf-asset-quick__need-thumb {
+  flex: none;
+  width: 84px;
+  height: 84px;
+}
+.kf-asset-quick__need-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kf-asset-quick__need-meta {
+  font-size: 12px;
+}
+.kf-asset-quick__need-remove.ant-btn {
+  margin-inline-start: auto;
+}

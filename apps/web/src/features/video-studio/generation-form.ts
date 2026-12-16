@@ -1,6 +1,6 @@
 /**
  * @file 生成表单取值与提交数据
- * @description 构造两种创作模式（默认自由创作，或外贸产品）的脚本请求并带上对应的创作模板，按行业和投放位置预填市场、语言及规格。
+ * @description 构造两种创作模式（默认自由创作，或外贸产品）的脚本请求并带上对应的创作模板、选用的角色与视频生成方式（引导方式、分段方式、模型），按行业和投放位置预填市场、语言及规格。产品原图走文件字段 image，首帧图只在首帧起拍时走文件字段 firstFrame。
  */
 import {
   DEFAULT_OUTPUT_LANGUAGE,
@@ -12,6 +12,9 @@ import {
   resolveVideoTradeOptions,
   VIDEO_DEFAULT_ASPECT_RATIO,
   VIDEO_DEFAULT_DURATION_SEC,
+  VideoClipGuideMode,
+  type VideoClipModel,
+  VideoClipSplitMode,
   VideoContentDirection,
   type VideoAspectRatio,
   type VideoCameraMotion,
@@ -76,6 +79,13 @@ export interface GenerationFormValues {
   ctaId?: VideoInquiryCtaId
   targetBuyer?: string
   coreMessage?: string
+  /** 选用的角色卡 id，两种模式都可选 */
+  characterIds?: string[]
+  /** 写脚本前确定的视频生成方式，脚本按它安排第一镜与分段 */
+  clipGuideMode: VideoClipGuideMode
+  clipSplitMode: VideoClipSplitMode
+  /** 不选时沿用服务端默认模型 */
+  clipModel?: VideoClipModel
 }
 
 export interface ImageAttachment {
@@ -99,6 +109,8 @@ export const INITIAL_GENERATION_VALUES: GenerationFormValues = {
   ...getTradePresetDefaults(DEFAULT_PRESET_ID),
   durationSec: DEFAULT_SPEC?.durationSec ?? VIDEO_DEFAULT_DURATION_SEC,
   visualStyle: '',
+  clipGuideMode: VideoClipGuideMode.REFERENCE,
+  clipSplitMode: VideoClipSplitMode.SMART,
 }
 
 function appendTradeFields(form: FormData, values: GenerationFormValues): void {
@@ -125,9 +137,15 @@ function appendTradeFields(form: FormData, values: GenerationFormValues): void {
   if (trade.coreMessage) form.append('coreMessage', trade.coreMessage)
 }
 
+/** 首帧起拍必须带首帧图，服务端同样会拒绝缺图的请求 */
+export function needsFirstFrame(values: Pick<GenerationFormValues, 'clipGuideMode'>): boolean {
+  return values.clipGuideMode === VideoClipGuideMode.FIRST_FRAME
+}
+
 export function buildGenerationFormData(
   values: GenerationFormValues,
   image: ImageAttachment | undefined,
+  firstFrame?: ImageAttachment,
 ): FormData {
   const form = new FormData()
   const isTrade = values.mode === 'trade'
@@ -145,7 +163,13 @@ export function buildGenerationFormData(
   form.append('outputLanguage', values.outputLanguage)
   if (values.topicId) form.append('topicId', values.topicId)
   if (values.enterpriseProfileId) form.append('enterpriseProfileId', values.enterpriseProfileId)
+  if (values.characterIds?.length) form.append('characterIds', values.characterIds.join(','))
   if (isTrade) appendTradeFields(form, values)
+  form.append('clipGuideMode', values.clipGuideMode)
+  form.append('clipSplitMode', values.clipSplitMode)
+  if (values.clipModel) form.append('clipModel', values.clipModel)
   if (image) form.append('image', image.blob, image.name)
+  if (firstFrame && needsFirstFrame(values))
+    form.append('firstFrame', firstFrame.blob, firstFrame.name)
   return form
 }

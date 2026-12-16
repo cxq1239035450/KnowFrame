@@ -1,6 +1,6 @@
 /**
  * @file 首页纯函数测试
- * @description 验证看板趋势匹配、最近会话筛选、功能页路由映射、看板数字与待办落到具体子视图、Agent 回答进行中与可重新回答的判断，待处理事项交给 Agent 时的指令与日期格式。
+ * @description 验证看板趋势匹配、最近会话筛选、功能页路由映射、看板数字与待办落到具体子视图，待处理事项交给 Agent 时的指令与日期格式。
  */
 import {
   AppSection,
@@ -13,10 +13,7 @@ import { describe, expect, it } from 'vitest'
 import {
   filterConversations,
   groupDashboardMetrics,
-  findRetryableReply,
   formatShortDate,
-  hasPendingReply,
-  isReplyPending,
   sectionPath,
   todoPrompt,
   dashboardLink,
@@ -112,40 +109,6 @@ describe('dashboardLink', () => {
 
   it('未知标识回到功能页', () => {
     expect(dashboardLink({ key: 'intel.newMetric', section: AppSection.INTEL })).toBe('/intel')
-  })
-})
-
-describe('isReplyPending / hasPendingReply', () => {
-  it('回答中且未中断才继续轮询', () => {
-    expect(isReplyPending(message({ status: AssistantMessageStatus.RUNNING, running: true }))).toBe(
-      true,
-    )
-    expect(
-      isReplyPending(message({ status: AssistantMessageStatus.RUNNING, interrupted: true })),
-    ).toBe(false)
-    expect(isReplyPending(message({ status: AssistantMessageStatus.FAILED }))).toBe(false)
-    expect(hasPendingReply(undefined)).toBe(false)
-    expect(hasPendingReply([user, message({ status: AssistantMessageStatus.RUNNING })])).toBe(true)
-  })
-})
-
-describe('findRetryableReply', () => {
-  it('最后一条失败或中断的回答可以重新回答', () => {
-    const failed = message({ status: AssistantMessageStatus.FAILED })
-    const stuck = message({ status: AssistantMessageStatus.RUNNING, interrupted: true })
-    expect(findRetryableReply([user, failed])).toBe(failed)
-    expect(findRetryableReply([user, stuck])).toBe(stuck)
-  })
-
-  it('已完成、进行中或不是最后一条时不能重新回答', () => {
-    expect(findRetryableReply([user, message({})])).toBeUndefined()
-    expect(
-      findRetryableReply([user, message({ status: AssistantMessageStatus.RUNNING })]),
-    ).toBeUndefined()
-    expect(
-      findRetryableReply([message({ status: AssistantMessageStatus.FAILED }), user]),
-    ).toBeUndefined()
-    expect(findRetryableReply([])).toBeUndefined()
   })
 })
 

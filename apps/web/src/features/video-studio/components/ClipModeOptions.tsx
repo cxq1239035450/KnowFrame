@@ -1,6 +1,6 @@
 /**
  * @file 镜头生成方式选项
- * @description 选择智能分组、逐镜或整段模式，实时预览分段范围。首帧优先仅可在有首帧图时使用。
+ * @description 选择智能分组、逐镜或整段模式，实时预览分段范围。首帧起拍需要首帧图：没有首帧图时不能新选，已选的首帧起拍缺少首帧图时以错误提示标出，不静默改用参考图。
  */
 import {
   VIDEO_SEGMENT_MAX_SEC,
@@ -9,7 +9,7 @@ import {
   type VideoClipSegment,
   type VideoShot,
 } from '@knowframe/shared'
-import { Flex, Radio, Tooltip, Typography } from 'antd'
+import { Alert, Flex, Radio, Tooltip, Typography } from 'antd'
 import { firstFrameNotice } from '../clip-segments'
 import { ClipSegmentPreview } from './ClipSegmentPreview'
 import {
@@ -17,7 +17,8 @@ import {
   CLIP_SPLIT_MODE_META,
   type ClipModeMeta,
   type ClipModes,
-  effectiveGuideMode,
+  guideModeState,
+  MISSING_FIRST_FRAME_ISSUE,
 } from '../video-clips'
 
 interface ClipModeOptionsProps {
@@ -78,7 +79,8 @@ export function ClipModeOptions({
   onChange,
 }: ClipModeOptionsProps): React.JSX.Element {
   const first = segments[0]
-  const guide = effectiveGuideMode(modes.guideMode, hasFirstFrame)
+  const guide = modes.guideMode
+  const state = guideModeState(guide, hasFirstFrame)
   return (
     <Flex vertical gap={12}>
       <ModeRow<VideoClipSplitMode>
@@ -98,26 +100,31 @@ export function ClipModeOptions({
         label="第一段引导方式"
         value={guide}
         description={
-          guide === VideoClipGuideMode.FIRST_FRAME && first
-            ? firstFrameNotice(first) +
-              (segments.length > 1
-                ? shots.some(shot => shot.entryGuide)
-                  ? '后续各段按片段衔接设置执行。'
-                  : '后续各段仍使用设定图和参考图。'
-                : '')
-            : !hasFirstFrame
-              ? '默认使用设定图与参考图。想指定开场画面，请在素材准备中上传首帧图。'
-              : undefined
+          state.missingFirstFrame
+            ? CLIP_GUIDE_MODE_META[guide].description
+            : guide === VideoClipGuideMode.FIRST_FRAME && first
+              ? firstFrameNotice(first) +
+                (segments.length > 1
+                  ? shots.some(shot => shot.entryGuide)
+                    ? '后续各段按片段衔接设置执行。'
+                    : '后续各段仍使用设定图和参考图。'
+                  : '')
+              : !hasFirstFrame
+                ? '默认使用设定图与参考图。想指定开场画面，请在素材准备中上传首帧图。'
+                : undefined
         }
         meta={CLIP_GUIDE_MODE_META}
         disabled={disabled}
         isDisabled={mode =>
-          mode === VideoClipGuideMode.FIRST_FRAME && !hasFirstFrame
+          mode === VideoClipGuideMode.FIRST_FRAME && !hasFirstFrame && guide !== mode
             ? '请在“素材准备”上传首帧图'
             : undefined
         }
         onChange={guideMode => onChange({ ...modes, guideMode })}
       />
+      {state.missingFirstFrame && (
+        <Alert type="error" showIcon title={state.label} description={MISSING_FIRST_FRAME_ISSUE} />
+      )}
     </Flex>
   )
 }

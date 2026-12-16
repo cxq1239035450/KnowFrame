@@ -1,11 +1,10 @@
 /**
  * @file 大屏分镜正文与侧栏工作区
- * @description 组合大屏分镜的首帧/衔接提示、本镜字幕草稿输入框、画面运镜高亮编辑器，以及右侧资源关联或图片素材侧栏。
+ * @description 组合大屏分镜的首帧/衔接提示、本镜字幕草稿输入框、画面运镜高亮编辑器，以及右侧资源关联或图片素材侧栏。首帧起拍第 1 段的分镜提示不能绑定参考图，拦截由大屏编辑器负责。
  */
 import {
   VIDEO_MAX_CAPTION,
   VideoContinuation,
-  type VideoClipSegment,
   type VideoReferenceImage,
   type VideoShot,
   type VideoShotResource,
@@ -13,7 +12,7 @@ import {
 import { Flex, Input } from 'antd'
 import type { RefObject } from 'react'
 import type { useProductViews } from '../api/product-views.api'
-import { coversShot, firstFrameNotice } from '../clip-segments'
+import { FIRST_SEGMENT_REFERENCE_BLOCKED } from '../first-frame-guard'
 import type { ShotPanelState } from '../shot-editor-state'
 import { ShotMaterialsAside } from './ShotMaterialsAside'
 import { ShotResourcePanel } from './ShotResourcePanel'
@@ -22,8 +21,8 @@ import { ShotVisualEditor, type ShotEditorHandle } from './ShotVisualEditor'
 interface Props {
   index: number
   shot: VideoShot
-  firstSegment: VideoClipSegment | undefined
-  firstFrameOnly: boolean
+  /** 首帧起拍时本镜属于第 1 段，新增绑定会被拦截 */
+  bindBlocked: boolean
   guide: VideoShot['entryGuide']
   editorRef: RefObject<ShotEditorHandle | null>
   disabled: boolean
@@ -54,8 +53,7 @@ interface Props {
 export function ShotEditorWorkspace({
   index,
   shot,
-  firstSegment,
-  firstFrameOnly,
+  bindBlocked,
   guide,
   editorRef,
   disabled,
@@ -85,9 +83,9 @@ export function ShotEditorWorkspace({
   return (
     <div className="shot-editor-main">
       <div className="shot-editor-body">
-        {firstFrameOnly && firstSegment && coversShot(firstSegment, index) && (
-          <div className="shot-mode-hint">
-            {firstFrameNotice(firstSegment)}需要使用关联文件时，请切换为参考图优先。
+        {bindBlocked && (
+          <div className="shot-mode-hint" role="alert">
+            {FIRST_SEGMENT_REFERENCE_BLOCKED}
           </div>
         )}
         {guide && guide !== VideoContinuation.CONTEXT && (
@@ -104,7 +102,7 @@ export function ShotEditorWorkspace({
             disabled={disabled}
             showCount
             maxLength={VIDEO_MAX_CAPTION}
-            placeholder="对照本镜时长编写字幕或旁白草稿（剪辑页仍可单独微调）"
+            placeholder="对照本镜时长编写字幕或旁白草稿"
             onChange={e => onCaptionChange(e.target.value)}
           />
         </Flex>

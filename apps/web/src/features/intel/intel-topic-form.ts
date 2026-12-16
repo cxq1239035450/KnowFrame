@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置表单转换与校验
- * @description 行业采集配置与编辑表单之间的转换（语言 null 对应“不限”）、把表单转换为新增 / 修改请求体并给出中文校验提示（至少一个关键词或 Hashtag、Hashtag 规范化、至少一个版位；自动拆解的补充维度与检索策略可以一个都不选），以及选中某个配置后预填手动采集表单的检索参数、补充维度与检索策略；纯函数。
+ * @description 行业采集配置与编辑表单之间的转换（语言 null 对应“不限”）、把表单转换为新增 / 修改请求体并给出中文校验提示（至少一个关键词或 Hashtag、Hashtag 规范化、至少一个版位、定时设置完整；自动拆解的补充维度与检索策略可以一个都不选；仅手动时保留已填的执行时间等设置，改回定时可直接沿用），以及选中某个配置后预填手动采集表单的检索参数、补充维度与检索策略；纯函数。
  */
 import {
   ALL_SOCIAL_PLACEMENTS,
@@ -8,13 +8,17 @@ import {
   ALL_VIDEO_ANALYSIS_ASPECTS,
   type CreateIntelTopicRequest,
   CreateIntelTopicRequestSchema,
+  INTEL_TOPIC_DEFAULT_SCHEDULE_TIMES,
+  INTEL_TOPIC_DEFAULT_SCHEDULE_WEEKDAYS,
   INTEL_TOPIC_MAX_HASHTAGS,
   INTEL_TOPIC_MAX_KEYWORDS,
+  IntelScheduleFrequency,
   type IntelTopic,
   type OutputLanguage,
   PublishMarket,
   type SocialPlacement,
   type SocialSearchStrategy,
+  topicScheduleError,
   type UpdateIntelTopicRequest,
   UpdateIntelTopicRequestSchema,
   type VideoAnalysisAspect,
@@ -40,6 +44,13 @@ export interface IntelTopicFormValues {
   analysisAspects: VideoAnalysisAspect[]
   /** 爆款内容采集默认使用的检索策略 */
   searchStrategies: SocialSearchStrategy[]
+  scheduleFrequency: IntelScheduleFrequency
+  /** 每天的执行时刻 HH:mm */
+  scheduleTimes: string[]
+  /** 每周执行日（ISO 星期，1 = 周一），只在每周频率下使用 */
+  scheduleWeekdays: number[]
+  collectNews: boolean
+  collectSocial: boolean
 }
 
 export const EMPTY_INTEL_TOPIC_FORM: IntelTopicFormValues = {
@@ -52,6 +63,11 @@ export const EMPTY_INTEL_TOPIC_FORM: IntelTopicFormValues = {
   enabled: true,
   analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
   searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
+  scheduleFrequency: IntelScheduleFrequency.DAILY,
+  scheduleTimes: [...INTEL_TOPIC_DEFAULT_SCHEDULE_TIMES],
+  scheduleWeekdays: [...INTEL_TOPIC_DEFAULT_SCHEDULE_WEEKDAYS],
+  collectNews: true,
+  collectSocial: true,
 }
 
 export function toIntelTopicFormValues(topic: IntelTopic): IntelTopicFormValues {
@@ -65,6 +81,11 @@ export function toIntelTopicFormValues(topic: IntelTopic): IntelTopicFormValues 
     enabled: topic.enabled,
     analysisAspects: [...topic.analysisAspects],
     searchStrategies: [...topic.searchStrategies],
+    scheduleFrequency: topic.scheduleFrequency,
+    scheduleTimes: [...topic.scheduleTimes],
+    scheduleWeekdays: [...topic.scheduleWeekdays],
+    collectNews: topic.collectNews,
+    collectSocial: topic.collectSocial,
   }
 }
 
@@ -112,6 +133,8 @@ function normalizeTopicForm(values: IntelTopicFormValues): TopicRequestResult<No
     values.placements.includes(placement),
   )
   if (placements.length === 0) return { ok: false, error: '请至少选择一个版位' }
+  const scheduleError = topicScheduleError(values)
+  if (scheduleError) return { ok: false, error: scheduleError }
   return {
     ok: true,
     value: {
@@ -128,6 +151,11 @@ function normalizeTopicForm(values: IntelTopicFormValues): TopicRequestResult<No
       searchStrategies: ALL_SOCIAL_SEARCH_STRATEGIES.filter(strategy =>
         values.searchStrategies.includes(strategy),
       ),
+      scheduleFrequency: values.scheduleFrequency,
+      scheduleTimes: [...new Set(values.scheduleTimes)].sort(),
+      scheduleWeekdays: [...new Set(values.scheduleWeekdays)].sort((a, b) => a - b),
+      collectNews: values.collectNews,
+      collectSocial: values.collectSocial,
     },
   }
 }

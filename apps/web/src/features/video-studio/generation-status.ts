@@ -1,6 +1,6 @@
 /**
  * @file 生成任务状态展示
- * @description 由生成任务推导状态标签、可用操作、进度与失败提示文案，以及是否需要轮询（执行中或脚本 bot 校验未结束）；纯函数，供脚本面板与生成记录共用。
+ * @description 由生成任务推导状态标签、可用操作、进度与失败提示文案，以及是否需要轮询（执行中或生成前审核未结束）；纯函数，供脚本面板与生成记录共用。
  */
 import {
   type VideoGeneration,
@@ -43,14 +43,14 @@ export function hasGeneratedScript(
   return Boolean(generation.script && generation.videoPrompt)
 }
 
-/** 有脚本且 bot 校验在排队或执行中，需要继续轮询生成任务 */
+/** 有脚本且生成前审核在排队或执行中，需要继续轮询生成任务 */
 export function isScriptReviewActive(
   generation: Pick<VideoGeneration, 'script' | 'videoPrompt' | 'scriptReview'>,
 ): boolean {
   return hasGeneratedScript(generation) && isBotReviewActive(generation.scriptReview)
 }
 
-/** 生成任务需要轮询：脚本或渲染执行中，或脚本的 bot 校验尚未结束 */
+/** 生成任务需要轮询：脚本或渲染执行中，或生成前审核尚未结束 */
 export function shouldPollGeneration(generation: VideoGeneration): boolean {
   return generation.running || isScriptReviewActive(generation)
 }

@@ -1,6 +1,6 @@
 /**
  * @file 镜头素材展示规则
- * @description 镜头规格、付费确认与素材状态展示，生成参数不携带剪辑选项。
+ * @description 镜头规格、付费确认与素材状态展示，生成参数不携带剪辑选项。引导方式按用户所选原样提交，首帧起拍缺少首帧图时明确标出问题，不静默改用参考图。
  */
 import {
   type RenderVideoRequest,
@@ -112,12 +112,13 @@ export const CLIP_SPLIT_MODE_META: Record<VideoClipSplitMode, ClipModeMeta> = {
 
 export const CLIP_GUIDE_MODE_META: Record<VideoClipGuideMode, ClipModeMeta> = {
   reference: {
-    label: '参考图优先',
-    description: '各段使用设定图与参考图。上传的首帧图用于引导开头，画面可能略有不同。',
+    label: '参考图保持一致',
+    description: '各段都使用三视图设定图与参考图，产品和人物外观更稳定；开头画面由模型生成。',
   },
   first_frame: {
-    label: '首帧优先',
-    description: '首帧图作为第一段的开头画面，该段不使用设定图与参考图。',
+    label: '首帧起拍',
+    description:
+      '用上传的首帧图作为视频开头画面。第 1 段只用首帧，不用三视图与参考图，外观一致性可能下降。',
   },
 }
 
@@ -132,14 +133,31 @@ export function initialClipModes(
   return { splitMode: generation.clipSplitMode, guideMode: generation.clipGuideMode }
 }
 
-/** 首帧图被删除后不能再用首帧优先（服务端会拒绝），退回参考图优先 */
-export function effectiveGuideMode(
+export const MISSING_FIRST_FRAME_LABEL = '首帧起拍（缺少首帧图）'
+export const MISSING_FIRST_FRAME_ISSUE =
+  '首帧起拍需要首帧图：请在素材准备中上传首帧图，或切换为参考图保持一致。'
+
+export interface GuideModeState {
+  label: string
+  /** 首帧起拍但没有首帧图，服务端会拒绝审核与生成 */
+  missingFirstFrame: boolean
+}
+
+export function guideModeState(mode: VideoClipGuideMode, hasFirstFrame: boolean): GuideModeState {
+  const missingFirstFrame = mode === VideoClipGuideMode.FIRST_FRAME && !hasFirstFrame
+  return {
+    label: missingFirstFrame ? MISSING_FIRST_FRAME_LABEL : CLIP_GUIDE_MODE_META[mode].label,
+    missingFirstFrame,
+  }
+}
+
+export function guideModeIssue(
   mode: VideoClipGuideMode,
   hasFirstFrame: boolean,
-): VideoClipGuideMode {
-  return mode === VideoClipGuideMode.FIRST_FRAME && !hasFirstFrame
-    ? VideoClipGuideMode.REFERENCE
-    : mode
+): string | undefined {
+  return guideModeState(mode, hasFirstFrame).missingFirstFrame
+    ? MISSING_FIRST_FRAME_ISSUE
+    : undefined
 }
 
 export interface ClipRenderInput {
@@ -148,7 +166,6 @@ export interface ClipRenderInput {
   modes: ClipModes
   /** 镜头素材是否生成 HappyWan 原生声音 */
   audio: boolean
-  hasFirstFrame: boolean
 }
 
 /** 渲染请求中与镜头生成有关的字段；视频始终由镜头生成合成，规格、方式与声音设置都随请求发送 */
@@ -168,7 +185,7 @@ export function buildClipRenderFields(
     clipResolution: input.spec.resolution,
     clipModel: input.spec.model,
     clipSplitMode: input.modes.splitMode,
-    clipGuideMode: effectiveGuideMode(input.modes.guideMode, input.hasFirstFrame),
+    clipGuideMode: input.modes.guideMode,
     clipAudio: input.audio,
   }
 }

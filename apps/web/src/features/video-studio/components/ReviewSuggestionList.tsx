@@ -24,6 +24,8 @@ import { ScriptRevisionModal } from './ScriptRevisionModal'
 
 export interface ReviewSuggestionListProps {
   generation: VideoGeneration
+  /** 工作台点击某个审核类别时直接定位到该组，常规审核页仍按建议选择。 */
+  initialGroup?: ScriptSuggestion['group']
   review: Scorecard | null
   disabled: boolean
   revisionDisabledReason?: string
@@ -38,6 +40,7 @@ const GROUPS = ['materials', VideoRevisionTarget.SCRIPT, VideoRevisionTarget.CAM
 
 export function ReviewSuggestionList({
   generation,
+  initialGroup,
   review,
   disabled,
   revisionDisabledReason,
@@ -106,7 +109,9 @@ export function ReviewSuggestionList({
           style={{ width: '100%' }}
           tabBarGutter={20}
           size="small"
-          defaultActiveKey={GROUPS.find(group => suggestions.some(item => item.group === group))}
+          defaultActiveKey={
+            initialGroup ?? GROUPS.find(group => suggestions.some(item => item.group === group))
+          }
           items={GROUPS.map(groupTab)}
         />
       )}

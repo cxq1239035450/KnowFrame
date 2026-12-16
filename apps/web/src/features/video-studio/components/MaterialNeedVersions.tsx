@@ -1,8 +1,8 @@
 /**
  * @file 素材图版本列表
- * @description 已完成素材下的版本缩略图条（v1 为首次生成，之后为继续优化）：显示状态、修改说明与“当前采用”标记，点击缩略图预览大图；已完成且未采用的版本可“采用此版”（替换该素材参考图内容，分镜绑定不变，任务执行中不可采用），未采用且不在生成中的版本可删除，失败的版本显示原因。下方是继续优化的输入区。
+ * @description 已完成素材下的版本缩略图条（v1 为首次生成，之后为继续优化）：显示状态、修改说明与“当前采用”标记，点击缩略图预览大图；已完成且未采用的版本可“采用此版”，未采用且不在生成中的版本可删除，失败的优化版本显示原因并支持单版「重试」。下方是继续优化的输入区。
  */
-import { DeleteOutlined } from '@ant-design/icons'
+import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
 import {
   type VideoMaterialNeed,
   VideoMaterialNeedStatus,
@@ -10,13 +10,19 @@ import {
 } from '@knowframe/shared'
 import { App, Button, Flex, Image, Popconfirm, Tag, Tooltip, Typography } from 'antd'
 import { getErrorMessage } from '@/lib/request'
-import { useAdoptMaterialVersion, useDeleteMaterialVersion } from '../api/material-needs.api'
+import {
+  useAdoptMaterialVersion,
+  useDeleteMaterialVersion,
+  useRefineMaterialNeed,
+} from '../api/material-needs.api'
 import {
   adoptBlockReason,
   canDeleteVersion,
   MATERIAL_VERSION_STATUS_META,
+  refineBlockReason,
   sortedVersions,
 } from '../material-versions'
+import { REVIEW_EXPIRY_WARNING } from '../production-review'
 import { MaterialRefineForm } from './MaterialRefineForm'
 
 interface MaterialNeedVersionsProps {
@@ -24,6 +30,8 @@ interface MaterialNeedVersionsProps {
   need: VideoMaterialNeed
   /** 任务执行中：不能切换版本 */
   locked: boolean
+  /** 生成前审核仍有效：继续优化前提醒会使审核失效 */
+  reviewCurrent?: boolean
 }
 
 const THUMB_STYLE: React.CSSProperties = {
@@ -38,12 +46,39 @@ export function MaterialNeedVersions({
   generationId,
   need,
   locked,
+  reviewCurrent,
 }: MaterialNeedVersionsProps): React.JSX.Element {
-  const { message } = App.useApp()
+  const { message, modal } = App.useApp()
   const adopt = useAdoptMaterialVersion()
   const remove = useDeleteMaterialVersion()
+  const refine = useRefineMaterialNeed()
   const versions = sortedVersions(need)
+  const retryVersionBlock = locked ? '任务执行中，暂不能重新生成' : refineBlockReason(need)
   const onError = (error: Error): void => void message.error(getErrorMessage(error))
+
+  const retryVersion = (version: VideoMaterialVersion): void => {
+    const instruction = version.instruction?.trim()
+    if (!instruction || retryVersionBlock) return
+    const send = (): void =>
+      refine.mutate(
+        { generationId, needId: need.id, body: { instruction } },
+        {
+          onSuccess: () => void message.success('已重新提交优化版本生成'),
+          onError,
+        },
+      )
+    if (!reviewCurrent) {
+      send()
+      return
+    }
+    modal.confirm({
+      title: `重新生成 v${version.version}？`,
+      content: `继续优化素材${REVIEW_EXPIRY_WARNING}`,
+      okText: '仍然生成',
+      cancelText: '取消',
+      onOk: send,
+    })
+  }
 
   const adoptVersion = (version: VideoMaterialVersion): void =>
     adopt.mutate(
@@ -68,14 +103,17 @@ export function MaterialNeedVersions({
                 name={need.name}
                 adoptReason={adoptBlockReason(version, locked)}
                 adopting={adopt.isPending && adopt.variables?.versionId === version.id}
+                retryReason={retryVersionBlock}
+                retrying={refine.isPending}
                 onAdopt={() => adoptVersion(version)}
+                onRetry={version.instruction ? () => retryVersion(version) : undefined}
                 onDelete={() => removeVersion(version)}
               />
             ))}
           </Flex>
         </Image.PreviewGroup>
       )}
-      <MaterialRefineForm generationId={generationId} need={need} />
+      <MaterialRefineForm generationId={generationId} need={need} reviewCurrent={reviewCurrent} />
     </Flex>
   )
 }
@@ -85,7 +123,10 @@ interface VersionCardProps {
   name: string
   adoptReason: string | undefined
   adopting: boolean
+  retryReason?: string
+  retrying?: boolean
   onAdopt: () => void
+  onRetry?: () => void
   onDelete: () => void
 }
 
@@ -94,7 +135,10 @@ function VersionCard({
   name,
   adoptReason,
   adopting,
+  retryReason,
+  retrying,
   onAdopt,
+  onRetry,
   onDelete,
 }: VersionCardProps): React.JSX.Element {
   const meta = MATERIAL_VERSION_STATUS_META[version.status]
@@ -156,6 +200,19 @@ function VersionCard({
               >
                 采用此版
               </Button>
+            </Tooltip>
+          )}
+          {failed && onRetry && (
+            <Tooltip title={retryReason ?? '重新生成此版本'}>
+              <Button
+                size="small"
+                type="text"
+                icon={<ReloadOutlined />}
+                loading={retrying}
+                disabled={Boolean(retryReason)}
+                aria-label={`重新生成 v${version.version}`}
+                onClick={onRetry}
+              />
             </Tooltip>
           )}
           {canDeleteVersion(version) && (

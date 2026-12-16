@@ -1,12 +1,13 @@
 /**
  * @file 行业采集配置标签页
- * @description 顶部展示每日定时采集状态，下方为行业采集配置列表，可新增、编辑、启停与“立即采集”。还没有配置时主按钮为“新增配置”，已有配置时主按钮为“新建采集”；保存配置后提示可立即按这份配置采集。采集抽屉由上层页面打开。
+ * @description 顶部展示定时采集状态，下方为行业采集配置列表，可新增、编辑（含各配置的定时设置）、启停、删除（软删除，确认时说明关联的历史数据）与“立即采集”。还没有配置时主按钮为“新增配置”，已有配置时主按钮为“新建采集”；保存配置后提示可立即按这份配置采集。采集抽屉由上层页面打开。
  */
 import { PlusOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import type { IntelTopic } from '@knowframe/shared'
 import { Alert, Button, Card, Flex } from 'antd'
 import { useState } from 'react'
 import { useIntelTopicCatalog } from '../api/intel-social.api'
+import { IntelTopicDeleteModal } from './IntelTopicDeleteModal'
 import { IntelTopicModal } from './IntelTopicModal'
 import { IntelTopicTable } from './IntelTopicTable'
 import { ScheduleCard } from './ScheduleCard'
@@ -22,6 +23,7 @@ interface TopicsTabProps {
 export function TopicsTab({ onCollect }: TopicsTabProps): React.JSX.Element {
   const [editing, setEditing] = useState<EditingState>(null)
   const [saved, setSaved] = useState<IntelTopic>()
+  const [deleting, setDeleting] = useState<IntelTopic>()
   const { data } = useIntelTopicCatalog()
   const empty = data?.total === 0
   const create = (): void => setEditing({})
@@ -72,6 +74,7 @@ export function TopicsTab({ onCollect }: TopicsTabProps): React.JSX.Element {
           <IntelTopicTable
             onEdit={topic => setEditing({ topic })}
             onCollect={onCollect}
+            onDelete={setDeleting}
             onCreate={create}
           />
         </Flex>
@@ -82,6 +85,14 @@ export function TopicsTab({ onCollect }: TopicsTabProps): React.JSX.Element {
           topic={editing.topic}
           onSaved={setSaved}
           onClose={() => setEditing(null)}
+        />
+      )}
+      {deleting && (
+        <IntelTopicDeleteModal
+          key={deleting.id}
+          topic={deleting}
+          onDeleted={topic => setSaved(current => (current?.id === topic.id ? undefined : current))}
+          onClose={() => setDeleting(undefined)}
         />
       )}
     </Flex>

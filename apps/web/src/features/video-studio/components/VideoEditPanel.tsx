@@ -12,7 +12,6 @@ import {
 } from '@knowframe/shared'
 import { Alert, App, Button, Card, Flex, Popconfirm, Typography } from 'antd'
 import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
 import { HelpTip } from '@/components/HelpTip'
 import { getErrorMessage } from '@/lib/request'
 import { useComposeVideo } from '../api/video-studio.api'
@@ -26,7 +25,7 @@ import {
   scriptCaptions,
   sourceSlots,
 } from '../video-edit'
-import { videoWorkflowUrl } from '../video-workflow'
+import { useWorkflowNavigate } from '../workflow-navigation'
 import { CaptionTrack } from './CaptionTrack'
 import { EditOutputBar } from './EditOutputBar'
 import { EditPreview } from './EditPreview'
@@ -39,7 +38,7 @@ interface Props {
 }
 
 export function VideoEditPanel({ generation: g, clips, onRefresh }: Props): React.JSX.Element {
-  const navigate = useNavigate()
+  const go = useWorkflowNavigate()
   const { message } = App.useApp()
   const compose = useComposeVideo()
   const submitting = useRef(false)
@@ -63,7 +62,7 @@ export function VideoEditPanel({ generation: g, clips, onRefresh }: Props): Reac
   }
   const scripted = hasGeneratedScript(g)
   const goBack = (
-    <Button onClick={() => void navigate(videoWorkflowUrl(scripted ? 'clips' : 'script', g.id))}>
+    <Button onClick={() => go({ step: scripted ? 'clips' : 'script', generationId: g.id })}>
       {scripted ? '去生成镜头' : '去编写脚本'}
     </Button>
   )

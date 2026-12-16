@@ -1,6 +1,6 @@
 /**
  * @file 分镜表生成段标记
- * @description 在段首展示范围，允许在智能分组中单独指定分界。首帧优先时提示第一段覆盖的所有分镜。
+ * @description 在段首展示范围，允许在智能分组中单独指定分界。首帧起拍时提示第一段覆盖的所有分镜。
  */
 import { VideoContinuation, type VideoClipSegment, videoSegmentLabel } from '@knowframe/shared'
 import { Checkbox, Flex, Tag } from 'antd'

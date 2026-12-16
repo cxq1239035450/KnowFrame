@@ -1,6 +1,6 @@
 /**
  * @file 生成计划详情区
- * @description 展示生成计划的新增、重做、复用与待核对汇总，提供独立片段并发度、完成后自动合成包装选项、分段清单勾选及可选单价预估。
+ * @description 汇总待生成、重做、复用和费用。在工作台标明视频参考的范围，包装调整只在独立生产页展示。
  */
 import {
   type RenderVideoRequest,
@@ -14,6 +14,7 @@ import type React from 'react'
 import type { clipPlanSummary } from '../clip-plan'
 import { firstFrameNotice } from '../clip-segments'
 import { ClipPlanList } from './ClipPlanList'
+import { useCanvasSurface } from '../canvas/canvas-surface'
 import { FinishOptions } from './FinishOptions'
 
 interface Props {
@@ -59,16 +60,35 @@ export function ClipPlanBody({
   onRateChange,
   onToggleClip,
 }: Props): React.JSX.Element {
+  const canvas = useCanvasSurface()
   const shots = body.shots ?? generation.shots
   return (
     <>
-      <Typography.Text strong aria-live="polite">
-        新生成 {summary.create} 段 · 重做 {summary.regenerateClipIds.length} 段 · 复用{' '}
-        {summary.reuse} 段
-        {summary.pending + summary.unknown > 0
-          ? ' · 继续核对或处理 ' + (summary.pending + summary.unknown) + ' 段'
-          : ''}
-      </Typography.Text>
+      {canvas && (
+        <div className="kf-plan-stats">
+          {[
+            ['新生成', summary.create + ' 段'],
+            ['重做', summary.regenerateClipIds.length + ' 段'],
+            ['复用', summary.reuse + ' 段'],
+            ['待核对', summary.pending + summary.unknown + ' 段'],
+            ['新增时长', seconds + ' 秒'],
+          ].map(([label, value]) => (
+            <div key={label}>
+              {label}
+              <strong>{value}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+      {!canvas && (
+        <Typography.Text strong aria-live="polite">
+          新生成 {summary.create} 段 · 重做 {summary.regenerateClipIds.length} 段 · 复用{' '}
+          {summary.reuse} 段
+          {summary.pending + summary.unknown > 0
+            ? ' · 继续核对或处理 ' + (summary.pending + summary.unknown) + ' 段'
+            : ''}
+        </Typography.Text>
+      )}
       <div>
         <strong>
           {shots.length} 个分镜 → {data.items.length} 段素材
@@ -95,6 +115,13 @@ export function ClipPlanBody({
           更改上游素材会重新计算依赖末帧的片段。请核对下方新增范围。
         </Typography.Text>
       )}
+      {canvas && canvas.bindings.size > 0 && (
+        <Alert
+          type="info"
+          showIcon
+          title="参考视频仅使用已有分析结果，原片输入 0 秒。只有已应用到当前分镜的内容会参与生成。"
+        />
+      )}
       {maxLanes > 1 && (
         <Flex vertical gap={6}>
           <Flex align="center" wrap gap={10}>
@@ -117,9 +144,13 @@ export function ClipPlanBody({
         </Flex>
       )}
       <Checkbox checked={auto} disabled={pending} onChange={e => onAutoChange(e.target.checked)}>
-        生成完成后自动合成，沿用已保存的字幕和原声设置
+        {canvas
+          ? '生成完成后按本次计划自动合成，沿用现有包装设置'
+          : '生成完成后自动合成，沿用已保存的字幕和原声设置'}
       </Checkbox>
-      {auto && <FinishOptions value={finish} disabled={pending} onChange={onFinishChange} />}
+      {auto && !canvas && (
+        <FinishOptions value={finish} disabled={pending} onChange={onFinishChange} />
+      )}
       <ClipPlanList
         items={data.items}
         shots={shots}
@@ -128,11 +159,7 @@ export function ClipPlanBody({
         onToggle={onToggleClip}
       />
       {!!summary.failed && (
-        <Alert
-          type="warning"
-          showIcon
-          title="部分片段上次生成失败。勾选重试后可能再次计费。"
-        />
+        <Alert type="warning" showIcon title="部分片段上次生成失败。勾选重试后可能再次计费。" />
       )}
       {!!summary.unknown && (
         <Alert
@@ -149,9 +176,7 @@ export function ClipPlanBody({
             '企业单次新增上限 ' +
             data.maxNewSeconds +
             ' 秒' +
-            (overBudget
-              ? '，当前超出 ' + (seconds - data.maxNewSeconds) + ' 秒，请调整计划'
-              : '')
+            (overBudget ? '，当前超出 ' + (seconds - data.maxNewSeconds) + ' 秒，请调整计划' : '')
           }
         />
       )}

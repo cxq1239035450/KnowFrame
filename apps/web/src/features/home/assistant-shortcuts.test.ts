@@ -1,14 +1,12 @@
 /**
  * @file 首页派发任务快捷模板测试
- * @description 覆盖模板配置的完整性（key 唯一、分组存在、都有待填参数或可直接发送、有外部副作用的模板标为需确认）、欢迎页常用模板与参数位置查找。
+ * @description 覆盖模板配置的完整性（key 唯一、分组存在、都有待填参数或可直接发送、有外部副作用的模板标为需确认）与欢迎页常用模板。
  */
 import { AssistantToolTier } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
   FEATURED_SHORTCUT_KEYS,
   featuredShortcuts,
-  hasPlaceholder,
-  nextPlaceholderRange,
   TASK_SHORTCUT_GROUPS,
   TASK_SHORTCUTS,
 } from './assistant-shortcuts'
@@ -49,27 +47,5 @@ describe('featuredShortcuts', () => {
     const featured = featuredShortcuts()
     expect(featured.map(item => item.key)).toEqual(FEATURED_SHORTCUT_KEYS)
     expect(featured.length).toBeLessThanOrEqual(4)
-  })
-})
-
-describe('nextPlaceholderRange', () => {
-  const text = '采集关键词：【关键词】，市场：【全球】'
-
-  it('按顺序找到参数位置（含括号）', () => {
-    const first = nextPlaceholderRange(text)
-    expect(first && text.slice(first.start, first.end)).toBe('【关键词】')
-    const second = nextPlaceholderRange(text, first?.end)
-    expect(second && text.slice(second.start, second.end)).toBe('【全球】')
-    expect(nextPlaceholderRange(text, second?.end)).toBeUndefined()
-  })
-
-  it('没有参数或括号不闭合时返回 undefined', () => {
-    expect(nextPlaceholderRange('列出待审批候选')).toBeUndefined()
-    expect(nextPlaceholderRange('关键词：【未闭合')).toBeUndefined()
-  })
-
-  it('hasPlaceholder 判断是否还有待填参数', () => {
-    expect(hasPlaceholder(text)).toBe(true)
-    expect(hasPlaceholder('采集关键词：阀门')).toBe(false)
   })
 })

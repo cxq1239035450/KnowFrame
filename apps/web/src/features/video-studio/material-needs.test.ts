@@ -1,6 +1,6 @@
 /**
  * @file 素材拓展展示规则测试
- * @description 覆盖轮询条件（含继续优化中的版本）、需实拍镜头不可选、编辑行与保存请求的转换与校验（需实拍目标、标记、重名、空字段、条数上限）、剩余可生成张数，以及识别新完成的需求。
+ * @description 覆盖轮询条件与素材图是否正在生成（含继续优化中的版本）、需实拍镜头不可选、编辑行与保存请求的转换与校验（需实拍目标、标记、重名、空字段、条数上限）、剩余可生成张数，以及识别新完成的需求。
  */
 import {
   VIDEO_MAX_MATERIAL_NEEDS,
@@ -13,12 +13,14 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSaveRequest,
   editableSignature,
+  materialJobsRunning,
   materialShotOptions,
   type MaterialNeedRow,
   needRowsChanged,
   newlyCompleted,
   remainingMaterialSlots,
   shouldPollMaterialNeeds,
+  singleMaterialRetryBlock,
   toNeedRows,
 } from './material-needs'
 
@@ -85,6 +87,11 @@ describe('material-needs', () => {
       ],
     }
     expect(shouldPollMaterialNeeds(set([refining]))).toBe(true)
+    expect(materialJobsRunning(set([refining]))).toBe(true)
+    expect(materialJobsRunning(set([need(1, 'queued')]))).toBe(true)
+    expect(materialJobsRunning(set([], true))).toBe(false)
+    expect(materialJobsRunning(set([need(1, 'completed'), need(2, 'failed')]))).toBe(false)
+    expect(materialJobsRunning(undefined)).toBe(false)
   })
 
   it('需实拍的镜头不可选为目标', () => {
@@ -147,5 +154,55 @@ describe('material-needs', () => {
     const after = set([need(1, 'completed'), need(2, 'completed')])
     expect(newlyCompleted(before, after)).toEqual([id(1)])
     expect(newlyCompleted(undefined, after)).toEqual([])
+  })
+
+  it('单张失败素材重试校验任务锁定、参考图余量与需实拍目标镜头', () => {
+    const failed = need(1, 'failed')
+    const current = set([failed])
+    expect(
+      singleMaterialRetryBlock({
+        need: failed,
+        set: current,
+        referenceCount: 3,
+        shots: SHOTS,
+        locked: false,
+      }),
+    ).toBeUndefined()
+    expect(
+      singleMaterialRetryBlock({
+        need: need(2, 'draft'),
+        set: current,
+        referenceCount: 3,
+        shots: SHOTS,
+        locked: false,
+      }),
+    ).toContain('只有失败')
+    expect(
+      singleMaterialRetryBlock({
+        need: failed,
+        set: current,
+        referenceCount: 3,
+        shots: SHOTS,
+        locked: true,
+      }),
+    ).toContain('执行或审核中')
+    expect(
+      singleMaterialRetryBlock({
+        need: failed,
+        set: current,
+        referenceCount: VIDEO_MAX_REFERENCE_IMAGES,
+        shots: SHOTS,
+        locked: false,
+      }),
+    ).toContain('最多')
+    expect(
+      singleMaterialRetryBlock({
+        need: { ...failed, shotIndexes: [1] },
+        set: current,
+        referenceCount: 3,
+        shots: SHOTS,
+        locked: false,
+      }),
+    ).toContain('需实拍')
   })
 })

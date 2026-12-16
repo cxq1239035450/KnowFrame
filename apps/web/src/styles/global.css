@@ -202,6 +202,13 @@ body {
   flex: 1;
   min-height: 0;
 }
+.app-layout--immersive .app-sider,
+.app-layout--immersive .app-header {
+  display: none;
+}
+.app-layout--immersive .app-page {
+  padding: 12px;
+}
 .app-page {
   height: 100%;
   overflow: auto;

@@ -9,7 +9,6 @@ import {
 } from '@knowframe/shared'
 import { Button, Flex, Skeleton } from 'antd'
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
 import { NoticeAlert } from '@/components/NoticeAlert'
 import { getErrorMessage } from '@/lib/request'
 import { useVideoClips } from '../api/video-studio.api'
@@ -17,14 +16,14 @@ import { getFailureText, getProgressText } from '../generation-status'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import { sourceSlots } from '../video-edit'
 import { editVersion } from '../video-edit-draft'
-import { publicationsUrl, videoWorkflowUrl } from '../video-workflow'
+import { useWorkflowNavigate } from '../workflow-navigation'
 import { PublishRenderModal, type PublishTarget } from './PublishRenderModal'
 import { RenderResultCard } from './RenderResultCard'
 import { VideoEditPanel } from './VideoEditPanel'
 
 export function EditingTask({ generation: g }: { generation: VideoGeneration }): React.JSX.Element {
   const { data, isLoading, error, refetch, isFetching } = useVideoClips(g.id, g.running, g.attempt)
-  const navigate = useNavigate()
+  const go = useWorkflowNavigate()
   const [publishing, setPublishing] = useState<PublishTarget>()
   const waited = useElapsedSeconds(g.updatedAt, g.running)
   const progress = getProgressText(g, undefined, waited)
@@ -36,9 +35,7 @@ export function EditingTask({ generation: g }: { generation: VideoGeneration }):
     g.failedStage === VideoGenerationStage.VIDEO || g.status === VideoGenerationStatus.RENDERING
   const recovery =
     hasSources && !g.running && (failedScript || failedClips) ? (
-      <Button
-        onClick={() => void navigate(videoWorkflowUrl(failedScript ? 'script' : 'clips', g.id))}
-      >
+      <Button onClick={() => go({ step: failedScript ? 'script' : 'clips', generationId: g.id })}>
         {failedScript ? '返回脚本重试' : '返回镜头重试'}
       </Button>
     ) : undefined
@@ -89,7 +86,7 @@ export function EditingTask({ generation: g }: { generation: VideoGeneration }):
           onClose={() => setPublishing(undefined)}
           onViewPublications={renderId => {
             setPublishing(undefined)
-            void navigate(publicationsUrl(renderId, g.id))
+            go({ step: 'publish', generationId: g.id, renderId })
           }}
         />
       )}

@@ -4,10 +4,9 @@
  */
 import type { VideoGeneration } from '@knowframe/shared'
 import { Alert, Button, Card, Collapse, Flex } from 'antd'
-import { useNavigate } from 'react-router'
 import { HelpTip } from '@/components/HelpTip'
 import { VideoPlayer } from '@/components/VideoPlayer'
-import { videoWorkflowUrl } from '../video-workflow'
+import { useWorkflowNavigate } from '../workflow-navigation'
 
 interface Props {
   generation: VideoGeneration
@@ -24,16 +23,14 @@ export function RenderResultCard({
   editable,
   onPublish,
 }: Props): React.JSX.Element {
-  const navigate = useNavigate()
+  const go = useWorkflowNavigate()
   const player = g.videoUrl ? (
     <VideoPlayer src={g.videoUrl} />
   ) : (
     <Alert
       type="warning"
       title="成片预览暂不可用，请到成片列表查看。"
-      action={
-        <Button onClick={() => void navigate(videoWorkflowUrl('publish', g.id))}>成片列表</Button>
-      }
+      action={<Button onClick={() => go({ step: 'publish', generationId: g.id })}>成片列表</Button>}
     />
   )
   const help = editable ? (

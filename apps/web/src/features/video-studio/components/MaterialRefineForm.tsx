@@ -1,6 +1,6 @@
 /**
  * @file 素材图继续优化输入区
- * @description 已完成素材的“继续优化”：展开后填写修改说明（最多 300 字），由本机 Agent 在当前采用的图上生成一个新版本（约 1–2 分钟，完成后由用户决定是否采用）。素材未完成、参考图已删除、已有版本在生成中或版本已达上限时按钮不可用并提示原因。
+ * @description 已完成素材的“继续优化”：展开后填写修改说明（最多 300 字），由本机 Agent 在当前采用的图上生成一个新版本（约 1–2 分钟，完成后由用户决定是否采用）。素材未完成、参考图已删除、已有版本在生成中或版本已达上限时按钮不可用并提示原因；生成前审核仍有效时先确认（新版本会使审核失效）。
  */
 import { EditOutlined } from '@ant-design/icons'
 import { VIDEO_MAX_MATERIAL_INSTRUCTION, type VideoMaterialNeed } from '@knowframe/shared'
@@ -8,18 +8,22 @@ import { App, Button, Flex, Input, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { useRefineMaterialNeed } from '../api/material-needs.api'
+import { REVIEW_EXPIRY_WARNING } from '../production-review'
 import { checkRefineInstruction, hasVersionInFlight, refineBlockReason } from '../material-versions'
 
 interface MaterialRefineFormProps {
   generationId: string
   need: VideoMaterialNeed
+  /** 生成前审核仍有效：新版本会使审核失效，提交前先确认 */
+  reviewCurrent?: boolean
 }
 
 export function MaterialRefineForm({
   generationId,
   need,
+  reviewCurrent = false,
 }: MaterialRefineFormProps): React.JSX.Element {
-  const { message } = App.useApp()
+  const { message, modal } = App.useApp()
   const refine = useRefineMaterialNeed()
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
@@ -31,17 +35,29 @@ export function MaterialRefineForm({
       void message.warning(checked.error)
       return
     }
-    refine.mutate(
-      { generationId, needId: need.id, body: { instruction: checked.value } },
-      {
-        onSuccess: () => {
-          setText('')
-          setOpen(false)
-          void message.success('已提交，本机 Agent 生成新版本约需 1–2 分钟')
+    const send = (): void =>
+      refine.mutate(
+        { generationId, needId: need.id, body: { instruction: checked.value } },
+        {
+          onSuccess: () => {
+            setText('')
+            setOpen(false)
+            void message.success('已提交，本机 Agent 生成新版本约需 1–2 分钟')
+          },
+          onError: error => void message.error(getErrorMessage(error)),
         },
-        onError: error => void message.error(getErrorMessage(error)),
-      },
-    )
+      )
+    if (!reviewCurrent) {
+      send()
+      return
+    }
+    modal.confirm({
+      title: '生成新版本？',
+      content: `继续优化素材${REVIEW_EXPIRY_WARNING}`,
+      okText: '仍然生成',
+      cancelText: '取消',
+      onOk: send,
+    })
   }
 
   if (!open)

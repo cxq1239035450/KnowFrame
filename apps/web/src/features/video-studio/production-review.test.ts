@@ -3,7 +3,13 @@
  * @description 只有当前已审版本可以确认生成，改画质和选择重做不影响脚本审核。
  */
 import { expect, it } from 'vitest'
-import { changesEditTimeline, matchesReviewedDraft, matchesSavedDraft } from './production-review'
+import type { VideoGeneration } from '@knowframe/shared'
+import {
+  changesEditTimeline,
+  matchesReviewedDraft,
+  matchesSavedDraft,
+  reviewStaleReasons,
+} from './production-review'
 
 const draft = {
   title: '拆解',
@@ -29,6 +35,40 @@ it('已审核的草稿允许调整画质，旧任务或已换图的任务不能�
   expect(matchesReviewedDraft(reviewed, { ...draft, clipResolution: '480P' })).toBe(true)
   expect(matchesReviewedDraft(draft, draft)).toBe(false)
   expect(matchesReviewedDraft({ ...draft, productionReviewCurrent: false }, draft)).toBe(false)
+})
+
+it('换模型需要复审，旧任务未记录模型时不算变化', () => {
+  const withModel = { ...reviewed, clipModel: 'happywan' as const }
+  expect(matchesReviewedDraft(withModel, { ...draft, clipModel: 'happywan-prime' })).toBe(false)
+  expect(matchesReviewedDraft(withModel, { ...draft, clipModel: 'happywan' })).toBe(true)
+  expect(
+    matchesReviewedDraft(
+      { ...reviewed, clipModel: null },
+      { ...draft, clipModel: 'happywan-prime' },
+    ),
+  ).toBe(true)
+})
+
+it('审核过期原因以服务端为准，并补充未送审的修改', () => {
+  const review = (status: string, scorecard: unknown = {}) =>
+    ({ status, scorecard, running: false }) as unknown as VideoGeneration['scriptReview']
+  const done = review('completed')
+  expect(reviewStaleReasons({ scriptReview: done, productionReviewCurrent: true })).toEqual([])
+  expect(reviewStaleReasons({ scriptReview: done, productionReviewCurrent: true }, true)).toEqual([
+    '页面上有未送审的修改',
+  ])
+  expect(
+    reviewStaleReasons({
+      scriptReview: done,
+      productionReviewCurrent: false,
+      productionReviewStaleReasons: ['首帧图已更换', '模型已更改'],
+    }),
+  ).toEqual(['首帧图已更换', '模型已更改'])
+  expect(reviewStaleReasons({ scriptReview: done, productionReviewCurrent: false })).toEqual([
+    '素材、分镜或生成设置在审核后有修改',
+  ])
+  expect(reviewStaleReasons({ scriptReview: review('failed', null) }, true)).toEqual([])
+  expect(reviewStaleReasons({ scriptReview: review('pending', null) })).toEqual([])
 })
 
 it('剧本、运镜和引导方式发生变化时先复审', () => {

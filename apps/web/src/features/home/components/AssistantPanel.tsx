@@ -12,18 +12,23 @@ import {
   useSendAssistantMessage,
 } from '../api/assistant.api'
 import {
+  findRetryableReply,
+  hasPendingReply,
+  hasPendingTickets,
+  isTextConfirmable,
+} from '@/components/assistant/assistant-tools'
+import {
   hasPlaceholder,
   nextPlaceholderRange,
-  type TaskShortcut,
   type TextRange,
-} from '../assistant-shortcuts'
-import { hasPendingTickets, isTextConfirmable } from '../assistant-tools'
-import { findRetryableReply, hasPendingReply } from '../home'
+} from '@/components/assistant/chat-placeholder'
+import { type ChatInputRef, ChatComposer } from '@/components/assistant/ChatComposer'
+import { ChatMessages } from '@/components/assistant/ChatMessages'
+import type { TaskShortcut } from '../assistant-shortcuts'
 import { useAssistantActions } from '../hooks/useAssistantActions'
 import { useConversationParam } from '../hooks/useConversationParam'
+import { AssistantActionList } from './AssistantActionList'
 import { AssistantWelcome } from './AssistantWelcome'
-import { type ChatInputRef, ChatComposer } from './ChatComposer'
-import { ChatMessages } from './ChatMessages'
 import { ConversationList } from './ConversationList'
 import { TaskShortcutBar } from './TaskShortcutBar'
 
@@ -124,7 +129,20 @@ export function AssistantPanel({
       <ChatMessages
         messages={detail.data.messages}
         retryableId={findRetryableReply(detail.data.messages)?.id}
-        {...actions}
+        retryingId={actions.retryingId}
+        confirming={actions.confirming}
+        runningHint="Agent 正在核对看板、双审状态与知识库，可能需要几分钟…"
+        onRetry={actions.onRetry}
+        onNavigate={actions.onNavigate}
+        onDecideToolCall={actions.onDecideToolCall}
+        renderExtra={item => (
+          <AssistantActionList
+            message={item}
+            executingActionKey={actions.executingActionKey}
+            onNavigate={actions.onNavigate}
+            onExecuteAction={actions.onExecuteAction}
+          />
+        )}
       />
     )
   }
@@ -168,6 +186,7 @@ export function AssistantPanel({
           value={draft}
           onChange={setDraft}
           inputRef={inputRef}
+          label="向首页 Agent 提问"
           disabled={pending || (Boolean(conversationId) && !detail.data)}
           sending={sending}
           placeholder={

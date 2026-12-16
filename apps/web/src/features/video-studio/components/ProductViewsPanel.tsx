@@ -108,7 +108,8 @@ export function ProductViewsPanel({
       onInvalid={reason => message.error(reason)}
       onUploadFile={file =>
         void run(
-          () => upload.mutateAsync({ generationId: generation.id, form: buildViewUploadForm(file) }),
+          () =>
+            upload.mutateAsync({ generationId: generation.id, form: buildViewUploadForm(file) }),
           '已上传并选用，请重新确认设定图',
         )
       }

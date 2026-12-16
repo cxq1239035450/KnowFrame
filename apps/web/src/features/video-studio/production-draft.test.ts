@@ -1,10 +1,16 @@
 /**
  * @file 分镜草稿快照测试
- * @description 核验服务端基线、任务轮次、结构和枚举，恢复时只取可编辑内容，避免复用旧审核或付费重做标记。
+ * @description 核验服务端基线、任务轮次、结构和枚举，恢复时只取可编辑内容，避免复用旧审核或付费重做标记；草稿按最新已保存内容跟随与重置。
  */
 import { VIDEO_MAX_SHOTS, type VideoGeneration } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
-import { readProductionDraft, savedProductionDraft, type ProductionDraft } from './production-draft'
+import {
+  type DraftSync,
+  readProductionDraft,
+  savedProductionDraft,
+  syncProductionDraft,
+  type ProductionDraft,
+} from './production-draft'
 
 const generation = {
   title: '产品亮点',
@@ -156,4 +162,48 @@ it('智能分组草稿保留手动段首，服务端重新分组或草稿标记�
   expect(
     readProductionDraft(raw.replace('"startNewGroup":true', '"startNewGroup":"yes"'), initial),
   ).toBeUndefined()
+})
+
+describe('草稿与已保存内容同步', () => {
+  const edited: ProductionDraft = { ...saved, script: { ...saved.script, title: '本页修改' } }
+  const latest: ProductionDraft = { ...saved, script: { ...saved.script, title: '他处保存' } }
+  const state = (patch: Partial<DraftSync> = {}): DraftSync => ({
+    value: edited,
+    base: JSON.stringify(saved),
+    following: false,
+    resetting: false,
+    ...patch,
+  })
+
+  it('已保存内容未变且没有重置请求时不变', () => {
+    expect(syncProductionDraft(state(), saved)).toBeUndefined()
+  })
+
+  it('已保存内容变化时，未修改的草稿跟随，已修改的草稿保持', () => {
+    expect(syncProductionDraft(state({ value: saved }), latest)).toMatchObject({
+      value: latest,
+      replaced: true,
+    })
+    expect(syncProductionDraft(state(), latest)).toMatchObject({
+      value: edited,
+      base: JSON.stringify(latest),
+      replaced: false,
+    })
+  })
+
+  it('冲突后已取到最新内容再选择载入，重置为最新内容而不是旧版本', () => {
+    const fetched = syncProductionDraft(state(), latest)!
+    const loaded = syncProductionDraft({ ...fetched, resetting: true, following: true }, latest)
+    expect(loaded).toMatchObject({ value: latest, resetting: false, replaced: true })
+  })
+
+  it('重置时最新内容尚未取到，保持跟随，取到后改用最新内容', () => {
+    const reset = syncProductionDraft(state({ resetting: true, following: true }), saved)!
+    expect(reset).toMatchObject({ value: saved, following: true, replaced: true })
+    expect(syncProductionDraft(reset, latest)).toMatchObject({
+      value: latest,
+      following: false,
+      replaced: true,
+    })
+  })
 })

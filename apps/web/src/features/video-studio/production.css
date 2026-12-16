@@ -1,4 +1,4 @@
-/* 镜头制作的步骤、下一步提示、分组预览与生成确认清单。 */
+/* 镜头制作的步骤、下一步提示、分组预览、生成确认清单与草稿历史版本。 */
 .video-generation-editor {
   min-width: 0;
 }
@@ -46,6 +46,14 @@
 }
 .production-controls .ant-typography {
   font-size: 12px;
+}
+.video-production-checks {
+  margin: -4px 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #f0e2c4;
+  border-radius: 8px;
+  background: #fffbf3;
+  font-size: 13px;
 }
 .video-story-grid {
   display: grid;
@@ -265,4 +273,20 @@
   .video-segment-preview {
     padding: 8px;
   }
+}
+
+.draft-history-list {
+  flex: 0 1 300px;
+  min-width: 240px;
+  max-height: 480px;
+  overflow: auto;
+}
+.draft-history-list .is-selected {
+  background: #eff5ff;
+}
+.draft-history-detail {
+  flex: 1 1 360px;
+  min-width: 0;
+  max-height: 480px;
+  overflow: auto;
 }

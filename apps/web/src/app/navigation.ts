@@ -10,9 +10,11 @@ export const ENTERPRISE_PATH = '/enterprise'
 export const VIDEO_ANALYSIS_PATH = '/video-analysis'
 export const VIDEO_STUDIO_PATH = '/video-studio'
 export const VIDEO_PRODUCTION_PATH = '/video-production'
+export const VIDEO_CANVAS_PATH = '/video-canvas'
 export const VIDEO_EDITING_PATH = '/video-editing'
 export const VIDEO_PUBLISHING_PATH = '/video-publishing'
 export const ASSET_LIBRARY_PATH = '/asset-library'
+export const CHARACTER_LIBRARY_PATH = '/characters'
 export const KNOWLEDGE_PATH = '/knowledge'
 export const KNOWLEDGE_GRAPH_URL = `${KNOWLEDGE_PATH}?tab=graph`
 export const APPROVALS_PATH = '/knowledge-approvals'
@@ -52,12 +54,21 @@ export const PAGES: readonly PageDefinition[] = [
   { path: VIDEO_ANALYSIS_PATH, title: '视频分析' },
   { path: VIDEO_STUDIO_PATH, title: '脚本创作' },
   { path: VIDEO_PRODUCTION_PATH, title: '视频生成' },
+  { path: VIDEO_CANVAS_PATH, title: '生成工作台' },
   { path: VIDEO_EDITING_PATH, title: '视频剪辑' },
   { path: VIDEO_PUBLISHING_PATH, title: '成片与发布' },
   { path: ASSET_LIBRARY_PATH, title: '素材库' },
+  { path: CHARACTER_LIBRARY_PATH, title: '角色库' },
   { path: KNOWLEDGE_PATH, title: '知识库' },
   { path: APPROVALS_PATH, title: '入库审批' },
 ]
+
+/** 全屏工作台：进入时隐藏侧栏、顶部栏与页签，页面自带退出入口 */
+const IMMERSIVE_PATHS: readonly string[] = [VIDEO_CANVAS_PATH]
+
+export function isImmersivePage(path: string | undefined): boolean {
+  return path !== undefined && IMMERSIVE_PATHS.includes(path)
+}
 
 /** 去掉结尾的斜杠后精确匹配页面；未知路径返回 undefined */
 export function findPage(pathname: string): PageDefinition | undefined {
@@ -115,9 +126,11 @@ export const NAV_TREE: readonly NavNode[] = [
       { key: VIDEO_ANALYSIS_PATH, label: '视频分析' },
       { key: VIDEO_STUDIO_PATH, label: '脚本创作' },
       { key: VIDEO_PRODUCTION_PATH, label: '视频生成' },
+      { key: VIDEO_CANVAS_PATH, label: '生成工作台' },
       { key: VIDEO_EDITING_PATH, label: '视频剪辑' },
       { key: VIDEO_PUBLISHING_PATH, label: '成片与发布' },
       { key: ASSET_LIBRARY_PATH, label: '素材库' },
+      { key: CHARACTER_LIBRARY_PATH, label: '角色库' },
     ],
   },
   {

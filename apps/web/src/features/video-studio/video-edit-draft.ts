@@ -82,6 +82,7 @@ function sameFinish(a: VideoEdit['finish'], b: VideoEdit['finish']): boolean {
   return (
     Boolean(a?.titleCard) === Boolean(b?.titleCard) &&
     Boolean(a?.music) === Boolean(b?.music) &&
+    (a?.musicAssetId ?? '') === (b?.musicAssetId ?? '') &&
     Boolean(a?.narration) === Boolean(b?.narration)
   )
 }

@@ -1,8 +1,8 @@
 /**
  * @file 素材需求编辑行
- * @description 编辑一项待确认或失败的素材需求：勾选是否生成（仅已保存的项）、目标镜头（需实拍镜头不可选）、名称、用途与生图提示词，显示来源与上次失败原因，可从清单中移除。只负责展示与回传修改。
+ * @description 编辑一项待确认或失败的素材需求：勾选是否生成（仅已保存的项）、目标镜头（需实拍镜头不可选）、名称、用途与生图提示词，显示来源与上次失败原因，已保存的失败项可直接单张「重新生成」，也可从清单中移除。
  */
-import { DeleteOutlined } from '@ant-design/icons'
+import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
 import {
   VIDEO_MAX_MATERIAL_PROMPT,
   VIDEO_MAX_MATERIAL_PURPOSE,
@@ -11,7 +11,7 @@ import {
   VideoMaterialNeedOrigin,
   VideoMaterialNeedStatus,
 } from '@knowframe/shared'
-import { Button, Checkbox, Flex, Input, Select, Tag, Typography } from 'antd'
+import { Button, Checkbox, Flex, Input, Select, Tag, Tooltip, Typography } from 'antd'
 import type { MaterialNeedRow, MaterialShotOption } from '../material-needs'
 
 interface MaterialNeedRowFieldsProps {
@@ -20,8 +20,11 @@ interface MaterialNeedRowFieldsProps {
   options: MaterialShotOption[]
   checked: boolean
   disabled: boolean
+  retrying?: boolean
+  retryReason?: string
   onChange: (patch: Partial<MaterialNeedRow>) => void
   onCheck: (checked: boolean) => void
+  onRetry?: () => void
   onRemove: () => void
 }
 
@@ -37,8 +40,11 @@ export function MaterialNeedRowFields({
   options,
   checked,
   disabled,
+  retrying,
+  retryReason,
   onChange,
   onCheck,
+  onRetry,
   onRemove,
 }: MaterialNeedRowFieldsProps): React.JSX.Element {
   const failed = need?.status === VideoMaterialNeedStatus.FAILED
@@ -62,7 +68,21 @@ export function MaterialNeedRowFields({
         <Tag style={{ marginInlineEnd: 0 }}>
           {need?.origin === VideoMaterialNeedOrigin.AGENT ? 'Agent 建议' : '手动'}
         </Tag>
-        {failed && <Tag color="error">失败</Tag>}
+        {failed && <Tag color="error" style={{ marginInlineEnd: 0 }}>失败</Tag>}
+        {failed && row.id && onRetry && (
+          <Tooltip title={retryReason ?? '重新生成这张图片'}>
+            <Button
+              size="small"
+              type="text"
+              danger
+              icon={<ReloadOutlined />}
+              loading={retrying}
+              disabled={disabled || Boolean(retryReason)}
+              aria-label={`重新生成 ${row.name || need?.name || '该素材'}`}
+              onClick={onRetry}
+            />
+          </Tooltip>
+        )}
         {!row.id && <Tag color="warning">未保存</Tag>}
         <Button
           size="small"

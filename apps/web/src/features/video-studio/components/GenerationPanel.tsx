@@ -1,8 +1,7 @@
 /**
  * @file 脚本与提示词面板
- * @description 脚本创作页的当前成果：任务状态、只读脚本与修改操作、审核建议、创作依据和发布文案。同一时间只显示一条最重要的提示；下一步按钮由页头统一提供，镜头生成、剪辑与发布由各自页面负责。
+ * @description 展示脚本、任务进度、失败重试和创作依据。发布文案只在独立脚本页面展示，分镜审核和镜头生成由生产页负责。
  */
-import { BotReviewStatus } from '@knowframe/shared'
 import { Button, Card, Flex, Result, Skeleton, Tabs } from 'antd'
 import { HelpTip } from '@/components/HelpTip'
 import { NoticeAlert } from '@/components/NoticeAlert'
@@ -14,6 +13,7 @@ import {
   getProgressText,
   hasGeneratedScript,
 } from '../generation-status'
+import { useCanvasSurface } from '../canvas/canvas-surface'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import { scriptNextHint } from '../task-route'
 import { GenerationStatusTag } from './GenerationStatusTag'
@@ -23,6 +23,7 @@ import { ScriptKnowledgePanel } from './ScriptKnowledgePanel'
 import { ScriptPreview } from './ScriptPreview'
 
 export function GenerationPanel({ generationId }: { generationId: string }): React.JSX.Element {
+  const canvas = useCanvasSurface()
   const { data: generation, isLoading, error, refetch } = useVideoGeneration(generationId)
   const { data: meta } = useVideoStudioMeta()
   const waited = useElapsedSeconds(generation?.updatedAt, Boolean(generation?.running))
@@ -58,14 +59,6 @@ export function GenerationPanel({ generationId }: { generationId: string }): Rea
   const actions = getGenerationActions(generation)
   const progress = getProgressText(generation, meta, waited)
   const failure = getFailureText(generation)
-  const { scriptReview } = generation
-  const reviewLabel = scriptReview.running
-    ? '正在审核'
-    : scriptReview.status === BotReviewStatus.FAILED
-      ? '审核失败'
-      : scriptReview.scorecard?.issues.length
-        ? '审核建议 (' + scriptReview.scorecard.issues.length + ')'
-        : '脚本审核'
   const fullScript = hasGeneratedScript(generation)
 
   return header(
@@ -91,20 +84,19 @@ export function GenerationPanel({ generationId }: { generationId: string }): Rea
               children: <ScriptPreview generation={generation} />,
             },
             {
-              key: 'review',
-              label: reviewLabel,
-              children: <ScriptActions generation={generation} />,
-            },
-            {
               key: 'basis',
               label: '创作依据',
               children: <ScriptKnowledgePanel generation={generation} />,
             },
-            {
-              key: 'copy',
-              label: '发布文案',
-              children: <PublishCopyCard generation={generation} />,
-            },
+            ...(canvas
+              ? []
+              : [
+                  {
+                    key: 'copy',
+                    label: '发布文案',
+                    children: <PublishCopyCard generation={generation} />,
+                  },
+                ]),
           ]}
         />
       )}

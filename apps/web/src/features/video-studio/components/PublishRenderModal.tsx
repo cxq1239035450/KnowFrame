@@ -159,8 +159,8 @@ export function PublishRenderModal({
   const isMock = meta?.publisherEngine.id === 'mock'
   const copyModifiedAfterRender = Boolean(
     target?.renderCreatedAt &&
-      generation.data?.updatedAt &&
-      Date.parse(generation.data.updatedAt) - Date.parse(target.renderCreatedAt) > 5_000,
+    generation.data?.updatedAt &&
+    Date.parse(generation.data.updatedAt) - Date.parse(target.renderCreatedAt) > 5_000,
   )
 
   return (

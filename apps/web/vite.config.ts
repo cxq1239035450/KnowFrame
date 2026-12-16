@@ -4,9 +4,10 @@
  */
 import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
+import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
@@ -50,7 +51,9 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:3100',
+        target:
+          loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_API_PROXY_TARGET')
+            .VITE_API_PROXY_TARGET || 'http://127.0.0.1:3100',
         changeOrigin: true,
         // 服务端需要区分本机开发者和通过开发代理访问的局域网用户。
         xfwd: true,
@@ -62,4 +65,4 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     testTimeout: 15000,
   },
-})
+}))

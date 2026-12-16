@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   findPage,
   findShortcuts,
+  isImmersivePage,
   KNOWLEDGE_GRAPH_URL,
   legacyRedirect,
   NAV_GROUP_KEYS,
@@ -42,6 +43,7 @@ describe('navigation', () => {
     expect(findPage('/video-publishing')?.title).toBe('成片与发布')
     expect(findPage('/video-editing')?.title).toBe('视频剪辑')
     expect(findPage('/asset-library')?.title).toBe('素材库')
+    expect(findPage('/characters')?.title).toBe('角色库')
     expect(findPage('/knowledge/abc')).toBeUndefined()
     expect(findPage('/nope')).toBeUndefined()
   })
@@ -111,16 +113,24 @@ describe('navigation', () => {
     expect(navTarget('/knowledge', undefined)).toBe('/knowledge')
   })
 
-  it('内容创作按四步顺序排列，成片与发布紧跟视频剪辑', () => {
+  it('内容创作按四步顺序排列，生成工作台紧跟视频生成，素材库与角色库放在最后', () => {
     const create = NAV_TREE.find(node => node.key === 'group:create')
     expect(create?.children?.map(node => node.label)).toEqual([
       '视频分析',
       '脚本创作',
       '视频生成',
+      '生成工作台',
       '视频剪辑',
       '成片与发布',
       '素材库',
+      '角色库',
     ])
+  })
+
+  it('只有生成工作台以全屏方式打开', () => {
+    expect(isImmersivePage('/video-canvas')).toBe(true)
+    expect(isImmersivePage('/video-production')).toBe(false)
+    expect(isImmersivePage(undefined)).toBe(false)
   })
 
   it('工作室旧的成片与发布地址改写到成片与发布页，保留其他参数', () => {

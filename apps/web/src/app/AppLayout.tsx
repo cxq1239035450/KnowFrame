@@ -1,11 +1,12 @@
 /**
  * @file 应用布局
- * @description 桌面侧栏保留收起状态，窄屏切换为抽屉导航。顶部栏下方缓存已打开页面。
+ * @description 桌面侧栏保留收起状态，窄屏切换为抽屉导航。顶部栏下方缓存已打开页面；全屏工作台页面隐藏侧栏与顶部栏（仍保持挂载，退出后页签与状态不丢失）。
  */
 import { Layout, Drawer } from 'antd'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { AppHeader } from './AppHeader'
 import { AppSider } from './AppSider'
+import { isImmersivePage } from './navigation'
 import { PageCache } from './PageCache'
 import { usePageTabs } from './usePageTabs'
 
@@ -30,6 +31,7 @@ export function AppLayout(): React.JSX.Element {
   const narrow = useSyncExternalStore(subscribeScreen, () => narrowScreen.matches)
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  const immersive = isImmersivePage(tabs.activePath)
 
   useEffect(() => {
     try {
@@ -40,12 +42,12 @@ export function AppLayout(): React.JSX.Element {
   }, [collapsed])
 
   return (
-    <Layout className="app-layout">
+    <Layout className={immersive ? 'app-layout app-layout--immersive' : 'app-layout'}>
       {narrow ? (
         <Drawer
           placement="left"
           size={216}
-          open={open}
+          open={open && !immersive}
           closable={false}
           aria-label="主导航"
           onClose={() => setOpen(false)}

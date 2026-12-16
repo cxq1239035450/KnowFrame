@@ -1,6 +1,6 @@
 /**
- * @file 视频脚本与生成前审核面板
- * @description 展示初审和生成前审核：结论、分数、审核中的已用时与可能卡住的提示，保留定向优化前的建议并提示用户按当前内容重新审核。生成前审核传入建议处理状态与素材需求转换，供“审核与优化”环节逐条处理。
+ * @file 生成前审核面板
+ * @description 供“审核与优化”环节展示生成前审核：结论、分数、审核中的已用时与可能卡住的提示，保留定向优化前的建议并提示用户按当前内容重新审核；传入建议处理状态与素材需求转换，供逐条处理建议。重新审核按钮由页面操作栏提供。
  */
 import {
   BotReviewStatus,
@@ -8,7 +8,7 @@ import {
   type VideoGeneration,
   VideoRevisionTarget,
 } from '@knowframe/shared'
-import { Alert, Button, Flex, Tag, Typography } from 'antd'
+import { Alert, Flex, Tag, Typography } from 'antd'
 import { VERDICT_META } from '@/components/scorecard'
 import { ReviewRunningStatus } from './ReviewRunningStatus'
 import { ReviewSuggestionList, type ReviewSuggestionListProps } from './ReviewSuggestionList'
@@ -16,11 +16,8 @@ import { ReviewSuggestionList, type ReviewSuggestionListProps } from './ReviewSu
 interface ScriptReviewPanelProps {
   generation: VideoGeneration
   disabled: boolean
-  onReview: () => void
   reviewing: boolean
-  production?: boolean
-  current?: boolean
-  reviewDisabledReason?: string
+  current: boolean
   revisionDisabledReason?: string
   tracking?: ReviewSuggestionListProps['tracking']
   onConvert?: ReviewSuggestionListProps['onConvert']
@@ -48,11 +45,8 @@ export function ScriptReviewPanel(props: ScriptReviewPanelProps): React.JSX.Elem
 function ReviewContent({
   generation,
   disabled,
-  onReview,
   reviewing,
-  production,
   current,
-  reviewDisabledReason,
   revisionDisabledReason,
   tracking,
   onConvert,
@@ -61,44 +55,22 @@ function ReviewContent({
   const { status, running, scorecard, error, updatedAt } = generation.scriptReview
   const busy = reviewing || running
   const review = status === BotReviewStatus.COMPLETED && !busy ? scorecard : null
-  const stale = Boolean(generation.revisedTarget) || (production && !current)
-  const reviewed = !stale && (production ? current : generation.productionReviewCurrent)
+  const stale = Boolean(generation.revisedTarget) || !current
 
   return (
-    <Flex
-      id={production ? 'production-review' : undefined}
-      vertical
-      gap={10}
-      style={{ overflowWrap: 'anywhere' }}
-    >
-      <Flex align="center" justify="space-between" wrap gap={8}>
-        <Flex align="center" gap={8}>
-          <Typography.Text strong>
-            {production || reviewed ? '生成前审核' : '脚本初审'}
-          </Typography.Text>
-          {review && !stale && (
-            <Tag color={VERDICT_META[review.verdict].color}>
-              {VERDICT_META[review.verdict].label}
-            </Tag>
-          )}
-          {review && production && (
-            <Typography.Text type="secondary">{review.score} 分</Typography.Text>
-          )}
-        </Flex>
-        {!busy && !production && !reviewed && (
-          <Button
-            disabled={disabled || Boolean(reviewDisabledReason)}
-            onClick={onReview}
-            type={stale ? 'primary' : 'default'}
-          >
-            {review ? '重新初审脚本' : '提交脚本初审'}
-          </Button>
+    <Flex id="production-review" vertical gap={10} style={{ overflowWrap: 'anywhere' }}>
+      <Flex align="center" gap={8}>
+        <Typography.Text strong>生成前审核</Typography.Text>
+        {review && !stale && (
+          <Tag color={VERDICT_META[review.verdict].color}>{VERDICT_META[review.verdict].label}</Tag>
         )}
+        {review && <Typography.Text type="secondary">{review.score} 分</Typography.Text>}
       </Flex>
       {busy ? (
         <ReviewRunningStatus
           since={generation.scriptReviewStartedAt ?? updatedAt}
           running={running}
+          queued={status === BotReviewStatus.PENDING && running}
         />
       ) : (
         <>
@@ -112,8 +84,7 @@ function ReviewContent({
           ) : generation.revisedTarget ? (
             <Typography.Text type="secondary">
               {generation.revisedTarget === VideoRevisionTarget.CAMERA ? '运镜' : '剧本'}已优化。
-              可继续处理上次审核的其他建议，完成后请
-              {production ? '点击“重新审核”' : '在生成视频页重新审核'}。
+              可继续处理上次审核的其他建议，完成后请点击“重新审核”。
             </Typography.Text>
           ) : stale ? (
             <Typography.Text type="secondary">
@@ -122,9 +93,6 @@ function ReviewContent({
           ) : !review ? (
             <Typography.Text type="secondary">暂无审核结果，可重新提交审核。</Typography.Text>
           ) : null}
-          {reviewDisabledReason && (
-            <Typography.Text type="secondary">{reviewDisabledReason}</Typography.Text>
-          )}
           {review && (
             <>
               {review.summary && (

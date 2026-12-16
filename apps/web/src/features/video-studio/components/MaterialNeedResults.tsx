@@ -24,6 +24,8 @@ interface MaterialNeedResultsProps {
   shotCount: number
   /** 任务执行中：不能切换素材版本 */
   locked: boolean
+  /** 生成前审核仍有效：继续优化前提醒会使审核失效 */
+  reviewCurrent?: boolean
 }
 
 const THUMB_STYLE: React.CSSProperties = {
@@ -40,6 +42,7 @@ export function MaterialNeedResults({
   references,
   shotCount,
   locked,
+  reviewCurrent,
 }: MaterialNeedResultsProps): React.JSX.Element | null {
   const { message } = App.useApp()
   const remove = useDeleteMaterialNeed()
@@ -121,7 +124,12 @@ export function MaterialNeedResults({
                 </Flex>
               )}
               {completed && (
-                <MaterialNeedVersions generationId={set.generationId} need={item} locked={locked} />
+                <MaterialNeedVersions
+                  generationId={set.generationId}
+                  need={item}
+                  locked={locked}
+                  reviewCurrent={reviewCurrent}
+                />
               )}
             </Flex>
           </Flex>

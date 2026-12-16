@@ -1,6 +1,6 @@
 /**
  * @file 首页派发任务快捷模板
- * @description 首页对话可以派发的任务模板（情报采集、视频创作、知识入库三组），每条对应 Agent 的一个写操作工具并标明风险分级（与 shared 的 ASSISTANT_TOOL_TIERS 一致）：L1 在用户发出指令后直接执行，L2（如发起采集、渲染、发布、审批）只生成待确认单；欢迎页按常用模板和业务分组切换。模板中的【…】是待填写的参数，提供在模板中按顺序查找参数位置、判断是否还有待填参数的纯函数。
+ * @description 首页对话可以派发的任务模板（情报采集、视频创作、知识入库三组），每条对应 Agent 的一个写操作工具并标明风险分级（与 shared 的 ASSISTANT_TOOL_TIERS 一致）：L1 在用户发出指令后直接执行，L2（如发起采集、渲染、发布、审批）只生成待确认单；欢迎页按常用模板和业务分组切换。模板中的【…】是待填写的参数（查找与判断见 components/assistant/chat-placeholder）。
  */
 import { AssistantToolTier } from '@knowframe/shared'
 
@@ -122,21 +122,4 @@ export const FEATURED_SHORTCUT_KEYS: readonly string[] = [
 
 export function featuredShortcuts(): TaskShortcut[] {
   return FEATURED_SHORTCUT_KEYS.flatMap(key => TASK_SHORTCUTS.filter(item => item.key === key))
-}
-
-export interface TextRange {
-  start: number
-  end: number
-}
-
-/** 从 from 开始找下一个【…】参数，没有时返回 undefined */
-export function nextPlaceholderRange(text: string, from = 0): TextRange | undefined {
-  const start = text.indexOf('【', from)
-  if (start < 0) return undefined
-  const close = text.indexOf('】', start + 1)
-  return close < 0 ? undefined : { start, end: close + 1 }
-}
-
-export function hasPlaceholder(text: string): boolean {
-  return nextPlaceholderRange(text) !== undefined
 }
