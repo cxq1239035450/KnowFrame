@@ -53,6 +53,8 @@ export function toAssistantConversationView(
   return {
     id: entity.id,
     title: entity.title,
+    scope: entity.scopeKind,
+    scopeId: entity.scopeId,
     lastMessageAt: entity.lastMessageAt.toISOString(),
     createdAt: entity.createdAt.toISOString(),
   }

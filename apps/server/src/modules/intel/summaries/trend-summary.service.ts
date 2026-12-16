@@ -103,7 +103,7 @@ export class TrendSummaryService {
     )
     if (videos.length === 0) throw new UnrecoverableError('采集批次没有可总结的爆款内容')
     const topic = current.topicId
-      ? await this.topicRepository.findOne({ where: { id: current.topicId } })
+      ? await this.topicRepository.findOne({ where: { id: current.topicId }, withDeleted: true })
       : null
     const urls = videos.map(video => video.url)
 
@@ -201,6 +201,7 @@ export class TrendSummaryService {
       ? await this.topicRepository.findOne({
           where: { id: collection.topicId },
           select: { id: true, name: true },
+          withDeleted: true,
         })
       : null
     const profileId = await this.enterpriseProfiles.resolveKnowledgeOwner(collection.profileId)

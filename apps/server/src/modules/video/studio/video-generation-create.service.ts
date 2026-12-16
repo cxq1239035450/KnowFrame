@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务创建服务
- * @description 校验企业画像与行业引用，解析创作模板与外贸选项，识别并保存参考图片，写入生成任务后交给流水线推进到脚本步骤。只返回新任务 id，详情由调用方查询。
+ * @description 校验企业画像、行业引用与选用的角色卡（经素材库服务校验存在且未归档，保存名称快照），解析创作模板、外贸选项与镜头生成设置（生成方式、引导方式、模型），识别并保存产品原图；写入生成任务后，先把可选的首帧图经参考图服务存为任务首帧（首帧起拍模式必须提供），再交给流水线推进到脚本步骤，保证写脚本时已能看到首帧。只返回新任务 id，详情由调用方查询。
  */
 import { randomUUID } from 'crypto'
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common'
@@ -16,13 +16,16 @@ import {
   VideoClipGuideMode,
   VideoClipSplitMode,
   VideoGenerationStatus,
+  VideoReferenceRole,
   type VideoTradeOptions,
 } from '@knowframe/shared'
 import { assertWorkspaceReference, workspaceProfileId } from '@common/workspace/workspace-owner'
 import { BusinessException } from '@exceptions/business.exception'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
+import { AssetLibraryService } from '@modules/asset/asset-library.service'
 import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
+import { ReferenceImageService } from '../references/reference-image.service'
 import { sniffImage } from './media.util'
 import { STUDIO_STEP } from './video-studio.jobs'
 import { VideoStudioPipelineService } from './video-studio-pipeline.service'
@@ -35,6 +38,17 @@ export interface UploadedImage {
 
 const validationFailed = (message: string): BusinessException =>
   new BusinessException(ErrorCode.VALIDATION_FAILED, message, HttpStatus.BAD_REQUEST)
+
+function assertImage(
+  file: UploadedImage,
+  label: string,
+): NonNullable<ReturnType<typeof sniffImage>> {
+  if (file.size > VIDEO_MAX_IMAGE_BYTES || file.buffer.length > VIDEO_MAX_IMAGE_BYTES)
+    throw validationFailed(`${label}不能超过 ${VIDEO_MAX_IMAGE_BYTES / 1024 / 1024} MB`)
+  const sniffed = sniffImage(file.buffer)
+  if (!sniffed) throw validationFailed(`${label}只支持 PNG、JPEG、WebP`)
+  return sniffed
+}
 
 /** 选了外贸预设时按预设默认值补全外贸选项；自由创作返回 null */
 function toTradeOptions(input: CreateVideoGenerationRequest): VideoTradeOptions | null {
@@ -62,16 +76,30 @@ export class VideoGenerationCreateService {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly enterpriseProfiles: EnterpriseProfileQueryService,
     private readonly pipeline: VideoStudioPipelineService,
+    private readonly assets: AssetLibraryService,
+    private readonly referenceImages: ReferenceImageService,
   ) {}
 
-  async create(input: CreateVideoGenerationRequest, image?: UploadedImage): Promise<string> {
+  async create(
+    input: CreateVideoGenerationRequest,
+    image?: UploadedImage,
+    firstFrame?: UploadedImage,
+  ): Promise<string> {
     const inputText = input.inputText || null
-    if (!inputText && !image) throw validationFailed('文案和参考图片至少提供一项')
+    if (!inputText && !image) throw validationFailed('文案和产品原图至少提供一项')
+    const clipGuideMode = input.clipGuideMode ?? VideoClipGuideMode.REFERENCE
+    if (clipGuideMode === VideoClipGuideMode.FIRST_FRAME && !firstFrame)
+      throw validationFailed('首帧起拍模式需要上传首帧图')
+    // 任务入库后再存首帧，提前校验避免留下没有首帧的首帧起拍任务
+    if (firstFrame) assertImage(firstFrame, '首帧图')
     // 先校验画像再存图片，避免画像无效时留下无主的参考图片
     const enterpriseProfileId = workspaceProfileId(input.enterpriseProfileId)
     if (input.enterpriseProfileId)
       await this.enterpriseProfiles.resolveContentForPrompt(enterpriseProfileId)
     await assertWorkspaceReference(this.generationRepository.manager, 'topic', input.topicId)
+    const characters = input.characterIds?.length
+      ? await this.assets.pickCharacters(input.characterIds)
+      : null
     const contentTemplate = resolveVideoContentTemplate(input)
     const tradeOptions = toTradeOptions(input)
     // 不需要三视图的模板创建时即视为已跳过，沿用跳过分支：不自动生成设定图、渲染不拦截，用户仍可取消跳过补一张
@@ -83,11 +111,7 @@ export class VideoGenerationCreateService {
     let imageKey: string | null = null
     let imageContentType: string | null = null
     if (image) {
-      if (image.size > VIDEO_MAX_IMAGE_BYTES || image.buffer.length > VIDEO_MAX_IMAGE_BYTES) {
-        throw validationFailed(`参考图片不能超过 ${VIDEO_MAX_IMAGE_BYTES / 1024 / 1024} MB`)
-      }
-      const sniffed = sniffImage(image.buffer)
-      if (!sniffed) throw validationFailed('参考图片只支持 PNG、JPEG、WebP')
+      const sniffed = assertImage(image, '产品原图')
       imageKey = `video-studio/generations/${id}/input.${sniffed.extension}`
       imageContentType = sniffed.contentType
       await this.storage.put({
@@ -116,6 +140,7 @@ export class VideoGenerationCreateService {
       enterpriseProfileId,
       contentTemplate,
       tradeOptions,
+      characters,
       title: null,
       imageDescription: null,
       script: null,
@@ -129,7 +154,6 @@ export class VideoGenerationCreateService {
       renderEngine: null,
       renderId: null,
       attempt: 0,
-      autoRevisionCount: 0,
       productViewIds: skippedViews ?? {},
       productViewsConfirmedIds: skippedViews,
       productViewsConfirmedAt: skippedViews ? new Date() : null,
@@ -138,9 +162,10 @@ export class VideoGenerationCreateService {
       captionsEnabled: input.captionsEnabled,
       regenerateClipIds: [],
       clipResolution: null,
-      clipModel: null,
-      clipSplitMode: VideoClipSplitMode.SMART,
-      clipGuideMode: VideoClipGuideMode.REFERENCE,
+      clipModel: input.clipModel ?? null,
+      clipSplitMode: input.clipSplitMode ?? VideoClipSplitMode.SMART,
+      clipGuideMode,
+      scriptSettings: null,
       citations: [],
       personaCitation: null,
       trendCitation: null,
@@ -160,7 +185,13 @@ export class VideoGenerationCreateService {
       enterpriseProfileId,
       contentTemplate,
       presetId: tradeOptions?.presetId ?? null,
+      characters: characters?.length ?? 0,
+      clipSplitMode: generation.clipSplitMode,
+      clipGuideMode,
+      hasFirstFrame: Boolean(firstFrame),
     })
+    if (firstFrame)
+      await this.referenceImages.upload(id, VideoReferenceRole.FIRST_FRAME, firstFrame)
     await this.pipeline.submit(generation, STUDIO_STEP.SCRIPT, {})
     return id
   }

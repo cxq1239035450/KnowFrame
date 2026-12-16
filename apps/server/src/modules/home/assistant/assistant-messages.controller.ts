@@ -1,6 +1,6 @@
 /**
  * @file 首页助手消息控制器
- * @description 重新回答会话中最后一条失败或中断的回答，记录用户在对话中确认执行旧版建议操作后的状态与摘要，以及确认或取消 L2 待确认单。只做参数接收与结果返回。
+ * @description 重新回答会话中最后一条失败或中断的回答，记录用户在对话中确认执行旧版建议操作后的状态与摘要，确认或取消 L2 待确认单，以及记录草稿修改提案的处理结果。只做参数接收与结果返回。
  */
 import { Body, Controller, HttpCode, HttpStatus, Param, Patch, Post } from '@nestjs/common'
 import { ApiAcceptedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
@@ -12,6 +12,7 @@ import {
   AssistantToolCallParamDto,
   ConfirmAssistantToolCallRequestDto,
   RecordAssistantActionExecutionRequestDto,
+  RecordAssistantProposalRequestDto,
 } from '../dto/home.dto'
 import { AssistantService } from './assistant.service'
 
@@ -54,5 +55,18 @@ export class AssistantMessagesController {
     @Body() body: ConfirmAssistantToolCallRequestDto,
   ): Promise<AssistantConversationDetail> {
     return this.assistantService.confirmToolCall(params.id, params.toolCallId, body)
+  }
+
+  @ApiOperation({
+    summary:
+      '记录用户对创作助手草稿修改提案的处理结果（全部或部分应用、放弃）；草稿需先通过视频草稿保存接口写入，这里只记录应用了哪些修改项与保存后的草稿版本。已处理或已被新提案取代的提案返回 409',
+  })
+  @ApiOkResponse({ type: AssistantConversationDetailDto })
+  @Patch(':id/tool-calls/:toolCallId/proposal')
+  recordProposal(
+    @Param() params: AssistantToolCallParamDto,
+    @Body() body: RecordAssistantProposalRequestDto,
+  ): Promise<AssistantConversationDetail> {
+    return this.assistantService.recordProposal(params.id, params.toolCallId, body)
   }
 }

@@ -1,6 +1,6 @@
 /**
  * @file 素材拓展队列任务测试
- * @description 用 mock Agent、mock 存储与内存仓储验证素材需求分析任务（过期跳过、只为非需实拍镜头保留建议、替换未生成的 Agent 建议项、失败记录原因）与素材图生成任务（生成后作为 AI 生成的参考图加入并绑定到目标镜头、记录已采用的 v1 版本、重复执行不重复加图、附带已确认的设定图与产品照片、目标镜头全为需实拍时不调用 Agent 直接失败、Agent 失败标记失败并抛出、脚本已更新时不绑定只写说明），以及处理器按任务名分派首次生成与继续优化、拒绝未知任务。
+ * @description 用 mock Agent、mock 存储与内存仓储验证素材需求分析任务（过期跳过、只为非需实拍镜头保留建议、替换未生成的 Agent 建议项、失败记录原因）与素材图生成任务（生成后作为 AI 生成的参考图加入并绑定到目标镜头、记录已采用的 v1 版本、重复执行不重复加图、附带已确认的设定图与产品照片、目标镜头全为需实拍时不调用 Agent 直接失败、首帧起拍的第 1 段不绑定并写说明、Agent 失败标记失败并抛出、脚本已更新时不绑定只写说明），以及处理器按任务名分派首次生成与继续优化、拒绝未知任务。
  */
 import { Logger } from '@nestjs/common'
 import { UnrecoverableError, type Job } from 'bullmq'
@@ -32,7 +32,13 @@ import {
 } from '../materials/material-proposal-job.service'
 import { ReferenceImageService } from '../references/reference-image.service'
 import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
-import { FakeQueue, fakeConfig, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
+import {
+  createDraftHistory,
+  FakeQueue,
+  fakeConfig,
+  InMemoryRepository,
+  PNG_BYTES,
+} from './video-studio.fakes'
 
 const shot = (visual: string): VideoShot => ({ startSec: 0, endSec: 3, visual, caption: '' })
 
@@ -206,6 +212,7 @@ describe('素材拓展队列任务', () => {
         storage,
         referenceImages,
         fakeConfig({ MATERIAL_IMAGE_TIMEOUT_MS: 9_000 }),
+        createDraftHistory(generations),
       )
     })
 
@@ -267,12 +274,14 @@ describe('素材拓展队列任务', () => {
       expect(shots[0]?.visual).toBe('城市街头（画面参考：夜景）')
       expect(shots[1]?.resources).toBeUndefined()
       expect(shots[2]?.resources?.[0]?.imageId).toBe(imageId)
+      expect(generations.rows.get(generation.id)?.draftRevision).toBe(1)
 
       needs.rows.get(need.id)!.status = VideoMaterialNeedStatus.GENERATING
       await jobs.run(data(need), 'job-1')
       expect([...images.rows.values()]).toHaveLength(1)
       expect(versions.rows.size).toBe(1)
       expect(generations.rows.get(generation.id)?.shots[0]?.resources).toHaveLength(1)
+      expect(generations.rows.get(generation.id)?.draftRevision).toBe(1)
     })
 
     it('目标镜头全部改为需实拍时不调用 Agent，直接标记失败', async () => {
@@ -301,6 +310,17 @@ describe('素材拓展队列任务', () => {
       })
     })
 
+    it('首帧起拍的第 1 段不绑定生成的参考图，写入说明', async () => {
+      Object.assign(generation, { clipSplitMode: 'per_shot', clipGuideMode: 'first_frame' })
+      const need = seedNeed({ shotIndexes: [0, 2] })
+      await jobs.run(data(need), 'j')
+      const shots = generations.rows.get(generation.id)?.shots ?? []
+      expect(shots[0]?.resources).toBeUndefined()
+      expect(shots[2]?.resources?.[0]?.imageId).toBe(materialImageId(need.id, 1))
+      expect(needs.rows.get(need.id)?.note).toBe(
+        '未绑定：镜头 1属于首帧起拍的第 1 段，不使用参考图',
+      )
+    })
     it('生成期间任务开始执行时只加入参考图，不绑定分镜并写入说明', async () => {
       const need = seedNeed()
       jest.spyOn(agent, 'generateMaterialImage').mockImplementationOnce(async () => {

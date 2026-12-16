@@ -40,6 +40,8 @@ export function toAsset(entity: AssetEntity): Asset {
     bytes: entity.bytes,
     width: entity.width,
     height: entity.height,
+    durationSec: entity.durationSec,
+    licenseNote: entity.licenseNote,
     usageCount: entity.usageCount,
     lastUsedAt: entity.lastUsedAt?.toISOString() ?? null,
     mediaUrl: assetMediaUrl(entity.id),

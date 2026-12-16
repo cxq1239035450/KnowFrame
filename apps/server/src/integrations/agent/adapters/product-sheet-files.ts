@@ -1,6 +1,6 @@
 /**
- * @file 产品三视图输出文件读取
- * @description 仅回收当前任务及其 agy 会话生成的图片。原始参考图、其他会话和跨目录链接都不能当作成图。短暂等待文件落盘不会再次提交生图。
+ * @file 生图任务输出文件读取
+ * @description 产品三视图、角色设定图与素材图共用：仅回收当前任务及其 agy 会话生成的图片。写入工作目录的参考图（product、previous-sheet、base-image、reference-N）、其他会话和跨目录链接都不能当作成图。短暂等待文件落盘不会再次提交生图。
  */
 import { lstat, readdir, readFile, realpath, stat } from 'fs/promises'
 import { homedir } from 'os'
@@ -19,7 +19,9 @@ function isOutputPath(root: string, path: string): boolean {
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
   const parts = rel.toLowerCase().split(/[\\/]/)
   if (parts.some(part => part.startsWith('.') || part === 'scratch')) return false
-  return !/^(product|previous-sheet|base-image)\.(png|jpe?g|webp)$/.test(parts.at(-1) ?? '')
+  return !/^(product|previous-sheet|base-image|reference-\d+)\.(png|jpe?g|webp)$/.test(
+    parts.at(-1) ?? '',
+  )
 }
 
 /** 会话根和 artifacts 目录均不能是指向其他任务的链接或 Windows 目录联接。 */

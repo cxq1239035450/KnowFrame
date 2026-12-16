@@ -7,7 +7,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import { API_PREFIX } from './app.constants'
 
 const STORYBOARD_PATH = new RegExp(
-  `^/${API_PREFIX}/video-generations/[^/]+/(production-reviews|clip-preview|clip-runs|compositions|render)/?$`,
+  `^/${API_PREFIX}/video-generations/[^/]+/(production-reviews|production-checks|clip-preview|clip-runs|compositions|render)/?$`,
   'i',
 )
 

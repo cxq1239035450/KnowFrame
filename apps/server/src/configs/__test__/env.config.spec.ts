@@ -1,6 +1,6 @@
 /**
  * @file 环境变量校验测试
- * @description 验证必填项缺失报错、空字符串视为未配置、启用 Firecrawl、Wiki.js 时必须配置服务地址与密钥，启用 OpenAI 兼容大模型时必须配置地址与对话模型、首页助手驱动的默认值，热门视频、用户画像与每日定时采集的默认值和时区校验，产品三视图超时与生图引擎的默认值和校验，ComfyUI 镜头生成的地址与存储约束（不再要求旧渲染器），以及生产环境或 API/worker 分进程时禁止 mock 存储。
+ * @description 验证必填项缺失报错、空字符串视为未配置、启用 Firecrawl、Wiki.js 时必须配置服务地址与密钥，启用 OpenAI 兼容大模型时必须配置地址与对话模型、首页助手驱动的默认值，热门视频、用户画像与定时采集的默认值和时区校验，产品三视图超时与生图引擎的默认值和校验，ComfyUI 镜头生成的地址与存储约束（不再要求旧渲染器），以及生产环境或 API/worker 分进程时禁止 mock 存储。
  */
 import { validateEnv } from '../env.config'
 
@@ -54,7 +54,6 @@ describe('validateEnv', () => {
     expect(env.REDIS_PASSWORD).toBeUndefined()
     expect(env.FIRECRAWL_API_URL).toBeUndefined()
     expect(env.FIRECRAWL_TIMEOUT_MS).toBe(60_000)
-    expect(env.VIDEO_SCRIPT_AUTO_REVISE_ENABLED).toBe(false)
   })
 
   it('缺少数据库配置时报错', () => {
@@ -118,7 +117,7 @@ describe('validateEnv', () => {
     expect(env.WIKIJS_LOCALE).toBe('en')
   })
 
-  it('热门视频、用户画像与每日定时采集的默认值', () => {
+  it('热门视频、用户画像与定时采集的默认值', () => {
     const env = validateEnv({ ...base, MASTRA_INTEL_SOCIAL_ENGINE: '', MASTRA_PERSONA_ENGINE: '' })
     expect(env).toMatchObject({
       INTEL_SOCIAL_MAX_VIDEOS: 20,
@@ -126,7 +125,6 @@ describe('validateEnv', () => {
       INTEL_PERSONA_MAX_VIDEOS: 30,
       INTEL_PERSONA_TIMEOUT_MS: 600_000,
       INTEL_SCHEDULE_ENABLED: false,
-      INTEL_SCHEDULE_CRON: '0 8 * * *',
       INTEL_SCHEDULE_TZ: 'Asia/Shanghai',
     })
     expect(env.MASTRA_INTEL_SOCIAL_ENGINE).toBeUndefined()

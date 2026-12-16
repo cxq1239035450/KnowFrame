@@ -29,6 +29,7 @@
 - `resolveKnowledgeOwner(profileId: string | null): Promise<string | null>`：校验来源与当前企业一致。企业仍存在即可确定归属，无须等待画像生成完成。原企业不存在时返回 `null`，调用方跳过提交。
 - `attachTopic(profileId: string, topicId: string): Promise<void>`：只能把当前企业的行业采集配置关联到本企业画像。
 - `getLinkedTopicId(profileId: string): Promise<string | null>`：供情报模块在创建前检查已有配置关联，避免重复创建。
+- `detachTopic(topicId: string): Promise<void>`：行业采集配置删除时，解除当前企业画像上对它的关联。
 
 ## 状态
 
@@ -46,11 +47,11 @@ completed ─► completed（人工编辑，revision + 1，edited = true）
 
 | 方法   | 路径                                         | 说明                                                                                 |
 | ------ | -------------------------------------------- | ------------------------------------------------------------------------------------ |
-| GET    | `/api/v1/enterprise-profiles`                | 只返回当前企业画像，切换企业请使用工作空间目录                                                     |
+| GET    | `/api/v1/enterprise-profiles`                | 只返回当前企业画像，切换企业请使用工作空间目录                                       |
 | POST   | `/api/v1/enterprise-profiles`                | 新建画像（`website`、`note`），返回 202 与 `generating` 的画像；该官网已有画像时 409 |
 | GET    | `/api/v1/enterprise-profiles/:id`            | 画像详情                                                                             |
 | PUT    | `/api/v1/enterprise-profiles/:id`            | 人工编辑：整体替换可编辑内容（置信度与依据保留），版本加 1；生成中或没有内容时 409   |
-| DELETE | `/api/v1/enterprise-profiles/:id`            | 删除当前空工作空间，有业务记录时返回 409                               |
+| DELETE | `/api/v1/enterprise-profiles/:id`            | 删除当前空工作空间，有业务记录时返回 409                                             |
 | POST   | `/api/v1/enterprise-profiles/:id/regenerate` | 重新生成（可更新 `note`），返回 202；生成任务仍在执行时 409                          |
 | POST   | `/api/v1/enterprise-profiles/:id/candidates` | 把当前内容版本提交入库审批；同一版本重复提交返回已有候选                             |
 
@@ -65,8 +66,8 @@ completed ─► completed（人工编辑，revision + 1，edited = true）
 
 队列 `enterprise`，并发 2，处理器只在 worker 中注册。
 
-| 任务                 | jobId                         | 说明                                                                                                                                      |
-| -------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 任务                 | jobId                         | 说明                                                                                                                                                                     |
+| -------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `enterprise-profile` | `<画像 id>-profile-<attempt>` | 数据 `{ workspaceId, profileId, attempt }`，两个 ID 必须一致；只处理 `generating` 且 attempt 一致的画像；Agent 幂等键与 jobId 相同，超时 `ENTERPRISE_PROFILE_TIMEOUT_MS` |
 
 Agent 返回的画像不可用（缺名称、产品、关键词或官网依据等）时直接判定失败，不按次数重试。

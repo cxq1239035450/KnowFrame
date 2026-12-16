@@ -1,6 +1,6 @@
 /**
  * @file 镜头素材生成计划
- * @description 送审、预估与执行共用分段、配图与长度校验，上限取自镜头生成服务声明的能力（默认 HappyWan）。智能分组按段内时间编排每个镜头，每组一次生成，首帧优先作用于第一组。兼容逐镜头和整段生成。
+ * @description 送审、预估与执行共用分段、配图与长度校验，上限取自镜头生成服务声明的能力（默认 HappyWan）。智能分组按段内时间编排每个镜头，每组一次生成，首帧优先作用于第一组。兼容逐镜头和整段生成。校验默认在第一个问题处抛出；生成前预检传入收集函数时逐项记录问题（附涉及的分镜）并继续检查，不抛出。
  */
 import {
   VideoClipGuideMode,
@@ -22,9 +22,10 @@ import {
 } from '@integrations/video-gen/video-gen.port'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import {
-  assertShotResources,
   describeShotResources,
   hasBoundResources,
+  invalidResourceMessage,
+  invalidResourceShots,
   segmentImages,
 } from './shot-resources'
 import { continuityPrompt, segmentTimeRange } from './smart-segments'
@@ -78,6 +79,29 @@ export interface ClipPlanInput {
 const limitsOf = (input: ClipPlanInput): VideoGenCapabilities =>
   input.limits ?? HAPPYWAN_CAPABILITIES
 
+/** 生成计划中的一个问题；shotIndices 为涉及的分镜下标（从 0 开始） */
+export interface ClipPlanIssue {
+  message: string
+  shotIndices?: number[]
+}
+
+/** 默认实现直接抛出；预检传入收集函数时，调用方在报告后继续检查其余项 */
+export type ClipPlanReport = (issue: ClipPlanIssue) => void
+
+const throwIssue: ClipPlanReport = issue => {
+  throw BusinessException.invalidState(issue.message)
+}
+
+function segmentShotIndices(
+  segment: Pick<VideoClipSegment, 'shotIndex' | 'shotEndIndex'>,
+  shotCount: number,
+): number[] {
+  if (segment.shotIndex === WHOLE_VIDEO_SHOT_INDEX)
+    return Array.from({ length: shotCount }, (_, i) => i)
+  const end = segment.shotEndIndex ?? segment.shotIndex
+  return Array.from({ length: end - segment.shotIndex + 1 }, (_, i) => segment.shotIndex + i)
+}
+
 export interface PlannedClip extends Pick<VideoClipSegment, 'shotIndex' | 'shotEndIndex'> {
   input: VideoGenInput
   continuation?: VideoContinuation
@@ -128,7 +152,7 @@ function resourcePrompt(
   })
 }
 
-function perShotSegments(input: ClipPlanInput): Segment[] {
+function perShotSegments(input: ClipPlanInput, report: ClipPlanReport): Segment[] {
   const hasResources = hasBoundResources(input.shots)
   return input.shots.map((shot, index) => {
     const useSheet = segmentUsesSheet([shot], input.assets)
@@ -136,7 +160,10 @@ function perShotSegments(input: ClipPlanInput): Segment[] {
     const duration = shot.endSec - shot.startSec
     const max = limitsOf(input).maxSegmentSec
     if (!Number.isFinite(duration) || duration <= 0 || duration > max) {
-      throw BusinessException.invalidState(`每个镜头必须大于 0 且不超过 ${max} 秒，请先拆分镜头`)
+      report({
+        message: `每个镜头必须大于 0 且不超过 ${max} 秒，请先拆分镜头`,
+        shotIndices: [index],
+      })
     }
     return {
       shotIndex: index,
@@ -154,16 +181,16 @@ function perShotSegments(input: ClipPlanInput): Segment[] {
   })
 }
 
-function singleSegment(input: ClipPlanInput): Segment {
+function singleSegment(input: ClipPlanInput, report: ClipPlanReport): Segment {
   const first = input.shots[0] as VideoShot
   const last = input.shots[input.shots.length - 1] as VideoShot
   const duration = last.endSec - first.startSec
-  if (!Number.isFinite(duration) || duration <= 0) {
-    throw BusinessException.invalidState('脚本时间轴无效，无法整段生成')
-  }
+  const all = input.shots.map((_, i) => i)
   const max = limitsOf(input).maxSegmentSec
-  if (duration > max) {
-    throw BusinessException.invalidState(`整段时长超过 ${max} 秒，请改为逐镜头生成`)
+  if (!Number.isFinite(duration) || duration <= 0) {
+    report({ message: '脚本时间轴无效，无法整段生成', shotIndices: all })
+  } else if (duration > max) {
+    report({ message: `整段时长超过 ${max} 秒，请改为逐镜头生成`, shotIndices: all })
   }
   const useSheet = segmentUsesSheet(input.shots, input.assets)
   const modelIds = segmentImages(
@@ -176,9 +203,10 @@ function singleSegment(input: ClipPlanInput): Segment {
     if (!visual) return []
     const start = formatSec(shot.startSec - first.startSec)
     const end = formatSec(shot.endSec - first.startSec)
-    return [`${start}–${end} 秒：${visual}`, resourcePrompt(input, shot, 0, useSheet, modelIds)].filter(
-      Boolean,
-    )
+    return [
+      `${start}–${end} 秒：${visual}`,
+      resourcePrompt(input, shot, 0, useSheet, modelIds),
+    ].filter(Boolean)
   })
   return {
     shotIndex: WHOLE_VIDEO_SHOT_INDEX,
@@ -189,18 +217,19 @@ function singleSegment(input: ClipPlanInput): Segment {
   }
 }
 
-function smartSegments(input: ClipPlanInput): Segment[] {
+function smartSegments(input: ClipPlanInput, report: ClipPlanReport): Segment[] {
   const groups = videoClipSegments(input.shots, VideoClipSplitMode.SMART)
-  if (!groups.length) throw BusinessException.invalidState('没有可生成的分镜组')
+  if (!groups.length) report({ message: '没有可生成的分镜组' })
   const hasResources = hasBoundResources(input.shots)
   const max = limitsOf(input).maxSegmentSec
   return groups.map((group, segmentIndex) => {
     const { shotIndex, shotEndIndex } = group
     const duration = Math.round((group.endSec - group.startSec) * 1000) / 1000
     if (!Number.isFinite(duration) || duration <= 0 || duration > max)
-      throw BusinessException.invalidState(
-        `${videoSegmentLabel(group)}的时长必须大于 0 且不超过 ${max} 秒`,
-      )
+      report({
+        message: `${videoSegmentLabel(group)}的时长必须大于 0 且不超过 ${max} 秒`,
+        shotIndices: segmentShotIndices(group, input.shots.length),
+      })
     const selected = input.shots.slice(shotIndex, (shotEndIndex ?? shotIndex) + 1)
     const useSheet = segmentUsesSheet(selected, input.assets)
     const modelIds = segmentImages(selected, input.assets?.referenceIds, hasResources)
@@ -232,10 +261,10 @@ function smartSegments(input: ClipPlanInput): Segment[] {
   })
 }
 
-function buildSegments(input: ClipPlanInput): Segment[] {
-  if (input.splitMode === VideoClipSplitMode.SMART) return smartSegments(input)
-  if (input.splitMode === VideoClipSplitMode.SINGLE) return [singleSegment(input)]
-  return perShotSegments(input)
+function buildSegments(input: ClipPlanInput, report: ClipPlanReport): Segment[] {
+  if (input.splitMode === VideoClipSplitMode.SMART) return smartSegments(input, report)
+  if (input.splitMode === VideoClipSplitMode.SINGLE) return [singleSegment(input, report)]
+  return perShotSegments(input, report)
 }
 
 /** 按参考图顺序说明 图1、图2… 的用途，编号与 references 一一对应 */
@@ -274,13 +303,21 @@ function withReferences(
   }
 }
 
-export function planClipInputs(input: ClipPlanInput): PlannedClip[] {
-  if (!input.shots.length) throw BusinessException.invalidState('没有可生成的镜头')
-  if (input.assets) assertShotResources(input.shots, input.assets.referenceIds)
-  const segments = buildSegments(input)
+export function planClipInputs(
+  input: ClipPlanInput,
+  report: ClipPlanReport = throwIssue,
+): PlannedClip[] {
+  if (!input.shots.length) {
+    report({ message: '没有可生成的镜头' })
+    return []
+  }
+  if (input.assets)
+    for (const index of invalidResourceShots(input.shots, input.assets.referenceIds))
+      report({ message: invalidResourceMessage(index), shotIndices: [index] })
+  const segments = buildSegments(input, report)
   const { assets } = input
   if (assets && input.guideMode === VideoClipGuideMode.FIRST_FRAME && !assets.firstFrame) {
-    throw BusinessException.invalidState('首帧模式需要先上传首帧图')
+    report({ message: '首帧模式需要先上传首帧图' })
   }
   const limits = limitsOf(input)
   const base = { aspectRatio: input.aspectRatio, ...(input.audio ? { audio: true } : {}) }
@@ -298,15 +335,16 @@ export function planClipInputs(input: ClipPlanInput): PlannedClip[] {
         ]
       : []
     let clipInput: VideoGenInput
+    const shotIndices = segmentShotIndices(segment, input.shots.length)
     const guide = input.shots[segment.shotIndex]?.entryGuide
     const continuation =
       guide === VideoContinuation.TAIL || guide === VideoContinuation.CONTEXT ? guide : undefined
     if (continuation && index === 0)
-      throw BusinessException.invalidState('首段没有上一段，请选择独立生成或指定关键帧')
+      report({ message: '首段没有上一段，请选择独立生成或指定关键帧', shotIndices })
     if (guide && !continuation) {
       const frame = assets?.references[assets.referenceIds?.indexOf(guide) ?? -1]
       if (assets && !frame)
-        throw BusinessException.invalidState('指定关键帧已失效，请重新选择本任务的参考图')
+        report({ message: '指定关键帧已失效，请重新选择本任务的参考图', shotIndices })
       clipInput = {
         ...base,
         durationSec: segment.durationSec,
@@ -320,8 +358,7 @@ export function planClipInputs(input: ClipPlanInput): PlannedClip[] {
         description: '从上一段的末帧延续主体动作、位置和光线，避免重复上一段。\n' + segment.body,
       }
     } else if (continuation === VideoContinuation.CONTEXT) {
-      if (shared.length >= 50)
-        throw BusinessException.invalidState('末帧参考需要预留一个参考图位置')
+      if (shared.length >= 50) report({ message: '末帧参考需要预留一个参考图位置', shotIndices })
       clipInput = withReferences(segment, base, shared)
       clipInput.description +=
         '\n最后一张图是上一段的结束画面，用于延续主体与空间状态，可按分镜切换机位。'
@@ -345,10 +382,11 @@ export function planClipInputs(input: ClipPlanInput): PlannedClip[] {
       clipInput = withReferences(segment, base, shared)
     }
     if (clipInput.references && references.length > limits.maxReferences)
-      throw BusinessException.invalidState(
-        `${videoSegmentLabel(segment)} 使用的参考图超过 ${limits.maxReferences} 张，请拆分镜头或减少绑定`,
-      )
-    if (!clipInput.description.trim()) throw BusinessException.invalidState('镜头提示词不能为空')
+      report({
+        message: `${videoSegmentLabel(segment)} 使用的参考图超过 ${limits.maxReferences} 张，请拆分镜头或减少绑定`,
+        shotIndices,
+      })
+    if (!clipInput.description.trim()) report({ message: '镜头提示词不能为空', shotIndices })
     if (clipInput.description.length > limits.maxPromptChars) {
       const single = segment.shotIndex === WHOLE_VIDEO_SHOT_INDEX
       const label = videoSegmentLabel(segment)
@@ -357,9 +395,10 @@ export function planClipInputs(input: ClipPlanInput): PlannedClip[] {
         : segment.shotEndIndex !== undefined
           ? '，或选择后续分镜「另起一段」'
           : ''
-      throw BusinessException.invalidState(
-        `${label}的提示词含分镜、配图说明和全局提示词，共 ${clipInput.description.length} 字符，超过 ${limits.maxPromptChars} 字符上限。请缩短分镜或提示词${alternative}。`,
-      )
+      report({
+        message: `${label}的提示词含分镜、配图说明和全局提示词，共 ${clipInput.description.length} 字符，超过 ${limits.maxPromptChars} 字符上限。请缩短分镜或提示词${alternative}。`,
+        shotIndices,
+      })
     }
     return {
       shotIndex: segment.shotIndex,
@@ -375,16 +414,31 @@ export function planGenerationClips(
   generation: VideoGenerationEntity,
   assets?: ClipPlanAssets,
   limits?: VideoGenCapabilities,
+  report?: ClipPlanReport,
 ): PlannedClip[] {
-  return planClipInputs({
-    shots: generation.shots,
-    videoPrompt: generation.videoPrompt ?? '',
-    negativePrompt: generation.negativePrompt,
-    aspectRatio: generation.aspectRatio,
-    splitMode: generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
-    guideMode: generation.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
-    audio: generation.clipAudio ?? false,
-    assets,
-    limits,
-  })
+  return planClipInputs(
+    {
+      shots: generation.shots,
+      videoPrompt: generation.videoPrompt ?? '',
+      negativePrompt: generation.negativePrompt,
+      aspectRatio: generation.aspectRatio,
+      splitMode: generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
+      guideMode: generation.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
+      audio: generation.clipAudio ?? false,
+      assets,
+      limits,
+    },
+    report,
+  )
+}
+
+/** 按与送审、生成相同的规则列出全部问题，不抛出 */
+export function collectGenerationClipIssues(
+  generation: VideoGenerationEntity,
+  assets?: ClipPlanAssets,
+  limits?: VideoGenCapabilities,
+): ClipPlanIssue[] {
+  const issues: ClipPlanIssue[] = []
+  planGenerationClips(generation, assets, limits, issue => issues.push(issue))
+  return issues
 }

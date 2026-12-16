@@ -1,10 +1,11 @@
 /**
  * @file 行业采集配置控制器
- * @description 提供行业采集配置的列表、详情、新建、部分修改，以及由企业画像生成配置建议和创建配置的接口；只做参数接收与结果返回。
+ * @description 提供行业采集配置的列表、详情、新建、部分修改、关联数据数量与（软）删除，以及由企业画像生成配置建议和创建配置的接口；只做参数接收与结果返回。
  */
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -14,7 +15,12 @@ import {
   Query,
 } from '@nestjs/common'
 import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger'
-import type { CreateIntelTopicRequest, IntelTopic, PageResult } from '@knowframe/shared'
+import type {
+  CreateIntelTopicRequest,
+  IntelTopic,
+  IntelTopicUsage,
+  PageResult,
+} from '@knowframe/shared'
 import { IdParamDto } from '@dtos/id-param.dto'
 import {
   CreateIntelTopicRequestDto,
@@ -22,6 +28,7 @@ import {
   IntelTopicListQueryDto,
   IntelTopicPageDto,
   IntelTopicProfileParamDto,
+  IntelTopicUsageDto,
   UpdateIntelTopicRequestDto,
 } from './dto/intel.dto'
 import { IntelTopicService } from './topics/intel-topic.service'
@@ -87,5 +94,22 @@ export class IntelTopicsController {
     @Body() body: UpdateIntelTopicRequestDto,
   ): Promise<IntelTopic> {
     return this.topicService.update(params.id, body)
+  }
+
+  @ApiOperation({ summary: '关联该行业采集配置的采集批次、热点资讯、爆款内容与用户画像数量，删除前提示' })
+  @ApiOkResponse({ type: IntelTopicUsageDto })
+  @Get(':id/usage')
+  usage(@Param() params: IdParamDto): Promise<IntelTopicUsage> {
+    return this.topicService.usage(params.id)
+  }
+
+  @ApiOperation({
+    summary:
+      '删除行业采集配置（软删除）：不再出现在列表与定时采集中，历史批次、内容与画像保留并显示原名称；删除后可以同名重建',
+  })
+  @ApiOkResponse({ schema: { type: 'null' } })
+  @Delete(':id')
+  remove(@Param() params: IdParamDto): Promise<void> {
+    return this.topicService.remove(params.id)
   }
 }

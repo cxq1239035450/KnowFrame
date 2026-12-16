@@ -1,6 +1,6 @@
 /**
  * @file 镜头合成器真实冒烟测试
- * @description 使用本地 lavfi 素材验证逐镜、合并与整段实片的尺寸、时长、原声与字幕时间码。仅在 RUN_CLIP_RENDER_SMOKE=1 时运行，不提交外部任务。
+ * @description 使用本地 lavfi 素材验证逐镜、合并与整段实片的尺寸、时长、原声与字幕时间码，以及素材库配乐的循环与缺失回退。仅在 RUN_CLIP_RENDER_SMOKE=1 时运行，不提交外部任务。
  */
 import { Readable } from 'stream'
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
@@ -180,6 +180,70 @@ describe('真实镜头合成（FfmpegClipComposer）', () => {
       }
     },
     30000,
+  )
+  smokeIt(
+    '素材库配乐循环铺满全片、可随原声压低，文件缺失时改用自动生成的配乐',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'kf-library-music-'))
+      try {
+        const video = await makeClip(dir, 'plain', 'green', false)
+        await runProcess(
+          'ffmpeg',
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=220:sample_rate=44100',
+            '-t',
+            '0.8',
+            '-c:a',
+            'pcm_s16le',
+            '-y',
+            'track.wav',
+          ],
+          { label: '冒烟配乐', cwd: dir, timeoutMs: 30_000 },
+        )
+        const track = await readFile(join(dir, 'track.wav'))
+        const composer = new FfmpegClipComposer({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' })
+        const input: ClipComposeInput = {
+          jobKey: 'library-music',
+          clips: [{ shotIndex: 0, hasAudio: false, video }],
+          shots: [{ startSec: 0, endSec: 2, caption: '', visual: 'v' }],
+          durationSec: 2,
+          aspectRatio: '16:9',
+          audio: false,
+          burnCaptions: false,
+          finish: { titleCard: false, music: true, narration: false },
+          musicTrack: { assetId: 'a', extension: 'wav', open: async () => Readable.from(track) },
+        }
+        const library = await composer.compose(input)
+        expectStreams(await probe(dir, 'library', library.video), 1280, 720, 2)
+        // 配乐只有 0.8 秒，1.5 秒处仍有声音说明循环生效
+        expect(await audioPeak(dir, 'library', 1.5)).toBeGreaterThan(-40)
+
+        const fallback = await composer.compose({
+          ...input,
+          musicTrack: { ...input.musicTrack!, open: async () => null },
+        })
+        expectStreams(await probe(dir, 'fallback', fallback.video), 1280, 720, 2)
+        expect(await audioPeak(dir, 'fallback')).toBeGreaterThan(-50)
+
+        const sine = await makeClip(dir, 'sine', 'red', true)
+        const ducked = await composer.compose({
+          ...input,
+          audio: true,
+          clips: [{ shotIndex: 0, hasAudio: true, video: sine }],
+        })
+        expectStreams(await probe(dir, 'ducked', ducked.video), 1280, 720, 2)
+        expect(await audioPeak(dir, 'ducked', 1)).toBeGreaterThan(-30)
+      } finally {
+        await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+      }
+    },
+    60_000,
   )
   smokeIt(
     '120 秒、24 个素材流，跨 100 秒批次边界的字幕和音轨连续',

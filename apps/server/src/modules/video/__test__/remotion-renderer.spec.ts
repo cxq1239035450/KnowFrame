@@ -62,6 +62,7 @@ function createFakeAgent(
     answerAssistant: () => Promise.reject(new Error('not used')),
     profileEnterprise: () => Promise.reject(new Error('not used')),
     generateProductViews: () => Promise.reject(new Error('not used')),
+    generateCharacterSheet: () => Promise.reject(new Error('not used')),
     proposeMaterialNeeds: () => Promise.reject(new Error('not used')),
     generateMaterialImage: () => Promise.reject(new Error('not used')),
     authorVideoComposition: async input => {

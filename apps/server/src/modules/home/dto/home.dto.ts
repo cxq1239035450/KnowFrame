@@ -1,6 +1,6 @@
 /**
  * @file 首页 DTO
- * @description 基于共享 schema 生成首页看板、后台任务动态与 Agent 对话接口（看板查询、任务动态、会话列表、会话详情、发送消息、记录建议操作执行状态、确认或取消待确认单）的请求与响应 DTO，用于参数校验与 OpenAPI 文档。
+ * @description 基于共享 schema 生成首页看板、后台任务动态与 Agent 对话接口（看板查询、任务动态、会话列表、会话详情、打开创作助手会话、发送消息、记录建议操作执行状态、确认或取消待确认单、记录草稿修改提案的处理结果）的请求与响应 DTO，用于参数校验与 OpenAPI 文档。
  */
 import { createZodDto } from 'nestjs-zod'
 import { z } from 'zod'
@@ -14,8 +14,10 @@ import {
   DashboardSchema,
   pageResultSchema,
   RecordAssistantActionExecutionRequestSchema,
+  RecordAssistantProposalRequestSchema,
   SendAssistantMessageRequestSchema,
   TaskActivityFeedSchema,
+  VideoGenerationConversationParamSchema,
 } from '@knowframe/shared'
 
 export const AssistantActionParamSchema = z.object({
@@ -54,12 +56,20 @@ export class SendAssistantMessageRequestDto extends createZodDto(
   SendAssistantMessageRequestSchema,
 ) {}
 
+export class VideoGenerationConversationParamDto extends createZodDto(
+  VideoGenerationConversationParamSchema,
+) {}
+
 export class AssistantActionParamDto extends createZodDto(AssistantActionParamSchema) {}
 
 export class AssistantToolCallParamDto extends createZodDto(AssistantToolCallParamSchema) {}
 
 export class ConfirmAssistantToolCallRequestDto extends createZodDto(
   ConfirmAssistantToolCallRequestSchema,
+) {}
+
+export class RecordAssistantProposalRequestDto extends createZodDto(
+  RecordAssistantProposalRequestSchema,
 ) {}
 
 export class RecordAssistantActionExecutionRequestDto extends createZodDto(

@@ -171,7 +171,7 @@ export class IntelReviewService {
     const [found, topic] = await Promise.all([
       this.videoRepository.find({ where: { id: In(collection.videoIds) } }),
       collection.topicId
-        ? this.topicRepository.findOne({ where: { id: collection.topicId } })
+        ? this.topicRepository.findOne({ where: { id: collection.topicId }, withDeleted: true })
         : Promise.resolve(null),
     ])
     const byId = new Map(found.map(video => [video.id, video]))

@@ -1,11 +1,12 @@
 /**
  * @file 视频工作室流水线推进服务
- * @description 把生成任务推进到下一个流水线步骤的唯一入口：带 attempt 与审核版本条件更新状态，提交后再投递 video-studio 队列，投递失败时把任务标记为失败。不做业务校验，调用方负责先核对任务是否允许提交。
+ * @description 把生成任务推进到下一个流水线步骤的唯一入口：带 attempt、草稿版本与审核版本条件更新状态（附带的草稿修改会推进草稿版本并记录历史），提交后再投递 video-studio 队列，投递失败时把任务标记为失败。不做业务校验，调用方负责先核对任务是否允许提交。
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import {
+  VideoDraftSource,
   type VideoClipGuideMode,
   type VideoClipModel,
   type VideoClipResolution,
@@ -21,6 +22,8 @@ import { BusinessException } from '@exceptions/business.exception'
 import { isReviewInFlight } from '../review/video-review.jobs'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { ScriptEditPatch } from './script-normalize'
+import { draftRevisionBump } from './video-draft'
+import { VideoDraftHistoryService } from './video-draft-history.service'
 import { VideoStudioActivityService } from './video-studio-activity.service'
 import {
   type StudioRenderJobData,
@@ -42,7 +45,6 @@ export const STEP_JOB_NAME: Record<StudioStep, JobName> = {
 /** 推进步骤时随状态一起写入生成任务的字段 */
 export type StudioSubmitPatch = ScriptEditPatch & {
   edit?: VideoEdit | null
-  autoRevisionCount?: number
   clipAudio?: boolean
   captionsEnabled?: boolean
   regenerateClipIds?: string[]
@@ -56,7 +58,10 @@ export type StudioSubmitPatch = ScriptEditPatch & {
 export type StudioSubmitOptions =
   | { revisionNote: string }
   | { revision: VideoRevisionRequest }
-  | Pick<StudioRenderJobData, 'operation' | 'approvedNewShotIndices' | 'parallelism' | 'autoEdit'>
+  | Pick<
+      StudioRenderJobData,
+      'operation' | 'approvedNewShotIndices' | 'parallelism' | 'autoEdit' | 'skipReview'
+    >
 
 @Injectable()
 export class VideoStudioPipelineService {
@@ -66,6 +71,7 @@ export class VideoStudioPipelineService {
     @InjectRepository(VideoGenerationEntity)
     private readonly generationRepository: Repository<VideoGenerationEntity>,
     private readonly activity: VideoStudioActivityService,
+    private readonly history: VideoDraftHistoryService,
   ) {}
 
   async findOrFail(id: string): Promise<VideoGenerationEntity> {
@@ -83,15 +89,18 @@ export class VideoStudioPipelineService {
     const generationId = current.id
     const attempt = current.attempt + 1
     const status = STEP_RUNNING_STATUS[step]
+    const bump = draftRevisionBump(current, patch)
     const result = await this.generationRepository.update(
       {
         id: generationId,
         attempt: current.attempt,
+        draftRevision: current.draftRevision,
         scriptReviewAttempt: current.scriptReviewAttempt,
         ...(step === STUDIO_STEP.RENDER && { productViewRound: current.productViewRound }),
       },
       {
         ...patch,
+        ...bump,
         status,
         attempt,
         error: null,
@@ -109,6 +118,12 @@ export class VideoStudioPipelineService {
     )
     if (!result.affected) {
       throw BusinessException.invalidState('该生成任务已被其他请求提交，请刷新后重试')
+    }
+    if (bump.draftRevision) {
+      await this.history.record(
+        generationId,
+        step === STUDIO_STEP.SCRIPT ? VideoDraftSource.SCRIPT : VideoDraftSource.RENDER,
+      )
     }
 
     const jobId = studioJobId(generationId, step, attempt)

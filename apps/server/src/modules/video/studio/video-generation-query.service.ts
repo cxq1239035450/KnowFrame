@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务查询服务
- * @description 提供工作室引擎信息、生成任务详情与分页列表、参考图片定位及任务运行态（队列活动与脚本校验）。只读，不推进任务状态。
+ * @description 提供工作室引擎信息、生成任务详情与分页列表（含生成前审核是否仍有效及失效原因）、参考图片定位及任务运行态（队列活动与脚本校验）。只读，不推进任务状态。
  */
 import { Inject, Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -22,12 +22,33 @@ import { VideoClipService } from '../clips/video-clip.service'
 import { CLIP_COMPOSER, type ClipComposer } from '../compose/clip-composer'
 import { ReferenceImageService } from '../references/reference-image.service'
 import type { StoredMedia } from './media.util'
-import { isProductionReviewed } from './production-review'
+import { isProductionReviewed, productionReviewStaleReasons } from './production-review'
+import type { RenderReferenceImages } from '../references/reference-image.service'
 import { generationListWhere } from './video-generation-list'
 import { VideoScriptReviewService } from './video-script-review.service'
 import { VideoStudioActivityService } from './video-studio-activity.service'
 import { type GenerationRuntime, toVideoGenerationView } from './video-studio.mapper'
 import { VideoStudioPipelineService } from './video-studio-pipeline.service'
+
+/** 正在重写脚本时旧审核即将作废，不再计算是否有效 */
+function hasReviewVersion(generation: VideoGenerationEntity): boolean {
+  return (
+    generation.status !== VideoGenerationStatus.SCRIPTING &&
+    Boolean(generation.scriptReviewScorecard?.productionHash)
+  )
+}
+
+function withReviewState(
+  view: VideoGeneration,
+  generation: VideoGenerationEntity,
+  refs: RenderReferenceImages | undefined,
+): VideoGeneration {
+  const current = Boolean(refs && isProductionReviewed(generation, refs))
+  view.productionReviewCurrent = current
+  view.productionReviewStaleReasons =
+    refs && !current ? productionReviewStaleReasons(generation, refs) : []
+  return view
+}
 
 @Injectable()
 export class VideoGenerationQueryService {
@@ -58,11 +79,10 @@ export class VideoGenerationQueryService {
   async get(id: string): Promise<VideoGeneration> {
     const generation = await this.pipeline.findOrFail(id)
     const view = toVideoGenerationView(generation, await this.runtimeOf(generation))
-    view.productionReviewCurrent =
-      generation.status !== VideoGenerationStatus.SCRIPTING &&
-      Boolean(generation.scriptReviewScorecard?.productionHash) &&
-      isProductionReviewed(generation, await this.referenceImages.loadForRender(generation))
-    return view
+    const refs = hasReviewVersion(generation)
+      ? await this.referenceImages.loadForRender(generation)
+      : undefined
+    return withReviewState(view, generation, refs)
   }
 
   async list(query: VideoGenerationListQuery): Promise<PageResult<VideoGeneration>> {
@@ -71,18 +91,12 @@ export class VideoGenerationQueryService {
       order: { createdAt: 'DESC', id: 'DESC' },
       ...toSkipTake(query),
     })
-    const reviewed = generations.filter(
-      item =>
-        item.status !== VideoGenerationStatus.SCRIPTING &&
-        item.scriptReviewScorecard?.productionHash,
-    )
+    const reviewed = generations.filter(hasReviewVersion)
     const assets = await this.referenceImages.loadForRenderMany(reviewed.map(item => item.id))
     const views = await Promise.all(
       generations.map(async item => {
         const view = toVideoGenerationView(item, await this.runtimeOf(item))
-        const refs = assets.get(item.id)
-        view.productionReviewCurrent = Boolean(refs && isProductionReviewed(item, refs))
-        return view
+        return withReviewState(view, item, assets.get(item.id))
       }),
     )
     return toPageResult(views, total, query)

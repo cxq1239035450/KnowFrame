@@ -99,7 +99,7 @@ export class SocialCollectService {
       throw new UnrecoverableError('采集批次没有关键词或 Hashtag')
     }
     const topic = collection.topicId
-      ? await this.topicRepository.findOne({ where: { id: collection.topicId } })
+      ? await this.topicRepository.findOne({ where: { id: collection.topicId }, withDeleted: true })
       : null
     const profile = await this.enterpriseProfiles.resolveContentOrNull(collection.profileId)
     const strategies = new Set(collection.searchStrategies)

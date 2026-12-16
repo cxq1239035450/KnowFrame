@@ -1,6 +1,6 @@
 /**
  * @file 素材实体
- * @description 工作空间素材库中的一张图片：直接上传，或从生成任务的参考图、三视图设定图手动存入。同一工作空间内按内容 sha256 去重，文件按工作空间与哈希存放、写入后不再改动；归档只改状态，不删除文件，已引用它的生成任务继续可用。
+ * @description 工作空间素材库中的一张图片或一首背景音乐：图片直接上传，或从生成任务的参考图、三视图设定图手动存入，或由角色卡生成角色设定图时存入；背景音乐只能上传，并记录时长与授权说明。同一工作空间内按内容 sha256 去重，文件按工作空间与哈希存放、写入后不再改动；归档只改状态，不删除文件，已引用它的生成任务继续可用。
  */
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 import type { AssetAuthenticity, AssetKind, AssetSource, AssetStatus } from '@knowframe/shared'
@@ -35,7 +35,12 @@ export class AssetEntity extends WorkspaceRow {
   @Column({ type: 'varchar', length: 16, comment: '真实性，见 AssetAuthenticity' })
   authenticity: AssetAuthenticity
 
-  @Column({ type: 'varchar', length: 24, comment: '来源，见 AssetSource' })
+  @Column({
+    type: 'varchar',
+    length: 24,
+    comment:
+      '来源，见 AssetSource：upload 上传、reference_image 参考图存入、product_view 三视图存入、character_view 角色设定图生成',
+  })
   source: AssetSource
 
   @Column({ type: 'uuid', nullable: true, comment: '从生成任务存入时为该任务 id，上传为空' })
@@ -44,7 +49,7 @@ export class AssetEntity extends WorkspaceRow {
   @Column({
     type: 'uuid',
     nullable: true,
-    comment: '从生成任务存入时为来源参考图或三视图版本的 id，上传为空',
+    comment: '从生成任务存入时为来源参考图或三视图版本的 id，角色设定图为角色图片 id，上传为空',
   })
   sourceRef: string | null
 
@@ -69,10 +74,20 @@ export class AssetEntity extends WorkspaceRow {
   @Column({ type: 'int', nullable: true, comment: '图片高度（像素），无法识别时为空' })
   height: number | null
 
-  @Column({ type: 'int', default: 0, comment: '被添加为参考图的次数' })
+  @Column({ type: 'real', nullable: true, comment: '音频时长（秒），图片或无法识别时为空' })
+  durationSec: number | null
+
+  @Column({ type: 'text', nullable: true, comment: '音频的授权说明或来源，图片为空' })
+  licenseNote: string | null
+
+  @Column({ type: 'int', default: 0, comment: '被添加为参考图或用作配乐的次数' })
   usageCount: number
 
-  @Column({ type: 'timestamptz', nullable: true, comment: '最近一次被添加为参考图的时间' })
+  @Column({
+    type: 'timestamptz',
+    nullable: true,
+    comment: '最近一次被添加为参考图或用作配乐的时间',
+  })
   lastUsedAt: Date | null
 
   @CreateDateColumn({ type: 'timestamptz', comment: '存入时间' })

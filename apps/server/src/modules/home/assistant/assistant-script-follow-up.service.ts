@@ -67,8 +67,8 @@ const labelOf = (generation: VideoGeneration): string =>
 function reviewNote(generation: VideoGeneration): string {
   const scorecard = generation.scriptReview.scorecard
   return scorecard
-    ? `，Bot 脚本校验 ${scorecard.score} 分（${SCORECARD_VERDICT_LABELS[scorecard.verdict]}）`
-    : '（暂无 Bot 脚本校验结果）'
+    ? `，生成前审核 ${scorecard.score} 分（${SCORECARD_VERDICT_LABELS[scorecard.verdict]}）`
+    : '（暂无生成前审核结果）'
 }
 
 export function renderFollowUpText(generation: VideoGeneration): string {

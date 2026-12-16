@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室映射
- * @description 映射任务、成片与评分，区分定向优化记录和 Bot 原始建议，不向客户端暴露内部审核摘要值。
+ * @description 映射任务、成片与评分，区分定向优化记录和 Bot 原始建议，返回最近一次写脚本时采用的设置，不向客户端暴露内部审核摘要值。
  */
 import { workspaceMediaUrl } from '@common/workspace/workspace-media'
 import {
@@ -68,6 +68,7 @@ export function toVideoGenerationView(
     enterpriseProfileId: entity.enterpriseProfileId ?? null,
     contentTemplate: entity.contentTemplate,
     trade: entity.tradeOptions ?? null,
+    ...(entity.characters?.length && { characters: entity.characters }),
     title: entity.title,
     imageDescription: entity.imageDescription,
     script: entity.script,
@@ -84,6 +85,7 @@ export function toVideoGenerationView(
     personaCitation: entity.personaCitation,
     trendCitation: entity.trendCitation,
     revisedTarget: entity.scriptReviewScorecard?.revisedTarget,
+    scriptSettings: entity.scriptSettings ?? null,
     scriptReview: toBotReview(
       {
         status: entity.scriptReviewStatus,
@@ -101,7 +103,7 @@ export function toVideoGenerationView(
     renderId: entity.renderId,
     videoUrl: entity.renderId ? renderMediaUrl(entity.renderId) : null,
     attempt: entity.attempt,
-    autoRevisionCount: entity.autoRevisionCount,
+    draftRevision: entity.draftRevision,
     productViewsConfirmed: isProductViewsConfirmed(
       entity.productViewIds,
       entity.productViewsConfirmedIds,

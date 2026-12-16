@@ -90,7 +90,11 @@ export function toIntelCollectionView(
   }
 }
 
-export function toIntelTopicView(entity: IntelTopicEntity): IntelTopic {
+/** nextScheduledAt 由定时采集服务按总开关、频率与时区计算 */
+export function toIntelTopicView(
+  entity: IntelTopicEntity,
+  nextScheduledAt: Date | null,
+): IntelTopic {
   return {
     id: entity.id,
     name: entity.name,
@@ -102,6 +106,12 @@ export function toIntelTopicView(entity: IntelTopicEntity): IntelTopic {
     enabled: entity.enabled,
     analysisAspects: entity.analysisAspects,
     searchStrategies: entity.searchStrategies,
+    scheduleFrequency: entity.scheduleFrequency,
+    scheduleTimes: entity.scheduleTimes,
+    scheduleWeekdays: entity.scheduleWeekdays,
+    collectNews: entity.collectNews,
+    collectSocial: entity.collectSocial,
+    nextScheduledAt: nextScheduledAt?.toISOString() ?? null,
     createdAt: entity.createdAt.toISOString(),
     updatedAt: entity.updatedAt.toISOString(),
   }

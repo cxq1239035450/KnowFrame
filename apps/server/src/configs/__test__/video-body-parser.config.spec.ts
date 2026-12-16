@@ -40,12 +40,16 @@ describe('分镜长文本请求', () => {
       visual: '景'.repeat(VIDEO_MAX_SHOT_VISUAL),
     })),
   }
-  it.each(['production-reviews', 'clip-preview', 'clip-runs', 'compositions', 'render'])(
-    '%s 允许长片中文长分镜',
-    async path => {
-      await expect(parse(path, body)).resolves.toEqual(body)
-    },
-  )
+  it.each([
+    'production-reviews',
+    'production-checks',
+    'clip-preview',
+    'clip-runs',
+    'compositions',
+    'render',
+  ])('%s 允许长片中文长分镜', async path => {
+    await expect(parse(path, body)).resolves.toEqual(body)
+  })
 
   it('普通接口保留原有 JSON 解析和限制，分镜仍有总体上限', async () => {
     await expect(parse('script', { title: '正常' })).resolves.toEqual({ title: '正常' })

@@ -1,6 +1,6 @@
 /**
  * @file 企业画像查询服务测试
- * @description 验证任务按工作空间固定企业、画像删除或不可用时不把资料转交其他企业，以及关联行业配置的读写。
+ * @description 验证任务按工作空间固定企业、画像删除或不可用时不把资料转交其他企业，以及关联行业配置的读写与配置删除后解除关联。
  */
 import { EnterpriseProfileStatus, ErrorCode } from '@knowframe/shared'
 import { runInWorkspace } from '@common/workspace/workspace-context'
@@ -99,6 +99,18 @@ describe('EnterpriseProfileQueryService', () => {
     await expect(service.getLinkedTopicId(profile.id)).resolves.toBe(
       '00000000-0000-4000-8000-0000000000a0',
     )
+  })
+
+  it('配置删除后解除关联它的画像，其他画像不受影响', async () => {
+    const topicId = '00000000-0000-4000-8000-0000000000a0'
+    const linked = profiles.seed(profileRow({ topicId }))
+    const other = profiles.seed(
+      profileRow({ websiteHost: 'other.com', topicId: '00000000-0000-4000-8000-0000000000b0' }),
+    )
+    await expect(service.detachTopic(topicId)).resolves.toBe(1)
+    expect(profiles.rows.get(linked.id)?.topicId).toBeNull()
+    expect(profiles.rows.get(other.id)?.topicId).toBe('00000000-0000-4000-8000-0000000000b0')
+    await expect(service.detachTopic(topicId)).resolves.toBe(0)
   })
 
   it('关联配置时画像不存在返回 404', async () => {

@@ -1,10 +1,13 @@
 /**
  * @file 首页对话工具注册表测试
- * @description 验证 24 个工具都提供了说明与 type=object 的入参 JSON Schema；未知工具名只回传错误不记录轨迹；业务异常转换为 failed 记录与可读错误；L2 预检的风险提示（渲染总是付费生成镜头并说明规格、原生声音开关与字幕烧录开关、渲染前 Bot 校验缺失或未通过、发布不可撤回）与待确认卡片内容（修改发布文案列出新旧文案，维护采集配置列出要写入的字段，发起爆款采集按行业配置补齐后列出关键词、版位与市场），预检参数不合法时不登记；工具结果裁剪后不超过上限。
+ * @description 验证按作用范围提供工具（首页 24 个、创作助手 8 个）且都有说明与 type=object 的入参 JSON Schema；视频草稿工具只查询会话绑定的任务，范围外的工具不执行也不记录；修改提案登记为 proposed 并带上提案（模型结果不含图片 id），预演失败记录为 failed；未知工具名只回传错误不记录轨迹；业务异常转换为 failed 记录与可读错误；L2 预检的风险提示（渲染总是付费生成镜头并说明规格、原生声音开关与字幕烧录开关、渲染前 Bot 校验缺失或未通过、发布不可撤回）与待确认卡片内容（修改发布文案列出新旧文案，维护采集配置列出要写入的字段，发起爆款采集按行业配置补齐后列出关键词、版位与市场），预检参数不合法时不登记；工具结果裁剪后不超过上限。
  */
 import {
+  ASSISTANT_SCOPE_TOOLS,
+  AssistantConversationScope,
   AssistantToolCallStatus,
   AssistantToolName,
+  ErrorCode,
   ScorecardSubject,
   ScorecardVerdict,
 } from '@knowframe/shared'
@@ -18,6 +21,10 @@ import { describePublishCopyEdits, renderWarning } from '../tools/video.tools'
 const GENERATION_ID = '66666666-6666-4666-8666-666666666666'
 const RENDER_ID = '77777777-7777-4777-8777-777777777777'
 const TOPIC_ID = '88888888-8888-4888-8888-888888888888'
+const VIDEO_SCOPE = {
+  kind: AssistantConversationScope.VIDEO_GENERATION,
+  generationId: GENERATION_ID,
+} as const
 
 function buildRegistry(overrides: Record<string, Record<string, jest.Mock>> = {}) {
   const deps = {
@@ -30,6 +37,7 @@ function buildRegistry(overrides: Record<string, Record<string, jest.Mock>> = {}
     candidates: {},
     generations: {},
     publications: {},
+    drafts: {},
     ...overrides,
   }
   return new HomeToolRegistry(
@@ -42,6 +50,7 @@ function buildRegistry(overrides: Record<string, Record<string, jest.Mock>> = {}
     deps.candidates as never,
     deps.generations as never,
     deps.publications as never,
+    deps.drafts as never,
   )
 }
 
@@ -57,13 +66,111 @@ const generation = (scorecard: unknown) =>
   }) as never
 
 describe('HomeToolRegistry', () => {
-  it('24 个工具都有说明与 type=object 的入参 JSON Schema', () => {
-    const definitions = buildRegistry().definitions()
-    expect(definitions.map(item => item.name)).toEqual(Object.values(AssistantToolName))
-    for (const definition of definitions) {
-      expect(definition.description).toMatch(/^［(read|L1|L2)］/)
+  it('按作用范围提供工具：首页 24 个，创作助手 8 个，都有说明与 type=object 的入参 JSON Schema', () => {
+    const registry = buildRegistry()
+    const global = registry.definitions()
+    const video = registry.forScope(VIDEO_SCOPE).definitions()
+    expect(global.map(item => item.name)).toEqual(ASSISTANT_SCOPE_TOOLS.global)
+    expect(global).toHaveLength(24)
+    expect(video.map(item => item.name)).toEqual(ASSISTANT_SCOPE_TOOLS.video_generation)
+    expect(new Set([...global, ...video].map(item => item.name))).toEqual(
+      new Set(Object.values(AssistantToolName)),
+    )
+    for (const definition of [...global, ...video]) {
+      expect(definition.description).toMatch(/^［(read|proposal|L1|L2)］/)
       expect(definition.parameters).toMatchObject({ type: 'object' })
     }
+    expect(JSON.stringify(video)).not.toMatch(/generationId|"id"/)
+  })
+
+  it('视频草稿工具只查询会话绑定的任务，范围外的工具不执行也不记录', async () => {
+    const getDraft = jest.fn(async () => ({ draftRevision: 2, totalShots: 3, shots: [{}] }))
+    const create = jest.fn()
+    const registry = buildRegistry({ drafts: { getDraft }, generations: { create } })
+    const scoped = registry.forScope(VIDEO_SCOPE)
+
+    const result = await scoped.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.GET_VIDEO_DRAFT,
+      rawArgs: { shotNumbers: [3] },
+    })
+    expect(getDraft).toHaveBeenCalledWith(GENERATION_ID, 20, [3])
+    expect(result.call).toMatchObject({
+      status: AssistantToolCallStatus.EXECUTED,
+      resultSummary: '草稿版本 2，共 3 镜，返回 1 镜',
+      targetRefId: GENERATION_ID,
+    })
+
+    await expect(
+      scoped.invoke({ id: 'm-step-1-1', name: AssistantToolName.CREATE_VIDEO_SCRIPT, rawArgs: {} }),
+    ).resolves.toEqual({
+      call: null,
+      content: JSON.stringify({ error: '当前会话不能使用工具 create_video_script' }),
+    })
+    await expect(
+      registry.invoke({ id: 'm-step-1-2', name: AssistantToolName.GET_VIDEO_DRAFT, rawArgs: {} }),
+    ).resolves.toMatchObject({ call: null })
+    expect(create).not.toHaveBeenCalled()
+    expect(getDraft).toHaveBeenCalledTimes(1)
+
+    const invalid = await scoped.invoke({
+      id: 'm-step-1-3',
+      name: AssistantToolName.GET_VIDEO_DRAFT,
+      rawArgs: { shotNumbers: [0] },
+    })
+    expect(invalid.call?.status).toBe(AssistantToolCallStatus.FAILED)
+  })
+
+  it('修改提案登记为 proposed 并带上提案，模型结果不含图片 id；预演失败记录为 failed', async () => {
+    const IMAGE_ID = '11111111-1111-4111-8111-111111111111'
+    const proposal = {
+      baseRevision: 5,
+      rationale: '补配图',
+      ops: [
+        {
+          op: 'shot.bindImage',
+          id: 'o1',
+          shot: 2,
+          image: 'R1',
+          resource: { kind: 'prop', name: '螺栓', imageId: IMAGE_ID },
+        },
+      ],
+    }
+    const proposeDraftPatch = jest
+      .fn()
+      .mockResolvedValueOnce(proposal)
+      .mockRejectedValueOnce(
+        new BusinessException(ErrorCode.VALIDATION_FAILED, '提案不能应用：没有第 9 镜', 400),
+      )
+    const scoped = buildRegistry({ drafts: { proposeDraftPatch } }).forScope(VIDEO_SCOPE)
+    const rawArgs = { rationale: '补配图', ops: [{ op: 'shot.bindImage', shot: 2, image: 'r1' }] }
+
+    const result = await scoped.invoke({
+      id: 'm-step-1-0',
+      name: AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH,
+      rawArgs,
+    })
+    expect(proposeDraftPatch).toHaveBeenCalledWith(GENERATION_ID, {
+      rationale: '补配图',
+      ops: [{ op: 'shot.bindImage', shot: 2, image: 'R1' }],
+    })
+    expect(result.call).toMatchObject({
+      status: AssistantToolCallStatus.PROPOSED,
+      tier: 'proposal',
+      resultSummary: '提案 1 项，基于草稿版本 5',
+      proposal,
+    })
+    expect(result.content).toContain('o1')
+    expect(result.content).not.toContain(IMAGE_ID)
+
+    const failed = await scoped.invoke({
+      id: 'm-step-1-1',
+      name: AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH,
+      rawArgs,
+    })
+    expect(failed.call).toMatchObject({ status: AssistantToolCallStatus.FAILED })
+    expect(failed.call?.proposal).toBeUndefined()
+    expect(failed.content).toContain('没有第 9 镜')
   })
 
   it('未知工具名不记录轨迹；业务异常记录为 failed 并把可读错误回传模型', async () => {
@@ -310,7 +417,7 @@ describe('HomeToolRegistry', () => {
     expect(result.content).not.toContain('现场照片.png')
   })
 
-  it('渲染前总是提示付费生成镜头与声音开关，以及 Bot 脚本校验缺失或未通过', () => {
+  it('渲染前总是提示付费生成镜头与声音开关，以及生成前审核缺失或未通过', () => {
     expect(renderWarning(generation(null))).toContain('付费服务')
     expect(renderWarning(generation(null))).toContain('未开启原生声音，成片为静音')
     const audible = Object.assign(generation(null), {
@@ -322,7 +429,7 @@ describe('HomeToolRegistry', () => {
     expect(renderWarning(generation(null))).toContain('成片烧录字幕')
     const captionless = Object.assign(generation(null), { captionsEnabled: false })
     expect(renderWarning(captionless)).toContain('成片不烧录字幕')
-    expect(renderWarning(generation(null))).toContain('还没有 Bot 校验结果')
+    expect(renderWarning(generation(null))).toContain('还没有生成前审核结果')
     const scorecard = {
       subject: ScorecardSubject.VIDEO_SCRIPT,
       verdict: ScorecardVerdict.REVISE,
@@ -331,7 +438,7 @@ describe('HomeToolRegistry', () => {
       issues: [],
       summary: '',
     }
-    expect(renderWarning(generation(scorecard))).toContain('Bot 脚本校验结论为')
+    expect(renderWarning(generation(scorecard))).toContain('生成前审核结论为')
   })
 })
 

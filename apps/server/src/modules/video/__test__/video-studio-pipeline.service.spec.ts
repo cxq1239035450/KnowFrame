@@ -10,7 +10,7 @@ import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import { STUDIO_STEP } from '../studio/video-studio.jobs'
 import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
 import { VideoStudioPipelineService } from '../studio/video-studio-pipeline.service'
-import { FakeQueue, InMemoryRepository } from './video-studio.fakes'
+import { createDraftHistory, FakeQueue, InMemoryRepository } from './video-studio.fakes'
 
 describe('VideoStudioPipelineService', () => {
   let repository: InMemoryRepository<VideoGenerationEntity>
@@ -26,6 +26,7 @@ describe('VideoStudioPipelineService', () => {
     pipeline = new VideoStudioPipelineService(
       repository as never,
       new VideoStudioActivityService(queue as never, clipQueue as never, new FakeQueue() as never),
+      createDraftHistory(repository),
     )
   })
 
@@ -44,12 +45,11 @@ describe('VideoStudioPipelineService', () => {
 
   it('推进状态与 attempt 后按确定性 jobId 投递任务', async () => {
     const row = seed()
-    await pipeline.submit({ ...row }, STUDIO_STEP.SCRIPT, { autoRevisionCount: 0 })
+    await pipeline.submit({ ...row }, STUDIO_STEP.SCRIPT, {})
 
     expect(repository.rows.get(row.id)).toMatchObject({
       status: VideoGenerationStatus.SCRIPTING,
       attempt: 2,
-      autoRevisionCount: 0,
     })
     expect(queue.add).toHaveBeenCalledWith(
       JobName.STUDIO_SCRIPT,

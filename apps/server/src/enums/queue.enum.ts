@@ -28,6 +28,8 @@ export const QueueName = {
   ASSISTANT: 'assistant',
   /** 企业画像：Agent 阅读企业官网生成画像 */
   ENTERPRISE: 'enterprise',
+  /** 角色卡：本机 Agent 生成角色设定图，耗时长，单并发执行 */
+  CHARACTER_SHEETS: 'character-sheets',
 } as const
 export type QueueName = (typeof QueueName)[keyof typeof QueueName]
 
@@ -39,7 +41,7 @@ export const JobName = {
   INTEL_PERSONA: 'intel-persona',
   /** Agent 总结爆款内容批次的爆款规律并提交入库审批 */
   INTEL_SUMMARY: 'intel-summary',
-  /** 每日定时采集：创建当天的热点资讯与爆款内容采集批次 */
+  /** 定时采集检查：每分钟一次，为到期的执行时刻创建热点资讯与爆款内容采集批次 */
   INTEL_SCHEDULE: 'intel-schedule',
   /** Agent 评估入库候选 */
   KNOWLEDGE_ASSESS: 'candidate-assess',
@@ -65,5 +67,7 @@ export const JobName = {
   ASSISTANT_REPLY: 'assistant-reply',
   /** Agent 阅读企业官网生成企业画像 */
   ENTERPRISE_PROFILE: 'enterprise-profile',
+  /** Agent 生成角色设定图 */
+  CHARACTER_SHEET_GENERATE: 'character-sheet-generate',
 } as const
 export type JobName = (typeof JobName)[keyof typeof JobName]

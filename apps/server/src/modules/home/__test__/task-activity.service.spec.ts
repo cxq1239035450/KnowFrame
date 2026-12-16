@@ -25,7 +25,9 @@ const item = (key: string, state: TaskActivityState, updatedAt: string): TaskAct
   updatedAt,
 })
 
-const source = (group: TaskActivityGroup) => ({ taskActivities: jest.fn().mockResolvedValue(group) })
+const source = (group: TaskActivityGroup) => ({
+  taskActivities: jest.fn().mockResolvedValue(group),
+})
 
 describe('TaskActivityService', () => {
   it('按回看时长计算起点，合并各模块后按时间倒序', async () => {

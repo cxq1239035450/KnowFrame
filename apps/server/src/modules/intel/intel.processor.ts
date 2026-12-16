@@ -1,6 +1,6 @@
 /**
  * @file 情报队列处理器
- * @description 消费 intel 队列，按任务名分派采集、bot 校验、用户画像推断、爆款规律总结与每日定时采集（日期取 cron 计划触发时刻，而不是延迟任务的创建时间）；不可重试的外部错误直接判定失败。最终失败时：采集任务把批次标记为 failed；校验任务记录校验失败；画像任务把画像标记为 failed；总结任务把批次的总结标记为 failed；定时采集只记录日志（当天已创建的批次不受影响，下一次定时照常运行）。只在 worker 中注册。
+ * @description 消费 intel 队列，按任务名分派采集、bot 校验、用户画像推断、爆款规律总结与定时采集检查（到期判断取计划触发时刻，而不是延迟任务的创建时间）；不可重试的外部错误直接判定失败。最终失败时：采集任务把批次标记为 failed；校验任务记录校验失败；画像任务把画像标记为 failed；总结任务把批次的总结标记为 failed；定时采集检查只记录日志（已创建的批次不受影响，下一分钟的检查在补跑窗口内重新派发）。只在 worker 中注册。
  */
 import { Processor } from '@nestjs/bullmq'
 import { Logger } from '@nestjs/common'
@@ -56,9 +56,8 @@ const isScheduleJob = (job: IntelJob): job is Job<IntelScheduleJobData> =>
   job.name === JobName.INTEL_SCHEDULE
 
 /**
- * 定时任务的计划触发时刻。BullMQ 的 job scheduler 提前创建下一轮延迟任务，job.timestamp 是创建时间
- * （上一轮执行或应用启动时），会落在前一天；opts.prevMillis 才是 cron 计划时刻。重试时该值不变，
- * 跨零点的重试仍归入同一天。
+ * 定时检查任务的计划触发时刻。BullMQ 的 job scheduler 提前创建下一轮延迟任务，job.timestamp 是创建时间
+ * （上一轮执行或应用启动时）；opts.prevMillis 才是计划时刻，到期判断以它为准，任务排队延迟不影响结果。
  */
 export function scheduledFireTime(job: Pick<Job, 'timestamp' | 'opts'>): Date {
   const planned = job.opts.prevMillis

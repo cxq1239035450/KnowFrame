@@ -1,6 +1,6 @@
 /**
  * @file Agent mock 适配器
- * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本定向修改和完整草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）；企业画像取提示词中的官网生成固定的工业设备企业画像；产品三视图设定图生成一张确定性的横向纯色占位 PNG；素材拓展为前几个既不需实拍也不缺事实的分镜各建议一张场景参考图，生图返回按画幅比例的确定性纯色 PNG（继续优化时颜色随基础图与修改说明变化）。用于本地开发与测试。
+ * @description 不调用外部服务：按提示词哈希生成确定性的视频脚本定向修改和完整草稿（含发布文案、Hashtag 与只引用提示词中出现的资料编号的创作依据）、采集资料、视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）与入库评估，写出固定模板的 Remotion 画面代码；首页助手问答按问题关键词确定性地规划工具调用（可用工具取自 JSON Schema 中的 enum，与大模型 mock 共用规划规则），不再调用工具时返回固定说明与一条跳转建议（功能页取自 JSON Schema 中的 enum）；爆款内容、分版位用户画像与爆款规律总结读取调用方 JSON Schema 中的 enum（版位、依据链接）生成合法的确定性输出（每个版位一条链接形态正确、带 10 个以上中文内容标签的内容）；企业画像取提示词中的官网生成固定的工业设备企业画像；产品三视图设定图与角色设定图各生成一张确定性的横向纯色占位 PNG（角色设定图的颜色随幂等键变化）；素材拓展为前几个既不需实拍也不缺事实的分镜各建议一张场景参考图，生图返回按画幅比例的确定性纯色 PNG（继续优化时颜色随基础图与修改说明变化）。用于本地开发与测试。
  */
 import { createHash } from 'crypto'
 import { mkdir, writeFile } from 'fs/promises'
@@ -31,6 +31,8 @@ import type {
   CollectIntelResult,
   DraftVideoScriptInput,
   DraftVideoScriptResult,
+  GenerateCharacterSheetInput,
+  GenerateCharacterSheetResult,
   GenerateMaterialImageInput,
   GenerateMaterialImageResult,
   GenerateProductViewsInput,
@@ -255,9 +257,22 @@ export class MockAgentAdapter implements AgentPort {
     return { documents, engine: this.engine.id, durationMs: 0 }
   }
 
-  /** 补充维度取自 schema 中 aspect 的 enum（即分析时选择的维度），突出程度按顺序轮换 */
+  /** 补充维度取自 schema 中 aspect 的 enum（即分析时选择的维度），突出程度按顺序轮换；角色识图 schema 返回确定性的外观与服装描述 */
   async analyzeVideo(input: AnalyzeVideoInput): Promise<StructuredOutputResult> {
     const digest = digestOf(input.prompt)
+    if (
+      schemaNodeAt(input.outputSchema, ['properties', 'appearance']) &&
+      schemaNodeAt(input.outputSchema, ['properties', 'wardrobe'])
+    ) {
+      return {
+        output: {
+          appearance: `模拟提取外观（${digest}，共 ${input.frames.length} 张参考图）：三十岁左右，短发利落，神态沉稳`,
+          wardrobe: `模拟提取服装（${digest}）：深蓝色工装外套，内搭浅色衬衫`,
+        },
+        engine: this.engine.id,
+        durationMs: 0,
+      }
+    }
     const aspectPath = ['properties', 'aspects', 'items', 'properties', 'aspect']
     const prominences = [AspectProminence.HIGH, AspectProminence.MEDIUM, AspectProminence.LOW]
     const aspects = schemaEnumAt(input.outputSchema, aspectPath).map((aspect, index) => ({
@@ -508,7 +523,7 @@ export class MockAgentAdapter implements AgentPort {
     const reply =
       called.length > 0
         ? `这是本地模拟 Agent 的回答（${digest}）：已依次调用 ${called.join(' → ')}，结果见上方工具轨迹；需要确认的操作请点击卡片或回复“确认执行”。`
-        : `这是本地模拟 Agent 的回答（${digest}）。我已完成看板数据、Bot 评分表健康度与双审一致性的检查；配置 AGENT_PROVIDER=mastra 后可获得真实诊断与推理。`
+        : `这是本地模拟 Agent 的回答（${digest}）。本轮没有需要查询的数据；配置 AGENT_PROVIDER=mastra 后可获得真实诊断与推理。`
     return {
       output: {
         reply,
@@ -533,6 +548,22 @@ export class MockAgentAdapter implements AgentPort {
       number,
     ]
     const image: ImageAsset = { bytes: encodeSolidPng(192, 64, rgb), extension: 'png' }
+    return { image, engine: this.engine.id, durationMs: 0 }
+  }
+
+  /** 一张横向的纯色占位 PNG（模拟角色设定图），颜色由角色说明、修改意见与幂等键的哈希决定，每一轮生成的图片不同 */
+  async generateCharacterSheet(
+    input: GenerateCharacterSheetInput,
+  ): Promise<GenerateCharacterSheetResult> {
+    const digest = digestOf(
+      `${input.characterDescription}|${input.note ?? ''}|${input.idempotencyKey}`,
+    )
+    const rgb = [0, 2, 4].map(offset => parseInt(digest.slice(offset, offset + 2), 16)) as [
+      number,
+      number,
+      number,
+    ]
+    const image: ImageAsset = { bytes: encodeSolidPng(192, 96, rgb), extension: 'png' }
     return { image, engine: this.engine.id, durationMs: 0 }
   }
 

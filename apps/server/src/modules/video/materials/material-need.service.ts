@@ -1,6 +1,6 @@
 /**
  * @file 素材拓展需求服务
- * @description 生成任务下素材拓展需求清单的查询、请 Agent 按脚本分析需求（提交分析版本号后投递 video-material-proposals 队列）、保存用户编辑的待确认需求、确认生成（逐项条件推进为排队并投递 video-material-images 队列）与删除。目标镜头必须存在且不能是需实拍分镜，服务端在保存与确认时都会校验；任务执行中不能确认生成，排队与生成中的项不能修改或删除。查询时附上各项的图片版本，并把队列任务已结束但仍停在排队或生成中的项与版本标记失败，供用户重试。继续优化与采用版本见素材图版本服务。
+ * @description 生成任务下素材拓展需求清单的查询、请 Agent 按脚本分析需求（提交分析版本号后投递 video-material-proposals 队列）、保存用户编辑的待确认需求、确认生成（逐项条件推进为排队并投递 video-material-images 队列）与删除。目标镜头必须存在且不能是需实拍分镜，服务端在保存与确认时都会校验；任务执行中不能确认生成，排队与生成中的项不能修改或删除。查询时附上各项的图片版本，并把队列任务已结束但仍停在排队或生成中的项与版本标记失败，供用户重试；另向生成前审核提供“素材拓展是否仍在进行”的判断。继续优化与采用版本见素材图版本服务。
  */
 import { randomUUID } from 'crypto'
 import { InjectQueue } from '@nestjs/bullmq'
@@ -273,6 +273,19 @@ export class MaterialNeedService {
     if (!result.affected) throw BusinessException.invalidState(CONFLICT_MESSAGE)
     this.logger.log({ msg: '已删除素材需求', generationId: id, needId })
     return this.getSet(id)
+  }
+
+  /**
+   * 需求分析或素材图生成仍在进行：完成后会新增参考图并改写分镜绑定，送审前必须等它们结束。
+   * 已中断的生成项先标记失败，避免永远挡住送审；继续优化只生成候选版本、不改分镜，不计入。
+   */
+  async isExpanding(generation: VideoGenerationEntity): Promise<boolean> {
+    if (await this.isProposing(generation)) return true
+    const rows = await this.needRepository.find({
+      where: { generationId: generation.id, status: In([...IN_FLIGHT]) },
+    })
+    await this.failInterrupted(rows)
+    return rows.some(row => IN_FLIGHT.includes(row.status))
   }
 
   async isProposing(generation: VideoGenerationEntity): Promise<boolean> {

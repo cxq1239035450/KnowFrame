@@ -1,6 +1,6 @@
 /**
  * @file 企业画像查询服务
- * @description 为情报、视频解析当前空间的企业画像及知识归属，同时维护与行业采集配置的关联。删除、失败或缺失的画像不转交给其他企业。
+ * @description 为情报、视频解析当前空间的企业画像及知识归属，同时维护与行业采集配置的关联（配置删除时解除关联，画像可重新创建配置）。删除、失败或缺失的画像不转交给其他企业。
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -65,6 +65,12 @@ export class EnterpriseProfileQueryService {
     await assertWorkspaceReference(this.profileRepository.manager, 'topic', topicId)
     const update = await this.profileRepository.update({ id: profileId }, { topicId })
     if (!update.affected) throw BusinessException.notFound('企业画像', profileId)
+  }
+
+  /** 行业采集配置删除后解除画像上的关联，画像页回到“创建配置”；返回解除的画像数 */
+  async detachTopic(topicId: string): Promise<number> {
+    const update = await this.profileRepository.update({ topicId }, { topicId: null })
+    return update.affected ?? 0
   }
 
   private async findOrFail(profileId: string): Promise<EnterpriseProfileEntity> {

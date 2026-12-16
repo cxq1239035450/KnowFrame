@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务服务
- * @description 视频工作室生成任务的对外入口，供控制器、镜头恢复与首页对话调用：创建、查询、生产提交分别委托创建、查询与生产服务；重新生成脚本、定向优化、脚本初审与发布文案修改在此直接处理。推进步骤统一经流水线服务。
+ * @description 视频工作室生成任务的对外入口，供控制器、镜头恢复与首页对话调用：创建、查询、生成前预检与生产提交分别委托创建、查询与生产服务；重新生成脚本、定向优化与发布文案修改在此直接处理。推进步骤统一经流水线服务。
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -9,6 +9,8 @@ import {
   type ComposeVideoRequest,
   type CreateVideoGenerationRequest,
   type PageResult,
+  type ProductionCheckRequest,
+  type ProductionCheckResult,
   type ProductionReviewRequest,
   type RegenerateVideoScriptRequest,
   type RenderVideoRequest,
@@ -28,7 +30,6 @@ import { normalizePublishCopyEdits } from './script-normalize'
 import { type UploadedImage, VideoGenerationCreateService } from './video-generation-create.service'
 import { VideoGenerationQueryService } from './video-generation-query.service'
 import { VideoProductionService } from './video-production.service'
-import { VideoScriptReviewService } from './video-script-review.service'
 import { VideoStudioActivityService } from './video-studio-activity.service'
 import { STUDIO_STEP } from './video-studio.jobs'
 import { VideoStudioPipelineService } from './video-studio-pipeline.service'
@@ -47,7 +48,6 @@ export class VideoGenerationService {
     private readonly creator: VideoGenerationCreateService,
     private readonly production: VideoProductionService,
     private readonly activity: VideoStudioActivityService,
-    private readonly scriptReview: VideoScriptReviewService,
   ) {}
 
   meta(): VideoStudioMeta {
@@ -57,8 +57,9 @@ export class VideoGenerationService {
   async create(
     input: CreateVideoGenerationRequest,
     image?: UploadedImage,
+    firstFrame?: UploadedImage,
   ): Promise<VideoGeneration> {
-    return this.query.get(await this.creator.create(input, image))
+    return this.query.get(await this.creator.create(input, image, firstFrame))
   }
 
   async regenerateScript(
@@ -72,7 +73,7 @@ export class VideoGenerationService {
     await this.pipeline.submit(
       generation,
       STUDIO_STEP.SCRIPT,
-      { autoRevisionCount: 0 },
+      {},
       input.revisionNote ? { revisionNote: input.revisionNote } : {},
     )
     return this.query.get(id)
@@ -93,6 +94,10 @@ export class VideoGenerationService {
     return this.query.get(id)
   }
 
+  async checkProduction(id: string, input: ProductionCheckRequest): Promise<ProductionCheckResult> {
+    return this.production.checkProduction(id, input)
+  }
+
   async previewClips(id: string, edits: RenderVideoRequest): Promise<VideoClipPlan> {
     return this.production.previewClips(id, edits)
   }
@@ -104,21 +109,6 @@ export class VideoGenerationService {
 
   async compose(id: string, input: ComposeVideoRequest): Promise<VideoGeneration> {
     await this.production.compose(id, input)
-    return this.query.get(id)
-  }
-
-  /** 重新校验当前脚本；正在写新脚本或已有校验在执行时返回 409 */
-  async requestScriptReview(id: string): Promise<VideoGeneration> {
-    const generation = await this.pipeline.findOrFail(id)
-    if (!generation.script) throw BusinessException.invalidState('请先生成脚本')
-    const runtime = await this.query.runtimeOf(generation)
-    if (runtime.running) {
-      throw BusinessException.invalidState('任务执行中，请稍后再审核')
-    }
-    if (runtime.scriptReviewRunning) {
-      throw BusinessException.invalidState('脚本校验正在进行中，请稍后再试')
-    }
-    await this.scriptReview.submit(generation)
     return this.query.get(id)
   }
 

@@ -1,9 +1,12 @@
 /**
  * @file 视频工作室测试替身
- * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持 OR、大小写不敏感的字面子串、按字段相等、typeorm 范围运算符、IsNull、Not 与 In 过滤、排序、分页、计数、条件更新与条件删除，不连接数据库与 Redis。
+ * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持 OR、大小写不敏感的字面子串、按字段相等、typeorm 范围运算符、IsNull、Not 与 In 过滤、排序、分页、计数、条件更新（含 `"列" + n` 形式的自增表达式）与条件删除，不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
+import { InMemoryRepository as UniqueRepository } from '@utils/__test__/in-memory.fakes'
+import type { VideoDraftRevisionEntity } from '../entities/video-draft-revision.entity'
+import { VideoDraftHistoryService } from '../studio/video-draft-history.service'
 
 type Row = { id: string }
 type Where = Record<string, unknown>
@@ -42,6 +45,21 @@ function matchesOperator(operator: FindOperator<unknown>, actual: unknown): bool
 }
 
 const field = (row: Row, key: string): unknown => (row as Record<string, unknown>)[key]
+
+const INCREMENT = /^"(\w+)" \+ (\d+)$/
+
+/** 把 TypeORM 原生 SQL 表达式（仅支持 `"列" + n` 自增）换算为写入值 */
+function resolvePatch(row: Row, patch: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(patch).map(([key, value]) => {
+      if (typeof value !== 'function') return [key, value]
+      const expression = String((value as () => unknown)())
+      const match = INCREMENT.exec(expression)
+      if (!match) throw new Error(`内存仓储不支持表达式：${expression}`)
+      return [key, Number(field(row, key) ?? 0) + Number(match[2])]
+    }),
+  )
+}
 
 function matches(row: Row, where: Where | Where[] | undefined): boolean {
   if (!where) return true
@@ -147,11 +165,14 @@ export class InMemoryRepository<T extends Row> {
     let affected = 0
     for (const row of this.rows.values()) {
       if (!matches(row, where)) continue
-      Object.assign(row, patch, { updatedAt: this.now() })
+      Object.assign(row, resolvePatch(row, patch as Record<string, unknown>), {
+        updatedAt: this.now(),
+      })
       affected += 1
     }
     return { affected }
   }
+
 }
 
 export interface QueuedJob {
@@ -176,6 +197,14 @@ export class FakeQueue {
 /** 按键返回固定值的 ConfigService 替身；未列出的键返回 fallback */
 export function fakeConfig(values: Record<string, unknown>, fallback: unknown = 1234): never {
   return { get: (key: string) => (key in values ? values[key] : fallback) } as never
+}
+
+/** 基于内存仓储的草稿历史版本服务；revisions 与数据库一样按任务与版本号唯一 */
+export function createDraftHistory(
+  generations: unknown,
+  revisions = new UniqueRepository<VideoDraftRevisionEntity>({}, [['generationId', 'revision']]),
+): VideoDraftHistoryService {
+  return new VideoDraftHistoryService(generations as never, revisions as never)
 }
 
 /** 1×1 透明 PNG */

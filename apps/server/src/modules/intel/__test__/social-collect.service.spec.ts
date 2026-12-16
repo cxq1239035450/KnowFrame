@@ -1,6 +1,6 @@
 /**
  * @file 爆款内容采集服务测试
- * @description 验证按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）调用 Agent（幂等键 <批次 id>-social），写入新内容（记录配置、版位、市场与语言）并记录批次的内容 id，已采集过的内容只合并非空的新数据（页面核对的数据依据不被搜索摘录降级），重试时上一次写入的内容仍计入本批次，按检索策略在提示词中附上同一配置这些版位上批次创建前首次采集的链接、轮换的搜索角度与画像扩充搜索词（全部关闭时不附），推进了批次状态且有首次采集到的内容时发布 intel.social.collected 事件（带新内容 id 与补充维度），没有内容时直接完成，以及结果不合格、没有版位或没有关键词时判定为不可重试。
+ * @description 验证按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）调用 Agent（幂等键 <批次 id>-social；配置在批次执行前被删除时仍使用原名称），写入新内容（记录配置、版位、市场与语言）并记录批次的内容 id，已采集过的内容只合并非空的新数据（页面核对的数据依据不被搜索摘录降级），重试时上一次写入的内容仍计入本批次，按检索策略在提示词中附上同一配置这些版位上批次创建前首次采集的链接、轮换的搜索角度与画像扩充搜索词（全部关闭时不附），推进了批次状态且有首次采集到的内容时发布 intel.social.collected 事件（带新内容 id 与补充维度），没有内容时直接完成，以及结果不合格、没有版位或没有关键词时判定为不可重试。
  */
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { UnrecoverableError } from 'bullmq'
@@ -133,6 +133,19 @@ describe('SocialCollectService', () => {
       analysisAspects: collection.analysisAspects,
     })
     expect(collected[0]!.newVideoIds.sort()).toEqual([...saved.videoIds].sort())
+  })
+
+  it('配置在批次执行前被删除时，提示词仍使用原行业名称', async () => {
+    const topic = topics.seed(topicRow('户外储能'))
+    const collection = collections.seed(socialCollectionRow(topic.id))
+    await topics.softDelete({ id: topic.id })
+    const collect = jest.spyOn(agent, 'collectSocialVideos')
+
+    await service.run(collection)
+
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.stringContaining('行业：户外储能') }),
+    )
   })
 
   it('结合企业画像：提示词带画像要点，命中“不想要的内容”的内容被确定性丢弃', async () => {

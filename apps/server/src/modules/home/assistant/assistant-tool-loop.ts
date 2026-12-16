@@ -1,6 +1,6 @@
 /**
  * @file 首页助手多步工具循环
- * @description 由后端控制的工具调用循环，提供 agent（AGENT_PORT 结构化输出，每一步返回要调用的工具）与 llm（LLM_PORT 原生 Function Calling）两种驱动：每步把模型请求的工具交给注册表执行（只读工具并行、L1 依次执行、L2 只登记待确认单），把结果回传给模型继续推理；最多执行 ASSISTANT_MAX_TOOL_STEPS 步、记录 ASSISTANT_MAX_TOOL_CALLS 个调用，用完后要求模型直接回答。工具调用 id 为确定性的 `<messageId>-step-<步数>-<序号>`。每步结束后通过回调持久化轨迹，便于失败时保留已执行的记录。
+ * @description 由后端控制的工具调用循环，提供 agent（AGENT_PORT 结构化输出，每一步返回要调用的工具）与 llm（LLM_PORT 原生 Function Calling）两种驱动：每步把模型请求的工具交给绑定了会话作用范围的注册表执行（只读工具并行、草稿修改提案与 L1 依次执行、L2 只登记待确认单），把结果回传给模型继续推理；最多执行 ASSISTANT_MAX_TOOL_STEPS 步、记录 ASSISTANT_MAX_TOOL_CALLS 个调用，用完后要求模型直接回答。工具调用 id 为确定性的 `<messageId>-step-<步数>-<序号>`。每步结束后通过回调持久化轨迹，便于失败时保留已执行的记录。
  */
 import {
   ASSISTANT_MAX_TOOL_CALLS,
@@ -11,7 +11,11 @@ import {
 } from '@knowframe/shared'
 import type { AgentPort } from '@integrations/agent/agent.port'
 import type { LlmChatMessage, LlmPort } from '@integrations/llm/llm.port'
-import { isAssistantToolName, type HomeToolRegistry } from '../tools/home-tool.registry'
+import {
+  isAssistantToolName,
+  type ScopedToolRegistry,
+  type ToolInvocationResult,
+} from '../tools/home-tool.registry'
 import { parseAgentStep } from './assistant-normalize'
 import { type AgentStepTrace, agentStepJsonSchema, buildAgentStepPrompt } from './assistant-prompt'
 
@@ -57,9 +61,9 @@ const OVER_LIMIT_CONTENT = JSON.stringify({ error: '超出单次回答的工具�
 const tierOf = (name: string): AssistantToolTier =>
   isAssistantToolName(name) ? ASSISTANT_TOOL_TIERS[name] : AssistantToolTier.READ
 
-/** 执行一步工具调用：只读并行，L1 依次执行，L2 依次登记待确认单；超出 budget 的请求不执行 */
+/** 执行一步工具调用：只读并行，草稿修改提案与 L1 依次执行，L2 依次登记待确认单；超出 budget 的请求不执行 */
 export async function runToolStep(
-  registry: HomeToolRegistry,
+  registry: ScopedToolRegistry,
   messageId: string,
   step: number,
   requests: readonly ToolStepRequest[],
@@ -67,7 +71,7 @@ export async function runToolStep(
 ): Promise<ToolStepResult> {
   const slots = requests.map((request, index) => ({ request, index }))
   const accepted = slots.slice(0, Math.max(0, budget))
-  const outcomes = new Map<number, Awaited<ReturnType<HomeToolRegistry['invoke']>>>()
+  const outcomes = new Map<number, ToolInvocationResult>()
   const invoke = async (slot: (typeof slots)[number]): Promise<void> => {
     outcomes.set(
       slot.index,
@@ -82,7 +86,7 @@ export async function runToolStep(
   await Promise.all(
     accepted.filter(slot => tierOf(slot.request.name) === AssistantToolTier.READ).map(invoke),
   )
-  for (const tier of [AssistantToolTier.L1, AssistantToolTier.L2]) {
+  for (const tier of [AssistantToolTier.PROPOSAL, AssistantToolTier.L1, AssistantToolTier.L2]) {
     for (const slot of accepted.filter(item => tierOf(item.request.name) === tier)) {
       await invoke(slot)
     }
@@ -103,11 +107,12 @@ const stringifyArgs = (raw: unknown): string =>
 
 /** agent 驱动：每一步调用 answerAssistant，按结构化输出中的 toolCalls 执行工具，直到不再调用工具 */
 export async function runAgentToolLoop(
-  deps: { agent: AgentPort; registry: HomeToolRegistry },
+  deps: { agent: AgentPort; registry: ScopedToolRegistry },
   input: ToolLoopInput,
 ): Promise<ToolLoopResult> {
   const calls: AssistantToolCall[] = []
   const steps: AgentStepTrace[] = []
+  const definitions = deps.registry.definitions()
   let durationMs = 0
   for (let step = 1; ; step++) {
     const allowTools = step <= ASSISTANT_MAX_TOOL_STEPS && calls.length < ASSISTANT_MAX_TOOL_CALLS
@@ -116,10 +121,13 @@ export async function runAgentToolLoop(
       prompt: buildAgentStepPrompt({
         context: input.context,
         question: input.question,
-        tools: allowTools ? deps.registry.definitions() : null,
+        tools: allowTools ? definitions : null,
         steps,
       }),
-      outputSchema: agentStepJsonSchema(allowTools),
+      outputSchema: agentStepJsonSchema(
+        allowTools,
+        definitions.map(tool => tool.name),
+      ),
       timeoutMs: input.timeoutMs,
     })
     durationMs += output.durationMs
@@ -157,7 +165,7 @@ export async function runAgentToolLoop(
 
 /** llm 驱动：原生 Function Calling，把工具结果作为 tool 消息回传，直到模型不再请求工具 */
 export async function runLlmToolLoop(
-  deps: { llm: LlmPort; registry: HomeToolRegistry },
+  deps: { llm: LlmPort; registry: ScopedToolRegistry },
   input: ToolLoopInput & { history: readonly LlmChatMessage[] },
 ): Promise<ToolLoopResult> {
   const calls: AssistantToolCall[] = []

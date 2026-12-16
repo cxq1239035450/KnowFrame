@@ -1,14 +1,17 @@
 /**
  * @file 分镜图片资源绑定
- * @description 只允许本任务的普通参考图参与绑定。存在分镜资源绑定时各生成段只提取正文引用的图片，避免新增第 7 张参考图触发前序镜头缓存失效；审核和生成共用正文匹配与图片编号规则，不向模型发送文件名或资源 ID。
+ * @description 只允许本任务的普通参考图参与绑定。存在分镜资源绑定时各生成段只提取正文引用的图片，避免新增第 7 张参考图触发前序镜头缓存失效；审核和生成共用正文匹配与图片编号规则，不向模型发送文件名或资源 ID。另给出首帧起拍时第 1 段包含的分镜（这些分镜不使用参考图，素材拓展与角色自动绑定据此跳过），以及资源图片失效的分镜供预检逐项列出。
  */
 import {
   VIDEO_SEGMENT_REFERENCES,
   findVideoResourceMentions,
   VideoClipGuideMode,
+  VideoClipSplitMode,
   VideoResourceKind,
   VideoContinuation,
   type VideoShot,
+  videoClipSegments,
+  WHOLE_VIDEO_SHOT_INDEX,
 } from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
 
@@ -28,17 +31,43 @@ const RESOURCE_LABEL: Record<VideoResourceKind, string> = {
   [VideoResourceKind.PROP]: '道具',
 }
 
+/** 资源图片不在本任务参考图中的分镜下标 */
+export function invalidResourceShots(
+  shots: readonly VideoShot[],
+  referenceIds?: readonly string[],
+): number[] {
+  return shots.flatMap((shot, index) =>
+    shot.resources?.some(item => !referenceIds?.includes(item.imageId)) ? [index] : [],
+  )
+}
+
+export function invalidResourceMessage(index: number): string {
+  return `镜头 ${index + 1} 的资源图片不在本任务的参考图中，请解除绑定或重新选择参考图后再审核。`
+}
+
 export function assertShotResources(
   shots: readonly VideoShot[],
   referenceIds?: readonly string[],
 ): void {
-  shots.forEach((shot, index) => {
-    if (shot.resources?.some(item => !referenceIds?.includes(item.imageId))) {
-      throw BusinessException.invalidState(
-        `镜头 ${index + 1} 的资源图片不在本任务的参考图中，请解除绑定或重新选择参考图后再审核。`,
-      )
-    }
-  })
+  const [index] = invalidResourceShots(shots, referenceIds)
+  if (index !== undefined) throw BusinessException.invalidState(invalidResourceMessage(index))
+}
+
+/**
+ * 首帧起拍时第 1 段只使用首帧图，不发送三视图与参考图；返回第 1 段包含的分镜下标。
+ * 整段生成时全片只有一段，返回全部分镜；参考图引导时返回空数组。
+ */
+export function firstFrameLockedShots(
+  shots: readonly VideoShot[],
+  splitMode: VideoClipSplitMode | null | undefined,
+  guideMode: VideoClipGuideMode | null | undefined,
+): number[] {
+  if (guideMode !== VideoClipGuideMode.FIRST_FRAME) return []
+  const first = videoClipSegments(shots, splitMode ?? VideoClipSplitMode.PER_SHOT)[0]
+  if (!first) return []
+  if (first.shotIndex === WHOLE_VIDEO_SHOT_INDEX) return shots.map((_, index) => index)
+  const end = first.shotEndIndex ?? first.shotIndex
+  return Array.from({ length: end - first.shotIndex + 1 }, (_, i) => first.shotIndex + i)
 }
 
 export function hasBoundResources(shots: readonly VideoShot[]): boolean {

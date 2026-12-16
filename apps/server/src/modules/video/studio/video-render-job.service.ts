@@ -1,6 +1,6 @@
 /**
  * @file 视频渲染任务执行服务
- * @description 执行 video-studio 队列中的镜头与合成步骤：生成前复核审核版本与内容护栏后生成镜头，按生成分组保存素材选择与独立字幕，自动合成先保存剪辑快照再切换到合成阶段，中断恢复时只读已保存的剪辑；成片在同一生成任务内按内容哈希去重登记。
+ * @description 执行 video-studio 队列中的镜头与合成步骤：生成前复核审核版本（用户提交时确认跳过审核的只核对分镜资源）与内容护栏后生成镜头，按生成分组保存素材选择与独立字幕，自动合成先保存剪辑快照再切换到合成阶段，中断恢复时只读已保存的剪辑；剪辑选了素材库背景音乐时经素材库服务取用并记一次使用，音乐已归档、不存在或文件丢失时改用自动生成的配乐并记录告警，不让合成失败；成片在同一生成任务内按内容哈希去重登记。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -16,6 +16,7 @@ import {
 } from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
+import { AssetLibraryService } from '@modules/asset/asset-library.service'
 import { isUniqueViolation } from '@utils/db-error.util'
 import { sha256, sha256File } from '@utils/hash.util'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
@@ -27,6 +28,7 @@ import {
   type ClipComposeResult,
   type ClipComposer,
   type ComposeClip,
+  type ComposeMusicTrack,
   type FileComposition,
 } from '../compose/clip-composer'
 import { ReferenceImageService } from '../references/reference-image.service'
@@ -98,6 +100,7 @@ export class VideoRenderJobService {
     private readonly productViews: ProductViewService,
     private readonly referenceImages: ReferenceImageService,
     private readonly state: VideoStudioJobStateService,
+    private readonly assets: AssetLibraryService,
   ) {}
 
   async run(data: StudioRenderJobData, jobId: string): Promise<StudioJobResult> {
@@ -119,7 +122,7 @@ export class VideoRenderJobService {
       let clips =
         step === STUDIO_STEP.COMPOSE
           ? await this.clipJobs.loadForEdit(generation)
-          : await this.generateClips(generation, data.approvedNewShotIndices, data.parallelism)
+          : await this.generateClips(generation, data)
       const retained =
         step === STUDIO_STEP.RENDER &&
         generation.edit &&
@@ -154,6 +157,7 @@ export class VideoRenderJobService {
       }
       // 旧版一键合成使用当前分镜字幕和音频设置，不能把上次剪辑的镜头选择附到新成片上。
       const appliedEdit = edit ?? generatedEdit(generation, clips)
+      const musicTrack = edit ? await this.musicTrack(generation.id, edit.finish) : undefined
       const composeInput: ClipComposeInput = {
         ...(edit && {
           captions: edit.captions,
@@ -161,6 +165,7 @@ export class VideoRenderJobService {
           finish: edit.finish,
           ...(edit.finish?.narration && { language: generation.outputLanguage }),
         }),
+        ...(musicTrack && { musicTrack }),
         clips,
         jobKey: jobId,
         title,
@@ -209,10 +214,41 @@ export class VideoRenderJobService {
     }
   }
 
+  /** 配乐只是包装：曲库音乐已归档、已删除或文件丢失时改用自动生成的配乐，不让合成失败 */
+  private async musicTrack(
+    generationId: string,
+    finish: VideoEdit['finish'],
+  ): Promise<ComposeMusicTrack | undefined> {
+    const assetId = finish?.music ? finish.musicAssetId : undefined
+    if (!assetId) return undefined
+    let picked: Awaited<ReturnType<AssetLibraryService['pickAudio']>>
+    try {
+      picked = await this.assets.pickAudio(assetId)
+    } catch (error) {
+      if (!(error instanceof BusinessException)) throw error
+      this.logger.warn({
+        msg: '素材库配乐不可用，改用自动生成的配乐',
+        generationId,
+        assetId,
+        reason: error.message,
+      })
+      return undefined
+    }
+    if (!(await this.storage.stat(picked.storageKey))) {
+      this.logger.warn({ msg: '素材库配乐文件不存在，改用自动生成的配乐', generationId, assetId })
+      return undefined
+    }
+    await this.assets.recordUse(assetId)
+    return {
+      assetId,
+      extension: picked.extension,
+      open: () => this.storage.getStream(picked.storageKey),
+    }
+  }
+
   private async generateClips(
     generation: VideoGenerationEntity,
-    approvedNewShotIndices?: number[],
-    parallelism?: number,
+    { approvedNewShotIndices, parallelism, skipReview }: StudioRenderJobData,
   ): Promise<ComposeClip[]> {
     const guardIssue = findVideoProductionGuardIssue({
       script: generation.script,
@@ -222,7 +258,7 @@ export class VideoRenderJobService {
     if (guardIssue) throw BusinessException.invalidState(guardIssue)
     const sheet = await this.productViews.confirmedSheet(generation)
     const assets = await this.referenceImages.loadForRender(generation)
-    requireProductionReview(generation, assets)
+    requireProductionReview(generation, assets, { skipReview: skipReview === true })
     return this.clipJobs.generate(
       generation,
       { ...(sheet && { sheet }), ...assets },

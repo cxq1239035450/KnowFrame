@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务实体
- * @description 视频工作室的生成任务：创作模板（外贸产品 / 自由创作）、用户素材（文案、参考图片、时长、画幅、发布目标、内容风格与画面风格、可选的行业）、Agent 写出的脚本、提示词、发布文案、推荐 Hashtag 与创作依据、写脚本时参考的行业版位画像、爆款规律与知识库资料、bot 脚本审核意见与最近一次定向优化范围、执行状态、最近一次成片与独立剪辑快照，镜头原生声音开关、成片字幕烧录开关、画质、模型、生成方式（逐镜头或整段）与第一段引导方式（参考图或首帧）、写脚本时结合的企业画像与外贸预设配置（自由创作为空），当前选用与人工确认的产品三视图设定图，以及素材拓展需求分析的版本号与失败原因。attempt 每提交一次脚本、定向优化、生成前审核或渲染加 1、scriptReviewAttempt 每提交一次脚本校验加 1，用于生成幂等 jobId 并识别过期的队列任务。
+ * @description 视频工作室的生成任务：创作模板（外贸产品 / 自由创作）、用户素材（文案、参考图片、时长、画幅、发布目标、内容风格与画面风格、可选的行业）、Agent 写出的脚本、提示词、发布文案、推荐 Hashtag 与创作依据、写脚本时参考的行业版位画像、爆款规律与知识库资料、bot 脚本审核意见（含审核时的内容摘要，用于说明审核失效原因）与最近一次定向优化范围、最近一次写脚本时采用的镜头生成设置、执行状态、最近一次成片与独立剪辑快照，镜头原生声音开关、成片字幕烧录开关、画质、模型、生成方式（逐镜头或整段）与第一段引导方式（参考图或首帧）、写脚本时结合的企业画像与外贸预设配置（自由创作为空）、创建时选用的角色卡名称快照，当前选用与人工确认的产品三视图设定图，以及素材拓展需求分析的版本号与失败原因。attempt 每提交一次脚本、定向优化、生成前审核或渲染加 1；draftRevision 在草稿内容（脚本、分镜、提示词与镜头生成设置）每变化一次加 1，与 attempt 独立，历史快照见 video_draft_revisions；scriptReviewAttempt 每提交一次脚本校验加 1，用于生成幂等 jobId 并识别过期的队列任务。
  */
 import {
   Column,
@@ -31,8 +31,10 @@ import type {
   VideoGenerationStage,
   VideoGenerationStatus,
   VideoEdit,
+  VideoGenerationCharacter,
   VideoShot,
   VideoRevisionTarget,
+  VideoScriptSettings,
   VideoTradeOptions,
 } from '@knowframe/shared'
 import { VideoRenderEntity } from './video-render.entity'
@@ -41,6 +43,21 @@ import { VideoRenderEntity } from './video-render.entity'
 export interface ProductViewIds {
   sheet?: string
   skipped?: boolean
+}
+
+/** 生成前审核时的内容摘要，审核失效时逐项比对得出具体原因；不对客户端暴露 */
+export interface ProductionReviewBasis {
+  /** 标题、脚本、分镜（含资源绑定）、提示词、时长与画幅的哈希 */
+  content: string
+  splitMode: VideoClipSplitMode
+  guideMode: VideoClipGuideMode
+  clipAudio: boolean
+  clipModel: VideoClipModel | null
+  firstFrame: string | null
+  references: string[]
+  /** 已确认的三视图设定图 id，跳过时为 skipped */
+  sheet: string | null
+  imageKey: string | null
 }
 
 @Entity('video_generations')
@@ -193,6 +210,14 @@ export class VideoGenerationEntity {
   })
   tradeOptions: VideoTradeOptions | null
 
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    comment:
+      '创建时选用的角色卡（id 与名称快照，最多 3 个）；写脚本时按 id 读取最新设定，为空表示未选用',
+  })
+  characters?: VideoGenerationCharacter[] | null
+
   @Column({ type: 'varchar', length: 120, nullable: true, comment: '视频标题' })
   title: string | null
 
@@ -240,8 +265,13 @@ export class VideoGenerationEntity {
   @Column({ type: 'int', default: 0, comment: '已提交的脚本与渲染次数，用于生成幂等 jobId' })
   attempt: number
 
-  @Column({ type: 'int', default: 0, comment: '由 bot 校验自动触发的脚本修订次数' })
-  autoRevisionCount: number
+  @Column({
+    type: 'int',
+    default: 0,
+    comment:
+      '草稿版本号：脚本、分镜、提示词或镜头生成设置每变化一次加 1，保存草稿时作为条件防止覆盖；与 attempt 相互独立',
+  })
+  draftRevision: number
 
   @Column({
     type: 'jsonb',
@@ -299,10 +329,19 @@ export class VideoGenerationEntity {
   })
   scriptReviewStatus: BotReviewStatus | null
 
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    comment:
+      '最近一次写脚本时采用的镜头生成设置（原生声音、字幕、生成方式、引导方式、模型、是否已有首帧图）；之后改动这些设置时页面据此提示重写脚本，为空表示旧任务或尚未写脚本',
+  })
+  scriptSettings?: VideoScriptSettings | null
+
   @Column({ type: 'jsonb', nullable: true, comment: 'bot 对当前脚本给出的评分表' })
   scriptReviewScorecard:
     | (Scorecard & {
         productionHash?: string
+        productionBasis?: ProductionReviewBasis
         revisedTarget?: VideoRevisionTarget
       })
     | null

@@ -1,6 +1,6 @@
 /**
  * @file 镜头队列中断恢复
- * @description 仅在 worker 内按企业巡检已经失去活跃队列任务的生成记录（支持仅生成素材与自动合成任务）。仅允许复用、查单、下载已有素材，不安全的计划按轮次结束并交给用户重新确认；同一任务连续自动恢复达到上限后熔断，防止外部异常卡单无限递增轮次。另外逐个取回已无执行器跟进的执行中镜头（不论生成任务当前状态），只查单下载、不推进生成任务。
+ * @description 仅在 worker 内按企业巡检已经失去活跃队列任务的生成记录（支持仅生成素材与自动合成任务）。仅允许复用、查单、下载已有素材，不安全的计划按轮次结束并交给用户重新确认，原任务已确认跳过生成前审核的恢复时沿用该确认；同一任务连续自动恢复达到上限后熔断，防止外部异常卡单无限递增轮次。另外逐个取回已无执行器跟进的执行中镜头（不论生成任务当前状态），只查单下载、不推进生成任务。
  */
 import {
   Injectable,
@@ -116,6 +116,7 @@ export class ClipRecoveryService implements OnApplicationBootstrap, OnApplicatio
               }
               const recovery = {
                 ...(job.data.autoEdit && { autoEdit: job.data.autoEdit }),
+                ...(job.data.skipReview && { skipReview: true }),
                 attempt,
                 approvedNewShotIndices: [],
                 regenerateClipIds: [],

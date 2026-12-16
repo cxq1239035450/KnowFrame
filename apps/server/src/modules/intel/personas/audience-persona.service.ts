@@ -183,7 +183,7 @@ export class AudiencePersonaService {
     }
 
     const topic = persona.topicId
-      ? await this.topicRepository.findOne({ where: { id: persona.topicId } })
+      ? await this.topicRepository.findOne({ where: { id: persona.topicId }, withDeleted: true })
       : null
     if (persona.topicId && !topic) {
       throw new UnrecoverableError(`行业采集配置不存在：${persona.topicId}`)
@@ -379,7 +379,7 @@ export class AudiencePersonaService {
     const profile = persona.profile
     if (!profile) throw new UnrecoverableError(`用户画像缺少内容：${persona.id}`)
     const [names, collection] = await Promise.all([
-      loadTopicNames(this.topicRepository, [persona.topicId]),
+      loadTopicNames(this.topicRepository, [persona.topicId], { markDeleted: false }),
       persona.collectionId
         ? this.collectionRepository.findOne({ where: { id: persona.collectionId } })
         : Promise.resolve(null),

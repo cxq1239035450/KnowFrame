@@ -1,10 +1,11 @@
 /**
  * @file 首页对话工具注册表
- * @description 汇总 24 个首页对话工具，提供给模型的工具定义（入参 JSON Schema 由 shared 中的 Zod schema 生成），并按风险分级调用：先用工具入参 schema 校验模型给出的参数，read 与 L1 直接执行，L2 只做预检并登记为待确认单（带风险提示），由用户确认后再通过 executeConfirmed 执行。业务异常、参数错误统一转换为给模型看的可读错误与 failed 记录，不向外抛出。只调用各业务模块导出的服务。
+ * @description 汇总 31 个对话工具，按会话作用范围提供给模型的工具定义（首页会话 24 个；视频生成任务的创作助手会话只有 6 个视频草稿只读工具、草稿修改提案与知识库检索，任务 id 取自会话，调用范围外的工具直接拒绝；入参 JSON Schema 由 shared 中的 Zod schema 生成），并按风险分级调用：先用工具入参 schema 校验模型给出的参数，read 与 L1 直接执行，proposal 预演后把提案登记在调用记录上（状态 proposed，不写入草稿），L2 只做预检并登记为待确认单（带风险提示），由用户确认后再通过 executeConfirmed 执行。业务异常、参数错误统一转换为给模型看的可读错误与 failed 记录，不向外抛出。只调用各业务模块导出的服务。
  */
 import { Injectable } from '@nestjs/common'
 import { z, ZodError } from 'zod'
 import {
+  ASSISTANT_SCOPE_TOOLS,
   ASSISTANT_TOOL_ARGS_SCHEMAS,
   ASSISTANT_TOOL_LABELS,
   ASSISTANT_TOOL_SECTIONS,
@@ -12,9 +13,11 @@ import {
   ASSISTANT_TOOL_TIERS,
   ASSISTANT_TOOL_TITLE_MAX_CHARS,
   type AssistantToolCall,
+  AssistantConversationScope,
   AssistantToolCallStatus,
   AssistantToolName,
   AssistantToolTier,
+  type VideoDraftProposal,
 } from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
 import type { LlmToolDefinition } from '@integrations/llm/llm.port'
@@ -26,12 +29,19 @@ import { IntelTopicService } from '@modules/intel/topics/intel-topic.service'
 import { KnowledgeCandidateReviewService } from '@modules/knowledge/candidates/knowledge-candidate-review.service'
 import { KnowledgeSearchService } from '@modules/knowledge/search/knowledge-search.service'
 import { VideoPublicationService } from '@modules/video/publish/video-publication.service'
+import { VideoDraftAssistantService } from '@modules/video/studio/video-draft-assistant.service'
 import { VideoGenerationService } from '@modules/video/studio/video-generation.service'
 import { toErrorMessage } from '@utils/queue-job.util'
-import type { HomeToolDefinition, HomeToolMap, HomeToolOutcome } from './home-tool.types'
+import type {
+  HomeToolContext,
+  HomeToolDefinition,
+  HomeToolMap,
+  HomeToolOutcome,
+} from './home-tool.types'
 import { createIntelTools } from './intel.tools'
 import { createKnowledgeTools } from './knowledge.tools'
 import { serializeToolResult } from './tool-result'
+import { createVideoDraftTools } from './video-draft.tools'
 import { createVideoTools } from './video.tools'
 
 /** 模型请求调用的一个工具 */
@@ -50,10 +60,22 @@ export interface ToolInvocationResult {
   content: string
 }
 
+/** 会话作用范围：首页会话，或某个视频生成任务的创作助手会话 */
+export type AssistantToolScope =
+  | { kind: typeof AssistantConversationScope.GLOBAL }
+  | { kind: typeof AssistantConversationScope.VIDEO_GENERATION; generationId: string }
+
+export const GLOBAL_TOOL_SCOPE: AssistantToolScope = { kind: AssistantConversationScope.GLOBAL }
+
+/** 绑定了作用范围的工具集，供工具循环使用 */
+export interface ScopedToolRegistry {
+  definitions(): LlmToolDefinition[]
+  invoke(input: ToolInvocation): Promise<ToolInvocationResult>
+}
+
 const TOOL_NAMES = new Set<string>(Object.values(AssistantToolName))
 
-export const isAssistantToolName = (name: string): name is AssistantToolName =>
-  TOOL_NAMES.has(name)
+export const isAssistantToolName = (name: string): name is AssistantToolName => TOOL_NAMES.has(name)
 
 const truncate = (text: string, max: number): string => {
   const chars = Array.from(text)
@@ -86,7 +108,7 @@ const errorContent = (message: string): string => JSON.stringify({ error: messag
 @Injectable()
 export class HomeToolRegistry {
   private readonly tools: HomeToolMap
-  private cachedDefinitions: LlmToolDefinition[] | null = null
+  private readonly cachedDefinitions = new Map<AssistantConversationScope, LlmToolDefinition[]>()
 
   constructor(
     topics: IntelTopicService,
@@ -98,17 +120,29 @@ export class HomeToolRegistry {
     candidates: KnowledgeCandidateReviewService,
     generations: VideoGenerationService,
     publications: VideoPublicationService,
+    drafts: VideoDraftAssistantService,
   ) {
     this.tools = {
       ...createIntelTools({ topics, items, socialVideos, personas, collections }),
       ...createKnowledgeTools({ search, candidates }),
       ...createVideoTools({ generations, publications }),
+      ...createVideoDraftTools({ drafts }),
     }
   }
 
-  /** 提供给模型的工具定义，顺序与 AssistantToolName 一致 */
-  definitions(): LlmToolDefinition[] {
-    this.cachedDefinitions ??= Object.values(AssistantToolName).map(name => ({
+  /** 绑定作用范围：只提供该范围可用的工具，视频草稿工具固定查询该任务 */
+  forScope(scope: AssistantToolScope): ScopedToolRegistry {
+    return {
+      definitions: () => this.definitions(scope),
+      invoke: input => this.invoke(input, scope),
+    }
+  }
+
+  /** 提供给模型的工具定义，顺序与 ASSISTANT_SCOPE_TOOLS 一致 */
+  definitions(scope: AssistantToolScope = GLOBAL_TOOL_SCOPE): LlmToolDefinition[] {
+    const cached = this.cachedDefinitions.get(scope.kind)
+    if (cached) return cached
+    const definitions = ASSISTANT_SCOPE_TOOLS[scope.kind].map(name => ({
       name,
       description: `［${ASSISTANT_TOOL_TIERS[name]}］${ASSISTANT_TOOL_LABELS[name]}：${this.tools[name].description}`,
       parameters: z.toJSONSchema(ASSISTANT_TOOL_ARGS_SCHEMAS[name], { io: 'input' }) as Record<
@@ -116,15 +150,26 @@ export class HomeToolRegistry {
         unknown
       >,
     }))
-    return this.cachedDefinitions
+    this.cachedDefinitions.set(scope.kind, definitions)
+    return definitions
   }
 
-  /** 按风险分级调用一个工具：read / L1 直接执行，L2 预检后登记待确认单 */
-  async invoke(input: ToolInvocation): Promise<ToolInvocationResult> {
+  /** 按风险分级调用一个工具：read / L1 直接执行，L2 预检后登记待确认单；不属于当前作用范围的工具不执行 */
+  async invoke(
+    input: ToolInvocation,
+    scope: AssistantToolScope = GLOBAL_TOOL_SCOPE,
+  ): Promise<ToolInvocationResult> {
     if (!isAssistantToolName(input.name)) {
       return { call: null, content: errorContent(`没有名为 ${input.name} 的工具`) }
     }
+    if (!ASSISTANT_SCOPE_TOOLS[scope.kind].includes(input.name)) {
+      return { call: null, content: errorContent(`当前会话不能使用工具 ${input.name}`) }
+    }
     const name = input.name
+    const context: HomeToolContext =
+      scope.kind === AssistantConversationScope.VIDEO_GENERATION
+        ? { generationId: scope.generationId }
+        : {}
     let raw: Record<string, unknown> = {}
     let args: Record<string, unknown>
     try {
@@ -140,17 +185,26 @@ export class HomeToolRegistry {
       }
     }
 
-    if (ASSISTANT_TOOL_TIERS[name] === AssistantToolTier.L2) return this.register(name, input.id, args)
+    if (ASSISTANT_TOOL_TIERS[name] === AssistantToolTier.L2)
+      return this.register(name, input.id, args)
 
     try {
-      const outcome = await this.definitionOf(name).execute(args as never)
+      const outcome = await this.definitionOf(name).execute(args as never, context)
+      const proposed = ASSISTANT_TOOL_TIERS[name] === AssistantToolTier.PROPOSAL
       return {
-        call: this.record(name, input.id, args, AssistantToolCallStatus.EXECUTED, {
-          resultSummary: outcome.summary,
-          targetRefId: this.targetOf(outcome, args),
-          executedAt: new Date().toISOString(),
-        }),
-        content: serializeToolResult(outcome.result),
+        call: this.record(
+          name,
+          input.id,
+          args,
+          proposed ? AssistantToolCallStatus.PROPOSED : AssistantToolCallStatus.EXECUTED,
+          {
+            resultSummary: outcome.summary,
+            targetRefId: this.targetOf(outcome, args),
+            executedAt: new Date().toISOString(),
+            proposal: proposed ? outcome.proposal : undefined,
+          },
+        ),
+        content: serializeToolResult(outcome.result, outcome.budget),
       }
     } catch (error) {
       const message = toToolErrorMessage(error)
@@ -172,7 +226,7 @@ export class HomeToolRegistry {
         string,
         unknown
       >
-      const outcome = await this.definitionOf(call.toolName).execute(args as never)
+      const outcome = await this.definitionOf(call.toolName).execute(args as never, {})
       return {
         ...call,
         status: AssistantToolCallStatus.CONFIRMED,
@@ -249,6 +303,7 @@ export class HomeToolRegistry {
       warning?: string | null
       targetRefId?: string | null
       executedAt?: string
+      proposal?: VideoDraftProposal
     },
   ): AssistantToolCall {
     return {
@@ -266,6 +321,7 @@ export class HomeToolRegistry {
       targetSection: ASSISTANT_TOOL_SECTIONS[name],
       targetRefId: patch.targetRefId ?? null,
       executedAt: patch.executedAt ?? null,
+      ...(patch.proposal && { proposal: patch.proposal }),
     }
   }
 }

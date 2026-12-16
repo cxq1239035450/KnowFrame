@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室队列处理器测试
- * @description 验证脚本初审、定向改稿隔离、生成前版本复核、分组选材、独立字幕、合成去重与重试。
+ * @description 验证脚本写好后发布落定事件且不自动审核、按任务当前的镜头生成设置写脚本并记录写脚本采用的设置、定向改稿隔离、生成前版本复核、分组选材、独立字幕、合成去重与重试，以及素材库配乐的取用与不可用时改用自动生成的配乐。
  */
 import { Logger } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
@@ -15,9 +15,10 @@ import {
   VideoTradePresetId,
 } from '@knowframe/shared'
 import { JobName } from '@enums/queue.enum'
+import { BusinessException } from '@exceptions/business.exception'
 import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
-import { MockReviewerAdapter } from '@integrations/reviewer/adapters/mock.adapter'
 import { IntegrationError } from '@integrations/integration.error'
+import { HAPPYWAN_CAPABILITIES } from '@integrations/video-gen/video-gen.port'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { sha256 } from '@utils/hash.util'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
@@ -34,11 +35,10 @@ import { VideoScriptReferencesService } from '../studio/video-script-references.
 import { VideoStudioJobStateService } from '../studio/video-studio-job-state.service'
 import { productionHash } from '../studio/production-review'
 import { SCRIPT_JSON_SCHEMA } from '../studio/script-prompt'
-import { VideoScriptReviewService } from '../studio/video-script-review.service'
 import { VideoStudioJobService } from '../studio/video-studio-job.service'
 import { VideoStudioProcessor } from '../studio/video-studio.processor'
 import { VideoEvent, type VideoScriptSettledEvent } from '../video.events'
-import { FakeQueue, fakeConfig, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
+import { createDraftHistory, fakeConfig, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
 import { PROFILE_ID, tradeOptions, tradeProfileSample } from './video-trade.fixtures'
 
 const ENTRY_ID = '11111111-1111-4111-8111-111111111111'
@@ -149,6 +149,7 @@ const job = (
     approvedNewShotIndices?: number[]
     parallelism?: number
     autoEdit?: VideoFinish
+    skipReview?: boolean
   },
 ) =>
   ({
@@ -164,7 +165,6 @@ describe('VideoStudioProcessor', () => {
   let composer: MockClipComposer
   let clipJobs: { generate: jest.Mock; loadForEdit: jest.Mock }
   let storage: MockStorageAdapter
-  let reviewQueue: FakeQueue
   let knowledgeSearch: {
     search: jest.Mock
     findPlacementPersona: jest.Mock
@@ -179,18 +179,16 @@ describe('VideoStudioProcessor', () => {
   }
   let referenceImages: { loadForRender: jest.Mock }
   let enterpriseProfiles: { resolveContentOrNull: jest.Mock }
+  let assets: { pickAudio: jest.Mock; recordUse: jest.Mock }
+  const characters = {
+    loadBriefs: jest.fn(async () => []),
+    bindQuietly: jest.fn(async () => undefined),
+  }
+  const scriptReferenceImages = {
+    getSet: jest.fn(async () => ({ firstFrame: null, references: [] as { name?: string }[] })),
+  }
 
   const createProcessor = (topK: number): VideoStudioProcessor => {
-    const scriptReview = new VideoScriptReviewService(
-      generations as never,
-      reviewQueue as never,
-      new MockReviewerAdapter(),
-      fakeConfig({}),
-      new FakeQueue() as never,
-      events,
-      referenceImages as never,
-      { describe: jest.fn() } as never,
-    )
     const state = new VideoStudioJobStateService(generations as never, events)
     const jobService = new VideoStudioJobService(
       new VideoScriptJobService(
@@ -203,9 +201,13 @@ describe('VideoStudioProcessor', () => {
           knowledgeSearch as never,
           enterpriseProfiles as never,
         ),
-        scriptReview,
+        events,
         productViews as never,
         state,
+        characters as never,
+        createDraftHistory(generations),
+        scriptReferenceImages as never,
+        { capabilities: HAPPYWAN_CAPABILITIES } as never,
       ),
       new VideoRenderJobService(
         generations as never,
@@ -216,6 +218,7 @@ describe('VideoStudioProcessor', () => {
         productViews as never,
         referenceImages as never,
         state,
+        assets as never,
       ),
     )
     return new VideoStudioProcessor(jobService)
@@ -236,7 +239,7 @@ describe('VideoStudioProcessor', () => {
       ]),
     }
     storage = new MockStorageAdapter()
-    reviewQueue = new FakeQueue()
+    assets = { pickAudio: jest.fn(), recordUse: jest.fn(async () => undefined) }
     settled = []
     productViews = {
       startInitialQuietly: jest.fn(async () => undefined),
@@ -318,6 +321,7 @@ describe('VideoStudioProcessor', () => {
         scriptEngine: 'mock',
         renderId: null,
         error: null,
+        draftRevision: 1,
       })
       expect(saved?.title).toMatch(/^模拟脚本 /)
       expect(saved?.script).toContain('第 3 镜')
@@ -326,6 +330,35 @@ describe('VideoStudioProcessor', () => {
       expect(saved?.shots.at(-1)?.endSec).toBe(10)
     })
 
+    it('按任务当前的生成方式与首帧设置写脚本，并记录写脚本采用的设置', async () => {
+      const draft = jest.spyOn(agent, 'draftVideoScript')
+      scriptReferenceImages.getSet.mockResolvedValueOnce({
+        firstFrame: { id: 'frame' },
+        references: [{ name: ' 工厂 ' }, {}],
+      } as never)
+      const row = generations.seed(
+        generationRow({
+          clipSplitMode: 'per_shot',
+          clipGuideMode: 'first_frame',
+          clipModel: 'happywan-prime',
+          clipAudio: true,
+        }),
+      )
+      await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
+      const prompt = draft.mock.calls[0]?.[0].prompt
+      expect(prompt).toContain('每个分镜单独生成一个片段')
+      expect(prompt).toContain('首帧起拍，第 1 段')
+      expect(prompt).toContain('首帧图已上传')
+      expect(prompt).toContain('本任务已有参考图：工厂。')
+      expect(generations.rows.get(row.id)?.scriptSettings).toEqual({
+        clipAudio: true,
+        captionsEnabled: true,
+        clipSplitMode: 'per_shot',
+        clipGuideMode: 'first_frame',
+        clipModel: 'happywan-prime',
+        hasFirstFrame: true,
+      })
+    })
     it('关闭字幕的任务在脚本提示词中要求画面自明、字幕只作参考', async () => {
       const draft = jest.spyOn(agent, 'draftVideoScript')
       const row = generations.seed(generationRow({ captionsEnabled: false }))
@@ -336,7 +369,7 @@ describe('VideoStudioProcessor', () => {
       expect(draft.mock.calls[1]?.[0].prompt).not.toContain('成片不烧录字幕')
     })
 
-    it('写脚本前分类型检索知识库并去重，把命中资料编号注入提示词，写回引用并提交脚本校验', async () => {
+    it('写脚本前分类型检索知识库并去重，把命中资料编号注入提示词，写回引用并发布脚本落定事件', async () => {
       const draft = jest.spyOn(agent, 'draftVideoScript')
       const row = generations.seed(generationRow({}))
       await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
@@ -362,14 +395,29 @@ describe('VideoStudioProcessor', () => {
         personaCitation: null,
         trendCitation: null,
         creativeBasis: expect.objectContaining({ refs: ['K1'] }),
-        scriptReviewStatus: 'pending',
-        scriptReviewAttempt: 1,
+        scriptReviewStatus: null,
       })
-      expect(reviewQueue.add).toHaveBeenCalledWith(
-        JobName.STUDIO_SCRIPT_REVIEW,
-        { workspaceId: PROFILE_ID, generationId: row.id, reviewAttempt: 1 },
-        expect.objectContaining({ jobId: `${row.id}-script-review-1` }),
-      )
+      expect(settled).toEqual([{ generationId: row.id, error: null }])
+    })
+
+    it('选用角色卡时注入角色设定，脚本回写后再绑定角色参考图', async () => {
+      const lin = {
+        id: '66666666-6666-4666-8666-666666666666',
+        name: '小林',
+        appearance: '短发',
+        wardrobe: '',
+        personality: '',
+        speakingTone: '',
+        image: null,
+      }
+      characters.loadBriefs.mockClear().mockResolvedValueOnce([lin] as never)
+      characters.bindQuietly.mockClear()
+      const draft = jest.spyOn(agent, 'draftVideoScript')
+      const row = generations.seed(generationRow({}))
+      await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
+      expect(draft.mock.calls[0]?.[0].prompt).toContain('- 名称：小林\n  外观：短发')
+      expect(characters.bindQuietly).toHaveBeenCalledWith(row.id, 1, [lin])
+      expect(generations.rows.get(row.id)?.status).toBe(VideoGenerationStatus.SCRIPTED)
     })
 
     it('指定企业画像时只检索该企业的知识', async () => {
@@ -514,7 +562,7 @@ describe('VideoStudioProcessor', () => {
 
       const call = draft.mock.calls[0]?.[0]
       expect(call?.image).toEqual({ bytes: PNG_BYTES, extension: 'png' })
-      expect(call?.prompt).toContain('已附上一张参考图片')
+      expect(call?.prompt).toContain('已附上一张产品原图')
       expect(call?.prompt).toContain('旧脚本')
       expect(call?.prompt).toContain('更快')
     })
@@ -526,7 +574,7 @@ describe('VideoStudioProcessor', () => {
         processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 })),
       ).resolves.toEqual({ generationId: row.id, skipped: true })
       expect(draft).not.toHaveBeenCalled()
-      expect(reviewQueue.add).not.toHaveBeenCalled()
+      expect(settled).toEqual([])
       expect(generations.rows.get(row.id)?.status).toBe(VideoGenerationStatus.SCRIPTING)
     })
 
@@ -656,7 +704,6 @@ describe('VideoStudioProcessor', () => {
         expect(clipJobs.generate).not.toHaveBeenCalled()
         expect(knowledgeSearch.search).not.toHaveBeenCalled()
         expect(settled).toEqual([])
-        expect(reviewQueue.jobs).toHaveLength(0)
         expect(renders.rows.size).toBe(0)
       },
     )
@@ -715,10 +762,29 @@ describe('VideoStudioProcessor', () => {
         processor.process(
           job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: 2, operation: 'clips' }),
         ),
-      ).rejects.toThrow('Bot 审核')
+      ).rejects.toThrow('生成前审核已过期')
       expect(clipJobs.generate).not.toHaveBeenCalled()
       expect(row).toMatchObject({ status: VideoGenerationStatus.FAILED, failedStage: 'video' })
       expect(renders.rows.size).toBe(0)
+    })
+
+    it('用户确认跳过审核的任务，worker 不再复核审核版本', async () => {
+      const row = generations.seed(rendering())
+      referenceImages.loadForRender.mockResolvedValueOnce({
+        references: [{ key: 'replacement.png', extension: 'png', sha256: sha256(PNG_BYTES) }],
+      })
+      clipJobs.generate.mockResolvedValueOnce([
+        { shotIndex: 0, clipId: 'clip-1', video: Buffer.from('clip'), hasAudio: false },
+      ])
+      await processor.process(
+        job(JobName.STUDIO_RENDER, {
+          generationId: row.id,
+          attempt: 2,
+          operation: 'clips',
+          skipReview: true,
+        }),
+      )
+      expect(clipJobs.generate).toHaveBeenCalled()
     })
 
     it('自动包装失败保留合成快照，重试只读本地素材', async () => {
@@ -760,6 +826,64 @@ describe('VideoStudioProcessor', () => {
       )
       expect(row.status).toBe(VideoGenerationStatus.RENDERED)
       expect(clipJobs.generate).toHaveBeenCalledTimes(1)
+    })
+    it('自动合成取用素材库配乐并记一次使用，配乐不可用时改用自动生成的配乐', async () => {
+      const musicAssetId = '33333333-3333-4333-8333-333333333333'
+      await storage.put({
+        key: 'assets/ws/song.mp3',
+        body: Buffer.from('ID3'),
+        contentType: 'audio/mpeg',
+      })
+      assets.pickAudio.mockResolvedValueOnce({
+        id: musicAssetId,
+        name: '轻快钢琴',
+        storageKey: 'assets/ws/song.mp3',
+        contentType: 'audio/mpeg',
+        extension: 'mp3',
+        durationSec: 30,
+        licenseNote: '自有版权',
+      })
+      const clips = [{ shotIndex: 0, clipId: 'clip-1', video: Buffer.from('clip'), hasAudio: true }]
+      const autoEdit = { music: true, musicAssetId }
+      const compose = jest.spyOn(composer, 'compose')
+      const first = generations.seed(rendering({ clipAudio: true, captionsEnabled: true }))
+      clipJobs.generate.mockResolvedValueOnce(clips)
+      await processor.process(
+        job(JobName.STUDIO_RENDER, {
+          generationId: first.id,
+          attempt: 2,
+          operation: 'clips',
+          approvedNewShotIndices: [0],
+          autoEdit,
+        }),
+      )
+      expect(assets.pickAudio).toHaveBeenCalledWith(musicAssetId)
+      expect(assets.recordUse).toHaveBeenCalledWith(musicAssetId)
+      const input = compose.mock.lastCall?.[0]
+      expect(input?.musicTrack).toMatchObject({ assetId: musicAssetId, extension: 'mp3' })
+      expect((await input?.musicTrack?.open())?.read()).toEqual(Buffer.from('ID3'))
+
+      assets.pickAudio.mockRejectedValueOnce(BusinessException.invalidState('素材已归档'))
+      const second = generations.seed({
+        ...rendering({ clipAudio: true, captionsEnabled: true }),
+        id: '44444444-4444-4444-8444-444444444444',
+      })
+      clipJobs.generate.mockResolvedValueOnce(clips)
+      await processor.process(
+        job(JobName.STUDIO_RENDER, {
+          generationId: second.id,
+          attempt: 2,
+          operation: 'clips',
+          approvedNewShotIndices: [0],
+          autoEdit,
+        }),
+      )
+      expect(compose.mock.lastCall?.[0]).toMatchObject({ finish: autoEdit })
+      expect(compose.mock.lastCall?.[0].musicTrack).toBeUndefined()
+      expect(second.status).toBe(VideoGenerationStatus.RENDERED)
+      expect(Logger.prototype.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ generationId: second.id, assetId: musicAssetId }),
+      )
     })
     it('镜头生成完成后保存待剪辑快照，不执行合成', async () => {
       const row = generations.seed(rendering({ clipAudio: true, captionsEnabled: true }))

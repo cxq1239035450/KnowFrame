@@ -34,6 +34,7 @@ const OWNERS = new Map<string, Owner>([
   [JobName.PUBLICATION_PUBLISH, ['publicationId', 'video_publications', 'workspace_id']],
   [JobName.ASSISTANT_REPLY, ['messageId', 'assistant_messages', 'workspace_id']],
   [JobName.ENTERPRISE_PROFILE, ['profileId', 'enterprise_profiles', 'id']],
+  [JobName.CHARACTER_SHEET_GENERATE, ['characterId', 'characters', 'workspace_id']],
 ])
 
 const JobDataSchema = z.record(z.string(), z.unknown())

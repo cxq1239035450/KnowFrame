@@ -126,6 +126,8 @@ export const EnvSchema = z
     REVIEWER_PROVIDER: z.enum(['mock', 'rakazo']).default('mock'),
     /** 按链接下载视频（视频分析、爆款内容自动拆解）：mock（内置样例视频）或 ytdlp（本机 yt-dlp） */
     VIDEO_DOWNLOAD_PROVIDER: z.enum(['mock', 'ytdlp']).default('mock'),
+    /** 读取背景音乐时长：ffprobe（本机 FFPROBE_PATH，默认）或 mock（只解析 WAV 文件头）；探测失败时时长记为未知 */
+    MEDIA_PROBE_PROVIDER: z.enum(['mock', 'ffprobe']).default('ffprobe'),
 
     /** Mastra 服务地址（mastra dev 默认 http://localhost:4111），AGENT_PROVIDER=mastra 时必填 */
     MASTRA_API_URL: optionalString.pipe(z.url().optional()),
@@ -196,11 +198,9 @@ export const EnvSchema = z
     INTEL_PERSONA_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
     /** 爆款规律总结：Agent 总结一个采集批次的最长等待时间 */
     INTEL_SUMMARY_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
-    /** 是否开启每日定时采集（按启用中的行业采集配置，各采集一批热点资讯与爆款内容） */
+    /** 定时采集总开关；频率、执行时刻与采集内容在各行业采集配置中设置 */
     INTEL_SCHEDULE_ENABLED: z.stringbool().default(false),
-    /** 每日定时采集的 cron 表达式 */
-    INTEL_SCHEDULE_CRON: z.string().trim().min(1).default('0 8 * * *'),
-    /** 每日定时采集使用的时区（IANA 名称），也用于生成按日期去重的幂等键 */
+    /** 各配置执行时刻所用的时区（IANA 名称），也用于生成按日期去重的幂等键 */
     INTEL_SCHEDULE_TZ: z
       .string()
       .trim()
@@ -256,12 +256,6 @@ export const EnvSchema = z
     MATERIAL_PROPOSAL_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
     /** 素材拓展：本机 Agent 生成一张画面参考图的最长等待时间（与三视图同一通道，每张约数分钟） */
     MATERIAL_IMAGE_TIMEOUT_MS: z.coerce.number().int().positive().default(1_200_000),
-    /** 是否开启脚本 bot 校验驱动的自动修订 */
-    VIDEO_SCRIPT_AUTO_REVISE_ENABLED: z.stringbool().default(false),
-    /** 脚本自动修订触发分数线（bot 结论非 pass 或总分低于此分时自动修订） */
-    VIDEO_SCRIPT_AUTO_REVISE_MIN_SCORE: z.coerce.number().int().min(0).max(100).default(80),
-    /** 单个生成任务最多由 bot 校验自动触发的修订轮数（0 表示不自动修订） */
-    VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS: z.coerce.number().int().min(0).max(10).default(2),
     /** 旧版整片渲染器（mock、ffmpeg、remotion），仅保留在 media/ 中，视频生成主链路已改用镜头合成器，不再读取 */
     VIDEO_RENDERER: z.enum(['mock', 'ffmpeg', 'remotion']).default('mock'),
     /** ffmpeg / ffprobe 可执行文件：镜头合成、关键帧抽取与配图补边使用 */

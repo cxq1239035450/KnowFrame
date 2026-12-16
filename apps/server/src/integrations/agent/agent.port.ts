@@ -1,6 +1,6 @@
 /**
  * @file Agent 能力接口
- * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答、企业画像生成、产品三视图设定图生成、素材拓展（按分镜建议画面参考图并生成图片）等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
+ * @description 定义短视频脚本编写、Remotion 画面代码编写、情报采集、爆款内容采集、分版位用户画像推断、爆款规律总结、视频分析、入库评估、首页助手问答、企业画像生成、产品三视图设定图生成、角色设定图生成、素材拓展（按分镜建议画面参考图并生成图片）等 Agent 能力的接口与注入 token；业务模块只依赖此接口，具体实现（mock、Mastra 等）由 AgentModule 按配置注入，每项能力可使用不同的执行引擎。
  */
 import type { IntelSourceType, KnowledgeAssessmentRecommendation } from '@knowframe/shared'
 import type { EngineInfo, ImageAsset } from '../integration.types'
@@ -155,6 +155,27 @@ export interface GenerateProductViewsResult {
   durationMs: number
 }
 
+export interface GenerateCharacterSheetInput {
+  /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
+  idempotencyKey: string
+  /** 角色名称与外观、服装、性格说明 */
+  characterDescription: string
+  /** 角色已有的图片（照片、单视角图或补充图），用于保持外观一致 */
+  referenceImages: ImageAsset[]
+  /** 当前已确认的设定图；有修改意见时表示在这张图的基础上调整 */
+  previousSheet?: ImageAsset
+  /** 人工给出的修改意见 */
+  note?: string
+  timeoutMs: number
+}
+
+export interface GenerateCharacterSheetResult {
+  /** 角色设定图：同一张横向画布上从左到右画出同一角色的正面、侧面、背面全身像 */
+  image: ImageAsset
+  engine: string
+  durationMs: number
+}
+
 /** 交给 Agent 分析素材需求的一段分镜 */
 export interface MaterialNeedShot {
   /** 镜头序号，从 0 开始 */
@@ -246,6 +267,8 @@ export interface AgentPort {
   profileEnterprise(input: StructuredTaskInput): Promise<StructuredOutputResult>
   /** 依据产品图片与说明生成一张白底三视图设定图（正面、侧面、背面画在同一张图上） */
   generateProductViews(input: GenerateProductViewsInput): Promise<GenerateProductViewsResult>
+  /** 依据角色说明与已有图片生成一张白底角色设定图（正面、侧面、背面全身像画在同一张图上），与三视图使用同一执行引擎 */
+  generateCharacterSheet(input: GenerateCharacterSheetInput): Promise<GenerateCharacterSheetResult>
   /** 依据分镜与产品说明建议需要补充的画面参考图（不为需实拍分镜建议，不用 AI 图补充事实），与写脚本使用同一执行引擎 */
   proposeMaterialNeeds(input: ProposeMaterialNeedsInput): Promise<ProposeMaterialNeedsResult>
   /** 按提示词生成一张画面参考图（带 refine 时在给定的图上按修改说明调整），与三视图使用同一执行引擎 */

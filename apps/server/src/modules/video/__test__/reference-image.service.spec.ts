@@ -13,6 +13,7 @@ import {
   VideoReferenceRole,
 } from '@knowframe/shared'
 import { runInWorkspace } from '@common/workspace/workspace-context'
+import { MockMediaProbeAdapter } from '@integrations/media-probe/adapters/mock.adapter'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { AssetLibraryService } from '@modules/asset/asset-library.service'
 import type { AssetEntity } from '@modules/asset/entities/asset.entity'
@@ -50,7 +51,13 @@ describe('ReferenceImageService', () => {
     storage = new MockStorageAdapter()
     clipQueue = new FakeQueue()
     assetRows = new AssetRepository<AssetEntity>()
-    assets = new AssetLibraryService(assetRows as never, storage)
+    assets = new AssetLibraryService(
+      assetRows as never,
+      storage,
+      new MockMediaProbeAdapter(),
+      new AssetRepository() as never,
+      new AssetRepository() as never,
+    )
     service = new ReferenceImageService(
       generations as never,
       images as never,

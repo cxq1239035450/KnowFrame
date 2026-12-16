@@ -1,12 +1,14 @@
 /**
  * @file 视频工作室 DTO
- * @description 基于共享 schema 定义生成任务、定向优化、审核、发布、成片与运行信息的校验和 OpenAPI 文档。
+ * @description 基于共享 schema 定义生成任务、定向优化、生成前预检、审核、发布、成片与运行信息的校验和 OpenAPI 文档。
  */
 import { createZodDto } from 'nestjs-zod'
 import {
   ComposeVideoRequestSchema,
   CreateVideoGenerationRequestSchema,
   PaginationQuerySchema,
+  ProductionCheckRequestSchema,
+  ProductionCheckResultSchema,
   ProductionReviewRequestSchema,
   RegenerateVideoScriptRequestSchema,
   RenderVideoRequestSchema,
@@ -49,6 +51,10 @@ export class RenderVideoRequestDto extends createZodDto(RenderVideoRequestSchema
 export class VideoClipPlanDto extends createZodDto(VideoClipPlanSchema) {}
 
 export class ProductionReviewRequestDto extends createZodDto(ProductionReviewRequestSchema) {}
+
+export class ProductionCheckRequestDto extends createZodDto(ProductionCheckRequestSchema) {}
+
+export class ProductionCheckResultDto extends createZodDto(ProductionCheckResultSchema) {}
 
 export class VideoRevisionRequestDto extends createZodDto(VideoRevisionRequestSchema) {}
 

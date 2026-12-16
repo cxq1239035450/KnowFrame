@@ -1,17 +1,21 @@
 /**
  * @file 素材库服务测试
- * @description 验证素材上传校验、工作空间上下文要求、同内容 SHA-256 去重与归档自动恢复、关键词与标签筛选、参考图取用限制、取用计数与审核真实性说明。
+ * @description 验证素材上传校验、工作空间上下文要求、同内容 SHA-256 去重与归档自动恢复、按类型与关键词、标签筛选、参考图取用限制、取用计数与审核真实性说明，以及背景音乐上传（格式识别、时长探测与探测失败降级、无音轨拒收）、授权说明修改与取用为配乐的校验。
  */
 import { Logger } from '@nestjs/common'
 import {
+  ASSET_MAX_AUDIO_UPLOAD_BYTES,
   ASSET_MAX_UPLOAD_BYTES,
   AssetAuthenticity,
+  AssetKind,
   AssetSource,
   AssetStatus,
   ErrorCode,
   VIDEO_MAX_IMAGE_BYTES,
 } from '@knowframe/shared'
 import { runInWorkspace } from '@common/workspace/workspace-context'
+import { IntegrationError } from '@integrations/integration.error'
+import { MockMediaProbeAdapter } from '@integrations/media-probe/adapters/mock.adapter'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { encodeSolidPng } from '@utils/image.util'
 import { InMemoryRepository } from '@utils/__test__/in-memory.fakes'
@@ -22,19 +26,46 @@ const WORKSPACE = '12745def-2687-4ee1-aa45-7364e4fbed53'
 const PNG_A = encodeSolidPng(12, 8, [10, 20, 30])
 const PNG_B = encodeSolidPng(16, 16, [80, 90, 100])
 
+function wav(seconds: number, rate = 8000): Buffer {
+  const data = Math.round(seconds * rate) * 2
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'ascii')
+  header.writeUInt32LE(36 + data, 4)
+  header.write('WAVE', 8, 'ascii')
+  header.write('fmt ', 12, 'ascii')
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(rate, 24)
+  header.writeUInt32LE(rate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write('data', 36, 'ascii')
+  header.writeUInt32LE(data, 40)
+  return Buffer.concat([header, Buffer.alloc(data)])
+}
+
 const inWs = <T>(fn: () => Promise<T>): Promise<T> => runInWorkspace(WORKSPACE, fn)
 
 describe('AssetLibraryService', () => {
   let repository: InMemoryRepository<AssetEntity>
   let storage: MockStorageAdapter
   let service: AssetLibraryService
+  let probe: MockMediaProbeAdapter
 
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
     jest.spyOn(Logger.prototype, 'warn').mockImplementation()
     repository = new InMemoryRepository<AssetEntity>()
     storage = new MockStorageAdapter()
-    service = new AssetLibraryService(repository as never, storage)
+    probe = new MockMediaProbeAdapter()
+    service = new AssetLibraryService(
+      repository as never,
+      storage,
+      probe,
+      new InMemoryRepository() as never,
+      new InMemoryRepository() as never,
+    )
   })
 
   afterEach(() => jest.restoreAllMocks())
@@ -54,9 +85,9 @@ describe('AssetLibraryService', () => {
     await expect(
       inWs(() => service.upload({ buffer: Buffer.from('invalid'), size: 7 }, {})),
     ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED })
-    await expect(
-      service.upload({ buffer: PNG_A, size: PNG_A.length }, {}),
-    ).rejects.toMatchObject({ errorCode: ErrorCode.INVALID_STATE })
+    await expect(service.upload({ buffer: PNG_A, size: PNG_A.length }, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
   })
 
   it('按内容 SHA-256 去重，已归档素材再次存入时自动恢复为可用', async () => {
@@ -158,9 +189,85 @@ describe('AssetLibraryService', () => {
         page: 1,
         pageSize: 20,
         status: AssetStatus.ACTIVE,
+        kind: AssetKind.IMAGE,
         authenticity: AssetAuthenticity.REAL_PHOTO,
       }),
     )
     expect(page.items.map(item => item.id)).toEqual([a.id])
+  })
+
+  it('上传背景音乐：识别格式、记录时长与授权说明，按类型列出并取用为配乐', async () => {
+    const { asset: image } = await inWs(() =>
+      service.upload({ buffer: PNG_A, size: PNG_A.length }, { name: '图片' }),
+    )
+    const song = wav(2.5)
+    const { asset, created } = await inWs(() =>
+      service.uploadAudio(
+        { buffer: song, size: song.length },
+        { name: '轻快钢琴', tags: ['轻快'], licenseNote: '自有版权' },
+      ),
+    )
+    expect(created).toBe(true)
+    expect(asset).toMatchObject({
+      kind: AssetKind.AUDIO,
+      contentType: 'audio/wav',
+      durationSec: 2.5,
+      licenseNote: '自有版权',
+      width: null,
+      authenticity: AssetAuthenticity.UNKNOWN,
+    })
+
+    const audios = await inWs(() =>
+      service.list({ page: 1, pageSize: 20, status: AssetStatus.ACTIVE, kind: AssetKind.AUDIO }),
+    )
+    expect(audios.items.map(item => item.id)).toEqual([asset.id])
+    const images = await inWs(() =>
+      service.list({ page: 1, pageSize: 20, status: AssetStatus.ACTIVE, kind: AssetKind.IMAGE }),
+    )
+    expect(images.items.map(item => item.id)).toEqual([image.id])
+
+    await expect(inWs(() => service.pickAudio(asset.id))).resolves.toMatchObject({
+      extension: 'wav',
+      durationSec: 2.5,
+      licenseNote: '自有版权',
+    })
+    await expect(inWs(() => service.pickAudio(image.id))).rejects.toMatchObject({
+      errorCode: ErrorCode.VALIDATION_FAILED,
+    })
+    await expect(inWs(() => service.pickImage(asset.id))).rejects.toMatchObject({
+      errorCode: ErrorCode.VALIDATION_FAILED,
+    })
+
+    const updated = await inWs(() => service.update(asset.id, { licenseNote: '曲库授权 #1' }))
+    expect(updated.licenseNote).toBe('曲库授权 #1')
+    await expect(
+      inWs(() => service.update(image.id, { licenseNote: '不适用' })),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED })
+
+    await inWs(() => service.update(asset.id, { status: AssetStatus.ARCHIVED }))
+    await expect(inWs(() => service.pickAudio(asset.id))).rejects.toThrow('已归档')
+  })
+
+  it('背景音乐校验格式、大小与音轨，探测失败时按时长未知存入', async () => {
+    const upload = (bytes: Buffer) =>
+      inWs(() =>
+        service.uploadAudio({ buffer: bytes, size: bytes.length }, { licenseNote: '自有版权' }),
+      )
+    await expect(
+      inWs(() => service.uploadAudio(undefined, { licenseNote: '自有版权' })),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED })
+    await expect(upload(PNG_A)).rejects.toThrow('音频只支持')
+    const huge = Buffer.concat([wav(0.1), Buffer.alloc(ASSET_MAX_AUDIO_UPLOAD_BYTES)])
+    await expect(upload(huge)).rejects.toThrow('音频不能超过 30 MB')
+
+    jest.spyOn(probe, 'probeAudio').mockResolvedValueOnce({ durationSec: 3, hasAudio: false })
+    await expect(upload(wav(3))).rejects.toThrow('没有音轨')
+
+    jest
+      .spyOn(probe, 'probeAudio')
+      .mockRejectedValueOnce(new IntegrationError('media-probe', '未找到 ffprobe', false))
+    const mp3 = Buffer.concat([Buffer.from('ID3\u0004', 'latin1'), Buffer.alloc(64, 1)])
+    const saved = await upload(mp3)
+    expect(saved.asset).toMatchObject({ contentType: 'audio/mpeg', durationSec: null })
   })
 })

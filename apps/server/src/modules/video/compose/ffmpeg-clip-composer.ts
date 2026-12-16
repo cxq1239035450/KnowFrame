@@ -1,6 +1,6 @@
 /**
  * @file ffmpeg 镜头合成器
- * @description 启动时回收过期且所属进程已退出的尝试目录。在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕和片头、混合配乐与定时旁白并保留或静音原生声音，交给调用者流式登记或读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
+ * @description 启动时回收过期且所属进程已退出的尝试目录。在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕和片头、混合配乐（自动生成，或把素材库背景音乐流式写入临时目录后循环铺满；读取失败时改用自动生成并记录告警）与定时旁白并保留或静音原生声音，交给调用者流式登记或读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
  */
 import { createWriteStream } from 'fs'
 import { pipeline } from 'stream/promises'
@@ -202,8 +202,20 @@ export class FfmpegClipComposer implements ClipComposer {
       const audioOnlyInput: ClipComposeInput = input.finish?.titleCard
         ? { ...input, finish: { ...input.finish, titleCard: false } }
         : input
+      const musicFile = input.finish?.music ? await this.writeMusicTrack(input, workDir) : undefined
       return await consume({
-        filePath: await finishVideo(audioOnlyInput, workDir, plan, fontFile, this.options.tts, run),
+        filePath: await finishVideo(
+          audioOnlyInput,
+          workDir,
+          plan,
+          fontFile,
+          this.options.tts,
+          run,
+          {
+            musicFile,
+            clipAudio: input.audio && clips.some(clip => clip.hasAudio),
+          },
+        ),
         contentType: 'video/mp4',
         width: plan.width,
         height: plan.height,
@@ -213,6 +225,37 @@ export class FfmpegClipComposer implements ClipComposer {
     } finally {
       await this.removeScratchDir(workDir, input.jobKey)
     }
+  }
+
+  /** 配乐只是包装，素材库文件读取失败时不让整次合成失败，改用自动生成的配乐 */
+  private async writeMusicTrack(
+    input: ClipComposeInput,
+    workDir: string,
+  ): Promise<string | undefined> {
+    const track = input.musicTrack
+    if (!track) return undefined
+    const name = `music.${track.extension.replace(/[^a-z0-9]/gi, '') || 'bin'}`
+    try {
+      const stream = await track.open()
+      if (stream) {
+        await pipeline(stream, createWriteStream(join(workDir, name)))
+        return name
+      }
+    } catch (error) {
+      this.logger.warn({
+        msg: '素材库配乐读取失败，改用自动生成的配乐',
+        jobKey: input.jobKey,
+        assetId: track.assetId,
+        reason: error instanceof Error ? error.message : String(error),
+      })
+      return undefined
+    }
+    this.logger.warn({
+      msg: '素材库配乐文件不存在，改用自动生成的配乐',
+      jobKey: input.jobKey,
+      assetId: track.assetId,
+    })
+    return undefined
   }
 
   /** 快照声明有声但文件没有音轨时 ffmpeg 会直接失败，先确认音轨存在，缺失时降级为静音 */

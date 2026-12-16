@@ -1,16 +1,17 @@
 /**
  * @file 首页助手提示词
- * @description 组织首页 Agent 的上下文、工具分级和生成前审核规则。agent 驱动另附工具与执行结果，约束回答、工具调用及页面跳转的结构化输出。
+ * @description 组织首页 Agent 的上下文、工具分级和生成前审核规则；知识库资料与对话历史的格式供创作助手提示词复用。agent 驱动另附工具与执行结果，约束回答、工具调用及页面跳转的结构化输出。
  */
 import {
   APP_SECTION_LABELS,
   AppSection,
   ASSISTANT_MAX_ACTIONS,
   ASSISTANT_MAX_TOOL_STEPS,
+  ASSISTANT_SCOPE_TOOLS,
   AssistantActionType,
+  AssistantConversationScope,
   AssistantMessageRole,
   type AssistantToolCall,
-  AssistantToolName,
   CandidateAuditVerdict,
   type Dashboard,
   EMPTY_CANDIDATE_AUDIT,
@@ -51,7 +52,10 @@ const NAVIGATE_ITEM_PROPERTIES: Record<string, unknown> = {
  * agent 驱动每一步的输出：toolCalls 为本步要调用的工具（arguments 为 JSON 文本），为空时 reply 即最终回答；
  * 不允许再调用工具时 toolCalls 的 maxItems 为 0。满足 codex 严格结构化输出规则：所有对象禁止额外属性并列全 required。
  */
-export function agentStepJsonSchema(allowTools: boolean): Record<string, unknown> {
+export function agentStepJsonSchema(
+  allowTools: boolean,
+  toolNames: readonly string[] = ASSISTANT_SCOPE_TOOLS[AssistantConversationScope.GLOBAL],
+): Record<string, unknown> {
   return {
     type: 'object',
     additionalProperties: false,
@@ -64,7 +68,7 @@ export function agentStepJsonSchema(allowTools: boolean): Record<string, unknown
           type: 'object',
           additionalProperties: false,
           properties: {
-            name: { type: 'string', enum: Object.values(AssistantToolName) },
+            name: { type: 'string', enum: [...toolNames] },
             arguments: { type: 'string' },
           },
           required: ['name', 'arguments'],
@@ -211,7 +215,7 @@ function describeSnapshot(snapshot: AssistantActionSnapshot): string[] {
   return lines
 }
 
-function describeKnowledge(knowledge: readonly KnowledgeSearchHit[] | null): string[] {
+export function describeKnowledge(knowledge: readonly KnowledgeSearchHit[] | null): string[] {
   if (knowledge === null) return ['知识库检索暂时不可用，本次回答没有知识库资料。']
   if (knowledge.length === 0) return ['没有检索到相关条目。']
   return knowledge.flatMap((hit, index) => [
@@ -232,7 +236,7 @@ function describePendingTickets(tickets: readonly AssistantToolCall[]): string[]
   ]
 }
 
-function describeHistory(history: readonly AssistantHistoryMessage[]): string[] {
+export function describeHistory(history: readonly AssistantHistoryMessage[]): string[] {
   if (history.length === 0) return []
   return [
     '',

@@ -16,6 +16,7 @@ import {
 } from '@knowframe/shared'
 import { JobName } from '@enums/queue.enum'
 import { runInWorkspace } from '@common/workspace/workspace-context'
+import { MockMediaProbeAdapter } from '@integrations/media-probe/adapters/mock.adapter'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { AssetLibraryService } from '@modules/asset/asset-library.service'
 import type { AssetEntity } from '@modules/asset/entities/asset.entity'
@@ -104,7 +105,13 @@ describe('ProductViewService', () => {
         clipQueue as never,
         new FakeQueue() as never,
       ),
-      new AssetLibraryService(new AssetRepository<AssetEntity>() as never, storage),
+      new AssetLibraryService(
+        new AssetRepository<AssetEntity>() as never,
+        storage,
+        new MockMediaProbeAdapter(),
+        new AssetRepository() as never,
+        new AssetRepository() as never,
+      ),
     )
   })
 
@@ -462,7 +469,9 @@ describe('ProductViewService', () => {
       const skipped = await service.confirm(generation.id, { skipped: true })
       expect(skipped.confirmed).toBe(true)
       expect(skipped.skipped).toBe(true)
-      await expect(service.confirmedSheet(generations.rows.get(generation.id)!)).resolves.toBeUndefined()
+      await expect(
+        service.confirmedSheet(generations.rows.get(generation.id)!),
+      ).resolves.toBeUndefined()
 
       const uploaded = await service.upload(generation.id, IMAGE)
       expect(uploaded.skipped).toBeUndefined()

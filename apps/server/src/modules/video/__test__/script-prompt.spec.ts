@@ -1,12 +1,14 @@
 /**
  * @file 视频工作室脚本提示词测试
- * @description 验证相邻分镜动作衔接、全局画面约束、素材、用户指定的内容风格与画面风格、行业版位画像 [P1] 与爆款规律 [T1]（含匹配说明与使用约束）、平台与受众画像、参考图片说明、修改意见、镜头原生声音开关对应的声音要求、字幕烧录开关（关闭时要求画面自明、caption 改为参考字幕，声音字幕都关闭时强调只靠画面，外贸任务的询盘动作改由发布文案与收尾画面承担）、输出语言要求，以及发布文案、Hashtag 与创作依据的要求（可引用编号随资料变化）；企业画像要点注入、外贸预设段落（内容结构顺序、选项说明、目标采购商与核心信息、按输出语言给出的询盘动作、仅实拍证据预设出现的【需实拍素材】要求）、外贸事实红线与 3–5 个 B 端 Hashtag，自由创作不出现外贸段落，渲染用平台摘要与 JSON Schema。
+ * @description 验证相邻分镜动作衔接、全局画面约束、素材、用户指定的内容风格与画面风格、行业版位画像 [P1] 与爆款规律 [T1]（含匹配说明与使用约束）、平台与受众画像、参考图片说明、按生成方式与首帧起拍写出的分段要求与已有参考图名称、修改意见、镜头原生声音开关对应的声音要求、字幕烧录开关（关闭时要求画面自明、caption 改为参考字幕，声音字幕都关闭时强调只靠画面，外贸任务的询盘动作改由发布文案与收尾画面承担）、输出语言要求，以及发布文案、Hashtag 与创作依据的要求（可引用编号随资料变化）；企业画像要点注入、外贸预设段落（内容结构顺序、选项说明、目标采购商与核心信息、按输出语言给出的询盘动作、仅实拍证据预设出现的【需实拍素材】要求）、外贸事实红线与 3–5 个 B 端 Hashtag，选用角色卡时的角色设定段落（跳过空字段、要求分镜原样使用角色名称，章节提示词同样包含），自由创作不出现外贸段落，渲染用平台摘要与 JSON Schema。
  */
 import { findVideoInquiryCta, VideoInquiryCtaId, VideoTradePresetId } from '@knowframe/shared'
 import {
   buildPlatformBrief,
   buildRenderPlatformBrief,
   buildScriptPrompt,
+  characterSection,
+  clipPlanSection,
   SCRIPT_JSON_SCHEMA,
   type ScriptPromptInput,
 } from '../studio/script-prompt'
@@ -56,6 +58,32 @@ const knowledgeHit = {
   },
 }
 
+describe('characterSection', () => {
+  const lin = {
+    name: '小林',
+    appearance: '短发，圆脸',
+    wardrobe: '蓝色工装',
+    personality: '',
+    speakingTone: '热情、口语化',
+  }
+
+  it('注入角色设定（跳过空字段），并要求分镜画面原样使用角色名称', () => {
+    const prompt = buildScriptPrompt({ ...base, characters: [lin] })
+    expect(prompt).toContain('<角色>\n以下角色由用户在角色库中设定')
+    expect(prompt).toContain(
+      '- 名称：小林\n  外观：短发，圆脸\n  服装与配饰：蓝色工装\n  说话语气：热情、口语化',
+    )
+    expect(prompt).not.toContain('性格：')
+    expect(prompt).toContain('分镜画面描述（visual）必须原样写出上面的角色名称')
+    expect(characterSection([])).toEqual([])
+    expect(buildScriptPrompt(base)).not.toContain('<角色>')
+  })
+
+  it('章节提示词同样包含角色设定', () => {
+    expect(buildScriptPrompt({ ...base, characters: [lin] }, true)).toContain('- 名称：小林')
+  })
+})
+
 describe('buildPlatformBrief', () => {
   it('包含平台、投放位置、市场、受众画像与观看习惯', () => {
     const brief = buildPlatformBrief('youtube-shorts', 'global')
@@ -90,11 +118,37 @@ describe('buildScriptPrompt', () => {
     expect(prompt).not.toContain('<修改意见>')
   })
 
+  it('按生成方式与首帧起拍写分段要求，列出已有参考图名称', () => {
+    const plan = {
+      splitMode: 'per_shot' as const,
+      guideMode: 'first_frame' as const,
+      maxSegmentSec: 15,
+      hasFirstFrame: false,
+      referenceNames: ['工厂', '工程师'],
+    }
+    const prompt = buildScriptPrompt({ ...base, clipPlan: plan })
+    expect(prompt).toContain('每个分镜单独生成一个片段（每段不超过 15 秒）')
+    expect(prompt).toContain('首帧起拍，第 1 段')
+    expect(prompt).toContain('首帧图尚未上传')
+    expect(prompt).toContain('本任务已有参考图：工厂、工程师')
+    expect(prompt).toContain('（第 1 段不会使用参考图）')
+
+    const single = clipPlanSection({ ...plan, splitMode: 'single', hasFirstFrame: true }).join('\n')
+    expect(single).toContain('整条视频作为同一个片段一次生成（不超过 15 秒）')
+    expect(single).toContain('首帧起拍，整段')
+    expect(single).toContain('首帧图已上传')
+    expect(single).not.toContain('第 1 段不会使用参考图')
+
+    const reference = clipPlanSection({ ...plan, splitMode: 'smart', guideMode: 'reference' })
+    expect(reference.join('\n')).toContain('同一场景的分镜会合并为不超过 15 秒的片段')
+    expect(reference.join('\n')).not.toContain('首帧')
+    expect(buildScriptPrompt(base)).not.toContain('生成方式：')
+  })
   it('参考图片约束主体外观，首帧按实际指定的图片处理', () => {
     const prompt = buildScriptPrompt({ ...base, inputText: null, hasImage: true })
     expect(prompt).toContain('文案：无')
-    expect(prompt).toContain('已附上一张参考图片')
-    expect(prompt).toContain('只有另行指定的首帧图会作为视频首帧')
+    expect(prompt).toContain('已附上一张产品原图')
+    expect(prompt).toContain('只有另行上传的首帧图会作为视频首帧')
   })
 
   it('全局画面要求与分镜动作分开，避免每一段重复全片故事', () => {

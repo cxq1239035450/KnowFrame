@@ -1,14 +1,17 @@
 /**
  * @file 首页助手会话与回答测试
- * @description 验证会话的新建（标题取第一条消息、写入问题与 running 回答并投递确定性 jobId）、上一条回答执行中时拒绝发送、中断的回答在发送新消息时标记失败、重新回答的条件（只限最后一条、未完成、未在执行）与 attempt 递增、投递失败标记 failed；回答任务的执行（带上看板、知识库与对话历史调用 Agent → 回写 completed）、知识库检索失败时继续回答、过期任务跳过、Agent 失败时标记 failed；多步工具循环（agent 与 llm 两种驱动：只读查询与 L1 直接执行、L2 只登记待确认单、参数校验失败记录 failed、最多 4 步）；待确认单经接口确认（并发确认只执行一次）、取消后不能再确认、用户回复“确认执行”时直接执行上一条回答中唯一的待确认单（多张或发布成片时不执行、提示点击卡片，回复“取消”仍全部取消）、发起采集只登记待确认单；对话中创建的脚本落定后在原会话追加渲染待确认单（每次创建只跟进一次，失败时追加失败说明）。
+ * @description 验证会话的新建（标题取第一条消息、写入问题与 running 回答并投递确定性 jobId）、上一条回答执行中时拒绝发送、中断的回答在发送新消息时标记失败、重新回答的条件（只限最后一条、未完成、未在执行）与 attempt 递增、投递失败标记 failed；回答任务的执行（带上看板、知识库与对话历史调用 Agent → 回写 completed）、知识库检索失败时继续回答、过期任务跳过、Agent 失败时标记 failed；多步工具循环（agent 与 llm 两种驱动：只读查询与 L1 直接执行、L2 只登记待确认单、参数校验失败记录 failed、最多 4 步）；待确认单经接口确认（并发确认只执行一次）、取消后不能再确认、用户回复“确认执行”时直接执行上一条回答中唯一的待确认单（多张或发布成片时不执行、提示点击卡片，回复“取消”仍全部取消）、发起采集只登记待确认单；视频生成任务的创作助手会话（同一任务唯一、并发打开返回先写入的会话、不进首页列表、提示词只含本任务摘要且不含图片 id、工具集只有视频草稿只读工具、草稿修改提案与知识库检索，首页会话也不能用视频草稿工具；同一回答只保留最后一份提案，新提案让旧提案失效，提案处理结果回传下一轮）；对话中创建的脚本落定后在原会话追加渲染待确认单（每次创建只跟进一次，失败时追加失败说明）。
  */
 import { Logger } from '@nestjs/common'
 import {
   AppSection,
   AssistantActionExecutionStatus,
+  AssistantConversationScope,
   AssistantToolCallStatus,
+  AssistantToolName,
   AssistantToolDecision,
   AssistantActionType,
+  AssistantProposalDecision,
   AssistantMessageRole,
   AssistantMessageStatus,
   type Dashboard,
@@ -16,6 +19,7 @@ import {
   EMPTY_SCORECARD_AUDIT,
   PublishMarket,
 } from '@knowframe/shared'
+import { QueryFailedError } from 'typeorm'
 import { JobName } from '@enums/queue.enum'
 import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
 import { MockLlmAdapter } from '@integrations/llm/adapters/mock.adapter'
@@ -25,6 +29,7 @@ import {
   followUpMessageId,
   SCRIPT_FOLLOW_UP_ENGINE,
 } from '../assistant/assistant-script-follow-up.service'
+import { AssistantProposalService } from '../assistant/assistant-proposal.service'
 import { AssistantToolConfirmService } from '../assistant/assistant-tool-confirm.service'
 import { AssistantProcessor } from '../assistant/assistant.processor'
 import { AssistantService, toConversationTitle } from '../assistant/assistant.service'
@@ -104,7 +109,26 @@ function fakeBusinessServices() {
       render: jest.fn(),
     },
     publications: { list: jest.fn(async () => page([])), stats: jest.fn(), create: jest.fn() },
+    drafts: {
+      titleOf: jest.fn(async () => '宠物饮水机 15 秒短视频'),
+      context: jest.fn(async () => DRAFT_CONTEXT),
+      getDraft: jest.fn(async () => ({ draftRevision: 3, totalShots: 1, shots: [] })),
+      proposeDraftPatch: jest.fn(),
+    },
   }
+}
+
+const IMAGE_ID = 'f7d707d0-2822-4015-8120-d6d12368620a'
+
+const DRAFT_CONTEXT = {
+  brief: ['- 标题：宠物饮水机', '- 时长 15 秒，输出语言 en'],
+  draftRevision: 3,
+  running: false,
+  trade: true,
+  outputLanguage: 'en',
+  shots: ['- S1 0–3s｜画面：饮水机特写｜字幕：Fresh water｜配图：R1 产品正面'],
+  images: ['- R1 “产品正面”（参考图，上传）'],
+  review: ['- 结论：需修改，66 分；对应当前草稿', '- 问题［major］S1 素材：画面太暗'],
 }
 
 const replyJob = (messageId: string, attempt: number) =>
@@ -128,6 +152,7 @@ describe('首页助手', () => {
   let toolConfirm: AssistantToolConfirmService
   let llm: MockLlmAdapter
   let buildProcessor: (driver: 'agent' | 'llm') => AssistantProcessor
+  let proposals: AssistantProposalService
 
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
@@ -147,13 +172,17 @@ describe('首页助手', () => {
       business.candidates as never,
       business.generations as never,
       business.publications as never,
+      business.drafts as never,
     )
     toolConfirm = new AssistantToolConfirmService(messages as never, registry)
+    proposals = new AssistantProposalService(messages as never)
     service = new AssistantService(
       conversations as never,
       messages as never,
       queue as never,
       toolConfirm,
+      business.drafts as never,
+      proposals,
     )
     agent = new MockAgentAdapter()
     llm = new MockLlmAdapter()
@@ -186,6 +215,8 @@ describe('首页助手', () => {
           search as never,
           registry,
           toolConfirm,
+          business.drafts as never,
+          proposals,
           fakeConfig({ ASSISTANT_REPLY_TIMEOUT_MS: 7000, ASSISTANT_DRIVER: driver }),
         ),
       )
@@ -453,6 +484,177 @@ describe('首页助手', () => {
         '已创建视频脚本任务（youtube-shorts，15 秒），脚本写好后会在对话中提醒你完成生成前审核',
     })
     expect(saved.content).toContain('list_social_videos → create_video_script')
+  })
+
+  describe('创作助手会话', () => {
+    const scriptedAgent = (toolCalls: Array<{ name: string; arguments: string }>) =>
+      jest.spyOn(agent, 'answerAssistant').mockImplementation(async input => {
+        const schema = input.outputSchema.properties as { toolCalls: { maxItems?: number } }
+        const last =
+          schema.toolCalls.maxItems === 0 || input.prompt.includes('## 本轮已执行的工具调用')
+        return {
+          output: { reply: last ? '已查看' : '', toolCalls: last ? [] : toolCalls, actions: [] },
+          engine: 'mock',
+          durationMs: 1,
+        }
+      })
+
+    it('同一任务只有一个会话，标题取任务标题，不出现在首页会话列表', async () => {
+      await service.create(send)
+      const opened = await service.getOrCreateForVideoGeneration(GENERATION_ID)
+      expect(opened).toMatchObject({
+        title: '宠物饮水机 15 秒短视频',
+        scope: AssistantConversationScope.VIDEO_GENERATION,
+        scopeId: GENERATION_ID,
+        messages: [],
+      })
+      await expect(service.getOrCreateForVideoGeneration(GENERATION_ID)).resolves.toMatchObject({
+        id: opened.id,
+      })
+      expect(business.drafts.titleOf).toHaveBeenCalledTimes(1)
+      const list = await service.list({ page: 1, pageSize: 20 })
+      expect(list.total).toBe(1)
+      expect(list.items[0]).toMatchObject({
+        scope: AssistantConversationScope.GLOBAL,
+        scopeId: null,
+      })
+    })
+
+    it('并发打开时唯一约束冲突，返回先写入的会话', async () => {
+      const winnerId = '99999999-9999-4999-8999-999999999999'
+      jest.spyOn(conversations, 'insert').mockImplementationOnce(async () => {
+        conversations.seed({
+          id: winnerId,
+          title: '先写入',
+          scopeKind: AssistantConversationScope.VIDEO_GENERATION,
+          scopeId: GENERATION_ID,
+          lastMessageAt: new Date(),
+        })
+        throw new QueryFailedError('INSERT', [], Object.assign(new Error('dup'), { code: '23505' }))
+      })
+      await expect(service.getOrCreateForVideoGeneration(GENERATION_ID)).resolves.toMatchObject({
+        id: winnerId,
+      })
+      expect(conversations.rows.size).toBe(1)
+    })
+
+    it('任务不存在时不建会话', async () => {
+      business.drafts.titleOf.mockRejectedValueOnce(new Error('视频生成任务不存在'))
+      await expect(service.getOrCreateForVideoGeneration(GENERATION_ID)).rejects.toThrow('不存在')
+      expect(conversations.rows.size).toBe(0)
+    })
+
+    it('回答只带本任务的草稿、图片与审核摘要，工具只有视频草稿只读工具、修改提案与知识库检索', async () => {
+      const answer = scriptedAgent([
+        { name: AssistantToolName.GET_VIDEO_DRAFT, arguments: '{"shotNumbers":[1]}' },
+        { name: AssistantToolName.CREATE_VIDEO_SCRIPT, arguments: '{"durationSec":15}' },
+      ])
+      const opened = await service.getOrCreateForVideoGeneration(GENERATION_ID)
+      const detail = await service.send(opened.id, { ...send, content: '第1镜用了哪张图？' })
+      const replyId = detail.messages[1]!.id
+      await processor.process(replyJob(replyId, 1))
+
+      expect(dashboard.get).not.toHaveBeenCalled()
+      expect(business.drafts.context).toHaveBeenCalledWith(GENERATION_ID)
+      const first = answer.mock.calls[0]![0]
+      expect(first.prompt).toContain('创作助手')
+      expect(first.prompt).toContain('R1 “产品正面”')
+      expect(first.prompt).toContain('外贸事实红线')
+      expect(first.prompt).toContain('输出语言（en）')
+      expect(first.prompt).not.toContain(IMAGE_ID)
+      expect(first.prompt).not.toContain('首页看板')
+      const names = (
+        first.outputSchema.properties as {
+          toolCalls: { items: { properties: { name: { enum: string[] } } } }
+        }
+      ).toolCalls.items.properties.name.enum
+      expect(names).toEqual([
+        AssistantToolName.GET_VIDEO_DRAFT,
+        AssistantToolName.LIST_VIDEO_IMAGES,
+        AssistantToolName.GET_PRODUCTION_REVIEW,
+        AssistantToolName.LIST_MATERIAL_NEEDS,
+        AssistantToolName.GET_PRODUCT_VIEWS,
+        AssistantToolName.PREVIEW_CLIP_PLAN,
+        AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH,
+        AssistantToolName.SEARCH_KNOWLEDGE,
+      ])
+
+      expect(business.drafts.getDraft).toHaveBeenCalledWith(GENERATION_ID, 20, [1])
+      expect(business.generations.create).not.toHaveBeenCalled()
+      expect(answer.mock.calls[1]![0].prompt).toContain('当前会话不能使用工具 create_video_script')
+      const saved = messages.rows.get(replyId)!
+      expect(saved).toMatchObject({ status: AssistantMessageStatus.COMPLETED, actions: [] })
+      expect(saved.toolCalls.map(call => [call.toolName, call.status])).toEqual([
+        [AssistantToolName.GET_VIDEO_DRAFT, AssistantToolCallStatus.EXECUTED],
+      ])
+    })
+
+    it('修改提案：同一回答只保留最后一份，新回答的提案让旧提案失效，处理结果回传下一轮', async () => {
+      const proposal = {
+        baseRevision: 3,
+        rationale: '字幕更口语',
+        ops: [
+          {
+            op: 'shot.update',
+            id: 'o1',
+            shot: 1,
+            caption: 'Pure water',
+            before: { caption: 'Fresh water' },
+          },
+        ],
+      }
+      business.drafts.proposeDraftPatch = jest.fn(async () => proposal)
+      const args = JSON.stringify({
+        rationale: '字幕更口语',
+        ops: [{ op: 'shot.update', shot: 1, caption: 'Pure water' }],
+      })
+      const answer = scriptedAgent([
+        { name: AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH, arguments: args },
+        { name: AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH, arguments: args },
+      ])
+      const opened = await service.getOrCreateForVideoGeneration(GENERATION_ID)
+      const first = await service.send(opened.id, { ...send, content: '把第1镜字幕改口语一点' })
+      const firstId = first.messages[1]!.id
+      await processor.process(replyJob(firstId, 1))
+      expect(business.drafts.proposeDraftPatch).toHaveBeenCalledWith(GENERATION_ID, {
+        rationale: '字幕更口语',
+        ops: [{ op: 'shot.update', shot: 1, caption: 'Pure water' }],
+      })
+      expect(messages.rows.get(firstId)!.toolCalls.map(call => call.status)).toEqual([
+        AssistantToolCallStatus.SUPERSEDED,
+        AssistantToolCallStatus.PROPOSED,
+      ])
+      const openCall = messages.rows.get(firstId)!.toolCalls[1]!
+      expect(openCall.proposal).toEqual(proposal)
+
+      await service.recordProposal(firstId, openCall.id, {
+        decision: AssistantProposalDecision.DISMISSED,
+        appliedOpIds: [],
+        draftRevision: 3,
+      })
+      const second = await service.send(opened.id, { ...send, content: '再改一次' })
+      const secondId = second.messages[3]!.id
+      await processor.process(replyJob(secondId, 1))
+      const prompts = answer.mock.calls.map(call => call[0].prompt)
+      expect(prompts.some(prompt => prompt.includes('用户放弃了，没有应用任何修改'))).toBe(true)
+      expect(messages.rows.get(firstId)!.toolCalls[1]!.status).toBe(
+        AssistantToolCallStatus.DISMISSED,
+      )
+
+      const third = await service.send(opened.id, { ...send, content: '还是不对' })
+      await processor.process(replyJob(third.messages[5]!.id, 1))
+      expect(messages.rows.get(secondId)!.toolCalls[1]!.status).toBe(
+        AssistantToolCallStatus.SUPERSEDED,
+      )
+    })
+
+    it('首页会话不能使用视频草稿工具', async () => {
+      const answer = scriptedAgent([{ name: AssistantToolName.GET_VIDEO_DRAFT, arguments: '{}' }])
+      const { replyId } = await ask('第 3 镜用了哪张图？')
+      expect(business.drafts.getDraft).not.toHaveBeenCalled()
+      expect(answer.mock.calls[1]![0].prompt).toContain('当前会话不能使用工具 get_video_draft')
+      expect(messages.rows.get(replyId)?.toolCalls).toEqual([])
+    })
   })
 
   it('llm 驱动：原生工具调用循环，工具结果回传后给出回答', async () => {
@@ -818,7 +1020,9 @@ describe('首页助手', () => {
       const detail = await service.send(id, { ...send, content: '确认执行' })
       await processor.process(replyJob(detail.messages.at(-1)!.id, 1))
       expect(business.generations.render).toHaveBeenCalledTimes(1)
-      expect(business.generations.render).toHaveBeenCalledWith(GENERATION_ID, {})
+      expect(business.generations.render).toHaveBeenCalledWith(GENERATION_ID, {
+        skipReview: true,
+      })
       expect(messages.rows.get(followUpId)!.toolCalls[0]!.status).toBe(
         AssistantToolCallStatus.CONFIRMED,
       )

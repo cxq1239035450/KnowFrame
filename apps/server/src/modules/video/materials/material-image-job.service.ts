@@ -1,15 +1,16 @@
 /**
  * @file 素材图生成执行服务
- * @description 执行 video-material-images 队列任务：只处理生成次数仍与需求一致、仍在排队或生成中的任务；目标镜头去掉已不存在或已标注需实拍的（全部不可用时直接失败，不生图），附上已确认的三视图设定图与用户产品照片保持外观一致，调用 Agent 生成一张图，按需求与生成次数确定的 id 作为 AI 生成的参考图加入任务，再在任务空闲且脚本轮次未变时绑定到目标镜头（带 attempt 条件更新，未能绑定的镜头写入说明）；完成时记录指向参考图文件的 v1 版本并标记为已采用，供之后继续优化。失败时把需求标记失败，可重试的错误再抛给队列。
+ * @description 执行 video-material-images 队列任务：只处理生成次数仍与需求一致、仍在排队或生成中的任务；目标镜头去掉已不存在或已标注需实拍的（全部不可用时直接失败，不生图），附上已确认的三视图设定图与用户产品照片保持外观一致，调用 Agent 生成一张图，按需求与生成次数确定的 id 作为 AI 生成的参考图加入任务，再在任务空闲且脚本轮次未变时绑定到目标镜头（带 attempt 条件更新；首帧起拍时第 1 段的镜头不绑定，整段生成时即全部不绑定，参考图仍保留供手动引用；未能绑定的镜头写入说明）；完成时记录指向参考图文件的 v1 版本并标记为已采用，供之后继续优化。失败时把需求标记失败，可重试的错误再抛给队列。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
-import { VideoMaterialNeedStatus, VideoResourceKind } from '@knowframe/shared'
+import { VideoDraftSource, VideoMaterialNeedStatus, VideoResourceKind } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
+import { firstFrameLockedShots } from '../clips/shot-resources'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import { VideoMaterialNeedEntity } from '../entities/video-material-need.entity'
 import { VideoMaterialVersionEntity } from '../entities/video-material-version.entity'
@@ -18,6 +19,8 @@ import {
   ReferenceImageService,
   type StoredReferenceFile,
 } from '../references/reference-image.service'
+import { draftRevisionBump } from '../studio/video-draft'
+import { VideoDraftHistoryService } from '../studio/video-draft-history.service'
 import { runningStepOf, toErrorMessage } from '../studio/video-studio.jobs'
 import {
   bindMaterialToShots,
@@ -56,6 +59,7 @@ export class MaterialImageJobService {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly referenceImages: ReferenceImageService,
     config: ConfigService<Env, true>,
+    private readonly history: VideoDraftHistoryService,
   ) {
     this.timeoutMs = config.get('MATERIAL_IMAGE_TIMEOUT_MS', { infer: true })
   }
@@ -198,21 +202,30 @@ export class MaterialImageJobService {
     if (!generation) return '生成任务已不存在'
     if (runningStepOf(generation.status))
       return '生成期间任务正在执行，未自动绑定到分镜，请在分镜中手动引用该参考图'
-    const binding = bindMaterialToShots(generation.shots, indexes, {
-      kind: VideoResourceKind.SCENE,
-      name,
-      imageId,
-    })
+    // 首帧起拍的第 1 段只用首帧图，绑定的参考图不会发送；仍保留生成的参考图供手动引用。
+    const locked = new Set(
+      firstFrameLockedShots(generation.shots, generation.clipSplitMode, generation.clipGuideMode),
+    )
+    const lockedNotes = indexes
+      .filter(index => locked.has(index))
+      .map(index => `镜头 ${index + 1}属于首帧起拍的第 1 段，不使用参考图`)
+    const binding = bindMaterialToShots(
+      generation.shots,
+      indexes.filter(index => !locked.has(index)),
+      { kind: VideoResourceKind.SCENE, name, imageId },
+    )
+    const skipped = [...lockedNotes, ...binding.skipped]
     const changed = binding.shots.some((shot, index) => shot !== generation.shots[index])
     if (changed) {
       const result = await this.generationRepository.update(
         { id: generationId, attempt: generation.attempt, status: generation.status },
-        { shots: binding.shots },
+        { shots: binding.shots, ...draftRevisionBump(generation, { shots: binding.shots }) },
       )
       if (!result.affected)
         return '生成期间脚本已更新，未自动绑定到分镜，请在分镜中手动引用该参考图'
+      await this.history.record(generationId, VideoDraftSource.MATERIAL)
     }
-    return binding.skipped.length ? `未绑定：${binding.skipped.join('；')}` : null
+    return skipped.length ? `未绑定：${skipped.join('；')}` : null
   }
 
   private async markFailed(needId: string, attempt: number, error: string): Promise<void> {

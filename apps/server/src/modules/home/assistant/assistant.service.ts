@@ -1,6 +1,6 @@
 /**
  * @file 首页助手会话服务
- * @description 首页 Agent 对话的会话列表、详情、删除，发送消息、重新回答、记录旧版建议操作的确认执行结果，以及确认或取消回答中的 L2 待确认单：发送时写入用户消息与一条 running 的回答占位，再按确定性 jobId 投递 assistant 队列，由 worker 异步回答；同一会话同时只能有一条回答在执行，队列中已没有对应任务的回答视为中断，发送新消息时把它标记为失败，也可以重新回答。
+ * @description 首页 Agent 对话的会话列表（只含首页会话）、详情、删除，打开视频生成任务的创作助手会话（同一任务只有一个），发送消息、重新回答、记录旧版建议操作的确认执行结果，确认或取消回答中的 L2 待确认单，以及记录草稿修改提案的处理结果：发送时写入用户消息与一条 running 的回答占位，再按确定性 jobId 投递 assistant 队列，由 worker 异步回答；同一会话同时只能有一条回答在执行，队列中已没有对应任务的回答视为中断，发送新消息时把它标记为失败，也可以重新回答。
  */
 import { randomUUID } from 'crypto'
 import { InjectQueue } from '@nestjs/bullmq'
@@ -16,21 +16,26 @@ import {
   type AssistantConversation,
   type AssistantConversationDetail,
   type AssistantConversationListQuery,
+  AssistantConversationScope,
   type ConfirmAssistantToolCallRequest,
   AssistantMessageRole,
   AssistantMessageStatus,
   type PageResult,
   type RecordAssistantActionExecutionRequest,
+  type RecordAssistantProposalRequest,
   type SendAssistantMessageRequest,
 } from '@knowframe/shared'
 import { workspaceJob } from '@common/workspace/workspace-job'
 import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
+import { VideoDraftAssistantService } from '@modules/video/studio/video-draft-assistant.service'
+import { isUniqueViolation } from '@utils/db-error.util'
 import { toPageResult, toSkipTake } from '@utils/pagination.util'
 import { isLiveJobState, toErrorMessage } from '@utils/queue-job.util'
 import { AssistantConversationEntity } from '../entities/assistant-conversation.entity'
 import { AssistantMessageEntity } from '../entities/assistant-message.entity'
+import { AssistantProposalService } from './assistant-proposal.service'
 import { AssistantToolConfirmService } from './assistant-tool-confirm.service'
 import { type AssistantReplyJobData, assistantReplyJobId } from './assistant.jobs'
 import {
@@ -69,10 +74,14 @@ export class AssistantService {
     @InjectQueue(QueueName.ASSISTANT)
     private readonly assistantQueue: Queue<AssistantReplyJobData>,
     private readonly toolConfirm: AssistantToolConfirmService,
+    private readonly drafts: VideoDraftAssistantService,
+    private readonly proposals: AssistantProposalService,
   ) {}
 
+  /** 首页会话列表；创作助手会话只在对应任务里打开，不出现在这里 */
   async list(query: AssistantConversationListQuery): Promise<PageResult<AssistantConversation>> {
     const [conversations, total] = await this.conversationRepository.findAndCount({
+      where: { scopeKind: AssistantConversationScope.GLOBAL },
       order: { lastMessageAt: 'DESC', id: 'DESC' },
       ...toSkipTake(query),
     })
@@ -88,11 +97,45 @@ export class AssistantService {
     return toAssistantConversationDetail(conversation, views)
   }
 
+  /** 打开视频生成任务的创作助手会话：同一任务只有一个，没有时新建；并发新建时以先写入的为准 */
+  async getOrCreateForVideoGeneration(generationId: string): Promise<AssistantConversationDetail> {
+    const where = {
+      scopeKind: AssistantConversationScope.VIDEO_GENERATION,
+      scopeId: generationId,
+    }
+    const existing = await this.conversationRepository.findOne({ where })
+    if (existing) return this.get(existing.id)
+
+    const title = toConversationTitle(await this.drafts.titleOf(generationId))
+    const conversation = this.conversationRepository.create({
+      id: randomUUID(),
+      title,
+      ...where,
+      lastMessageAt: new Date(),
+    })
+    try {
+      await this.conversationRepository.insert(conversation)
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error
+      const winner = await this.conversationRepository.findOne({ where })
+      if (!winner) throw error
+      return this.get(winner.id)
+    }
+    this.logger.log({
+      msg: '已创建创作助手会话',
+      conversationId: conversation.id,
+      generationId,
+    })
+    return this.get(conversation.id)
+  }
+
   /** 新建会话并发送第一条消息 */
   async create(input: SendInput): Promise<AssistantConversationDetail> {
     const conversation = this.conversationRepository.create({
       id: randomUUID(),
       title: toConversationTitle(input.content),
+      scopeKind: AssistantConversationScope.GLOBAL,
+      scopeId: null,
       lastMessageAt: new Date(),
     })
     await this.conversationRepository.insert(conversation)
@@ -221,6 +264,19 @@ export class AssistantService {
       throw BusinessException.notFound('助手回答', messageId)
     }
     await this.toolConfirm.decide(messageId, toolCallId, input.decision)
+    return this.get(message.conversationId)
+  }
+
+  async recordProposal(
+    messageId: string,
+    toolCallId: string,
+    input: RecordAssistantProposalRequest,
+  ): Promise<AssistantConversationDetail> {
+    const message = await this.messageRepository.findOne({ where: { id: messageId } })
+    if (!message || message.role !== AssistantMessageRole.ASSISTANT) {
+      throw BusinessException.notFound('助手回答', messageId)
+    }
+    await this.proposals.record(messageId, toolCallId, input)
     return this.get(message.conversationId)
   }
 

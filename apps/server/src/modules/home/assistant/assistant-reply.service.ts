@@ -1,6 +1,6 @@
 /**
  * @file 首页助手回答执行服务
- * @description 执行 assistant 队列中的回答任务：读取当前问题与之前的对话；若用户整句回复“确认执行”/“取消”且上一条回答有待确认单，不调用模型直接处理：取消全部，或在恰好一张且不是对外发布的单时确认执行；有多张或是发布成片时不执行，回复固定文字提示用户点击卡片确认；否则并行读取首页看板、只读操作快照并检索知识库（检索失败时不带知识库资料继续回答），按 ASSISTANT_DRIVER 选择 agent（结构化多步循环）或 llm（原生 Function Calling）驱动多步工具循环，每步持久化工具轨迹，最后规范化回答（新回答只保留跳转建议）并条件回写 completed。只处理状态与 attempt 都与任务数据一致的回答，过期任务与已删除会话的任务直接跳过；失败时把回答标记为 failed 并记录原因，再把错误抛给队列。
+ * @description 执行 assistant 队列中的回答任务：读取会话作用范围、当前问题与之前的对话；若用户整句回复“确认执行”/“取消”且上一条回答有待确认单，不调用模型直接处理：取消全部，或在恰好一张且不是对外发布的单时确认执行；有多张或是发布成片时不执行，回复固定文字提示用户点击卡片确认；否则首页会话并行读取首页看板、只读操作快照并检索知识库，视频生成任务的创作助手会话改为读取本任务的草稿、图片、审核摘要与最近几份修改提案的处理结果并检索知识库（检索失败时不带知识库资料继续回答），工具集按作用范围限定，按 ASSISTANT_DRIVER 选择 agent（结构化多步循环）或 llm（原生 Function Calling）驱动多步工具循环，每步持久化工具轨迹，最后规范化回答（新回答只保留跳转建议；同一回答多次提案时只保留最后一份）并条件回写 completed，登记了新提案时让会话中之前未处理的提案失效。只处理状态与 attempt 都与任务数据一致的回答，过期任务与已删除会话的任务直接跳过；失败时把回答标记为 failed 并记录原因，再把错误抛给队列。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
@@ -9,6 +9,7 @@ import { LessThan, Repository } from 'typeorm'
 import {
   ASSISTANT_REPLY_MAX_CHARS,
   type AssistantNavigateAction,
+  AssistantConversationScope,
   AssistantSystemEngine,
   type AssistantToolCall,
   AssistantToolCallStatus,
@@ -22,6 +23,7 @@ import type { Env } from '@configs/env.config'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
 import { LLM_PORT, type LlmChatMessage, type LlmPort } from '@integrations/llm/llm.port'
 import { KnowledgeSearchService } from '@modules/knowledge/search/knowledge-search.service'
+import { VideoDraftAssistantService } from '@modules/video/studio/video-draft-assistant.service'
 import { toErrorMessage } from '@utils/queue-job.util'
 import {
   type AssistantActionSnapshot,
@@ -35,9 +37,23 @@ import {
   ASSISTANT_HISTORY_MESSAGE_MAX_CHARS,
   ASSISTANT_KNOWLEDGE_TOP_K,
 } from '../home.constants'
-import { HomeToolRegistry } from '../tools/home-tool.registry'
+import {
+  type AssistantToolScope,
+  GLOBAL_TOOL_SCOPE,
+  HomeToolRegistry,
+} from '../tools/home-tool.registry'
 import { normalizeNavigateActions } from './assistant-normalize'
-import { buildAssistantContext, truncateText } from './assistant-prompt'
+import {
+  type AssistantHistoryMessage,
+  buildAssistantContext,
+  truncateText,
+} from './assistant-prompt'
+import {
+  AssistantProposalService,
+  describeProposalOutcomes,
+  isOpenProposal,
+  supersedeWithinReply,
+} from './assistant-proposal.service'
 import {
   AssistantToolConfirmService,
   isPendingTicket,
@@ -46,6 +62,7 @@ import {
 import { runAgentToolLoop, runLlmToolLoop, type ToolLoopResult } from './assistant-tool-loop'
 import type { AssistantReplyJobData, AssistantReplyJobResult } from './assistant.jobs'
 import { toStoredToolCalls } from './assistant.mapper'
+import { buildVideoDraftContext } from './video-draft-prompt'
 
 /** 知识检索请求的查询长度上限 */
 const SEARCH_QUERY_MAX_CHARS = 1000
@@ -119,6 +136,8 @@ export class AssistantReplyService {
     private readonly knowledgeSearch: KnowledgeSearchService,
     private readonly registry: HomeToolRegistry,
     private readonly toolConfirm: AssistantToolConfirmService,
+    private readonly drafts: VideoDraftAssistantService,
+    private readonly proposals: AssistantProposalService,
     config: ConfigService<Env, true>,
   ) {
     this.timeoutMs = config.get('ASSISTANT_REPLY_TIMEOUT_MS', { infer: true })
@@ -144,6 +163,7 @@ export class AssistantReplyService {
     }
 
     try {
+      const scope = await this.scopeOf(message.conversationId)
       const earlier = await this.messageRepository.find({
         where: {
           conversationId: message.conversationId,
@@ -165,6 +185,7 @@ export class AssistantReplyService {
           : await this.answer({
               message,
               jobId,
+              scope,
               question: question.content,
               history: before.reverse(),
               pendingTickets,
@@ -187,11 +208,14 @@ export class AssistantReplyService {
           { id: message.conversationId },
           { lastMessageAt: new Date() },
         )
+        if (outcome.toolCalls.some(isOpenProposal))
+          await this.supersedeEarlier(message.conversationId, messageId)
       }
       this.logger.log({
         msg: '助手回答完成',
         messageId,
         conversationId: message.conversationId,
+        scope: scope.kind,
         attempt,
         driver: this.driver,
         engine: outcome.engine,
@@ -229,27 +253,26 @@ export class AssistantReplyService {
   private async answer(input: {
     message: AssistantMessageEntity
     jobId: string
+    scope: AssistantToolScope
     question: string
     /** 由旧到新 */
     history: readonly AssistantMessageEntity[]
     pendingTickets: readonly AssistantToolCall[]
   }): Promise<ReplyOutcome> {
-    const { message } = input
-    const [dashboard, snapshot, knowledge] = await Promise.all([
-      this.dashboardService.get(message.timeZone),
-      this.loadSnapshot(message.id),
-      this.searchKnowledge(input.question, message.id),
-    ])
+    const { message, scope } = input
     const historyItems = input.history.map(item => ({ role: item.role, content: item.content }))
-    const context = buildAssistantContext({
-      history: this.driver === 'llm' ? [] : historyItems,
-      dashboard,
-      snapshot,
-      knowledge,
-      pendingTickets: input.pendingTickets,
-      now: new Date(),
-      timeZone: message.timeZone,
-    })
+    const history = this.driver === 'llm' ? [] : historyItems
+    const context =
+      scope.kind === AssistantConversationScope.VIDEO_GENERATION
+        ? await this.videoDraftContext(
+            scope.generationId,
+            input.question,
+            message,
+            history,
+            describeProposalOutcomes(input.history),
+          )
+        : await this.globalContext(input.question, message, history, input.pendingTickets)
+    const registry = this.registry.forScope(scope)
     const loopInput = {
       messageId: message.id,
       jobId: input.jobId,
@@ -261,7 +284,7 @@ export class AssistantReplyService {
     const result: ToolLoopResult =
       this.driver === 'llm'
         ? await runLlmToolLoop(
-            { llm: this.llm, registry: this.registry },
+            { llm: this.llm, registry },
             {
               ...loopInput,
               history: historyItems.map((item): LlmChatMessage => ({
@@ -270,17 +293,90 @@ export class AssistantReplyService {
               })),
             },
           )
-        : await runAgentToolLoop({ agent: this.agent, registry: this.registry }, loopInput)
+        : await runAgentToolLoop({ agent: this.agent, registry }, loopInput)
 
     const text = Array.from(result.reply.trim()).slice(0, ASSISTANT_REPLY_MAX_CHARS).join('')
     const reply = text || (result.toolCalls.length > 0 ? fallbackReply(result.toolCalls) : '')
     if (!reply) throw new Error('Agent 返回了空回答')
     return {
       reply,
-      actions: normalizeNavigateActions(result.rawActions),
-      toolCalls: result.toolCalls,
+      // 创作助手在生成视频页内打开，不需要页面跳转
+      actions:
+        scope.kind === AssistantConversationScope.GLOBAL
+          ? normalizeNavigateActions(result.rawActions)
+          : [],
+      toolCalls: supersedeWithinReply(result.toolCalls),
       engine: result.engine,
       durationMs: result.durationMs,
+    }
+  }
+
+  private async scopeOf(conversationId: string): Promise<AssistantToolScope> {
+    const conversation = await this.conversationRepository.findOne({
+      where: { id: conversationId },
+    })
+    if (
+      conversation?.scopeKind === AssistantConversationScope.VIDEO_GENERATION &&
+      conversation.scopeId
+    ) {
+      return {
+        kind: AssistantConversationScope.VIDEO_GENERATION,
+        generationId: conversation.scopeId,
+      }
+    }
+    return GLOBAL_TOOL_SCOPE
+  }
+
+  private async globalContext(
+    question: string,
+    message: AssistantMessageEntity,
+    history: AssistantHistoryMessage[],
+    pendingTickets: readonly AssistantToolCall[],
+  ): Promise<string> {
+    const [dashboard, snapshot, knowledge] = await Promise.all([
+      this.dashboardService.get(message.timeZone),
+      this.loadSnapshot(message.id),
+      this.searchKnowledge(question, message.id),
+    ])
+    return buildAssistantContext({
+      history,
+      dashboard,
+      snapshot,
+      knowledge,
+      pendingTickets,
+      now: new Date(),
+      timeZone: message.timeZone,
+    })
+  }
+
+  /** 创作助手：不读取首页看板与操作快照，改为本任务的草稿、图片与审核摘要 */
+  private async videoDraftContext(
+    generationId: string,
+    question: string,
+    message: AssistantMessageEntity,
+    history: AssistantHistoryMessage[],
+    proposals: string[],
+  ): Promise<string> {
+    const [draft, knowledge] = await Promise.all([
+      this.drafts.context(generationId),
+      this.searchKnowledge(question, message.id),
+    ])
+    return buildVideoDraftContext({
+      draft,
+      history,
+      proposals,
+      knowledge,
+      now: new Date(),
+      timeZone: message.timeZone,
+    })
+  }
+
+  /** 回答已经完成，旧提案失效标记失败只记日志，不能把回答判为失败 */
+  private async supersedeEarlier(conversationId: string, messageId: string): Promise<void> {
+    try {
+      await this.proposals.supersedeEarlier(conversationId, messageId)
+    } catch (error) {
+      this.logger.warn({ msg: '旧提案失效标记失败', messageId, reason: toErrorMessage(error) })
     }
   }
 

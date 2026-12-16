@@ -1,6 +1,6 @@
 /**
  * @file 采集批次服务
- * @description 采集批次的创建与下发（手动或每日定时触发；热点资讯或爆款内容）、查询与重新校验。创建时固定当前企业并保存批次，再按确定性 jobId 投递采集任务，投递失败时把批次标记为 failed；定时采集在企业内按 schedule_key 复用当天已有的批次。热点资讯批次只采集行业动态。手动发起采集时请求中的关键词、Hashtag、版位、市场与语言原样使用，关联的行业采集配置必须存在；爆款内容批次记录新内容自动拆解的补充维度与检索策略（请求未指定时取配置的取值）。重新校验只允许校验失败、提交入库审批（或生成画像）失败或校验中断（队列中已无当前轮次任务）的批次，先条件推进 reviewAttempt 再投递校验任务；重新生成爆款规律总结只允许已采集到内容且当前一轮不在执行的爆款内容批次，先条件推进 summaryAttempt 再投递总结任务。
+ * @description 采集批次的创建与下发（手动或定时触发；热点资讯或爆款内容）、查询与重新校验。创建时固定当前企业并保存批次，再按确定性 jobId 投递采集任务，投递失败时把批次标记为 failed；定时采集在企业内按 schedule_key 复用同一执行时刻已有的批次。热点资讯批次只采集行业动态。手动发起采集时请求中的关键词、Hashtag、版位、市场与语言原样使用，关联的行业采集配置必须存在；爆款内容批次记录新内容自动拆解的补充维度与检索策略（请求未指定时取配置的取值）。重新校验只允许校验失败、提交入库审批（或生成画像）失败或校验中断（队列中已无当前轮次任务）的批次，先条件推进 reviewAttempt 再投递校验任务；重新生成爆款规律总结只允许已采集到内容且当前一轮不在执行的爆款内容批次，先条件推进 summaryAttempt 再投递总结任务。
  */
 import { randomUUID } from 'crypto'
 import { InjectQueue } from '@nestjs/bullmq'
@@ -76,9 +76,9 @@ interface NewCollection extends CollectionScope {
   scheduleKey: string | null
 }
 
-/** 每日定时采集的批次内容，由定时采集服务按启用中的行业采集配置组织 */
+/** 定时采集的批次内容，由定时采集服务按到期的执行时刻组织 */
 export interface ScheduledCollectionInput extends CollectionScope {
-  /** <日期>-<配置 id>-<类型>，同一天同一配置同一类型只创建一次 */
+  /** <本地日期>-<HHmm>-<配置 id>-<类型>，同一执行时刻同一配置同一类型只创建一次 */
   scheduleKey: string
   kind: IntelCollectionKind
 }
@@ -146,7 +146,7 @@ export class IntelCollectionService {
   }
 
   /**
-   * 每日定时采集：同一 scheduleKey 只创建一个批次；批次仍在采集中时重新投递（按 jobId 去重），
+   * 定时采集：同一 scheduleKey 只创建一个批次；批次仍在采集中时重新投递（按 jobId 去重），
    * 使上一次投递失败或进程中断后重跑能够恢复。
    */
   async startScheduled(input: ScheduledCollectionInput): Promise<IntelCollectionEntity> {

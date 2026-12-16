@@ -1,16 +1,21 @@
 /**
  * @file 视频脚本任务执行服务
- * @description 执行 video-studio 队列中的脚本步骤：由参考资料服务读取行业版位画像、爆款规律、知识库资料与企业画像后，交 Agent 写脚本（长片按章节展开），或按审核意见定向优化选定分镜；条件回写结果后提交脚本初审并启动三视图。
+ * @description 执行 video-studio 队列中的脚本步骤：由参考资料服务读取行业版位画像、爆款规律、知识库资料与企业画像，并读取选用角色卡的最新设定后，连同镜头生成设置（生成方式、引导方式、单段时长上限、是否已有首帧图与已有参考图名称）交 Agent 写脚本（长片按章节展开），或按审核意见定向优化选定分镜；条件回写结果并记录本次写脚本采用的设置（scriptSettings），再按角色名称自动绑定角色参考图（首帧起拍的第 1 段不绑定）、启动三视图，并发布脚本落定事件（脚本写好后不再自动审核，审核放在生成前）。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import {
   ScorecardSchema,
   VIDEO_SEGMENT_MAX_SEC,
+  VideoClipGuideMode,
+  VideoClipSplitMode,
+  VideoDraftSource,
   VideoGenerationStatus,
   type VideoRevisionRequest,
+  type VideoScriptSettings,
 } from '@knowframe/shared'
 import { workspaceProfileId } from '@common/workspace/workspace-owner'
 import type { Env } from '@configs/env.config'
@@ -18,7 +23,11 @@ import { BusinessException } from '@exceptions/business.exception'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
 import type { ImageAsset } from '@integrations/integration.types'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
+import { VIDEO_GEN_PORT, type VideoGenPort } from '@integrations/video-gen/video-gen.port'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
+import { ReferenceImageService } from '../references/reference-image.service'
+import { VideoCharacterService } from '../references/video-character.service'
+import { VideoEvent, type VideoScriptSettledEvent } from '../video.events'
 import { ProductViewService } from '../views/product-view.service'
 import { expandChapters } from './chapter-script'
 import { syncEditWithGenerationPatch } from './edit-sync'
@@ -26,11 +35,12 @@ import { sniffImage } from './media.util'
 import { requireRevisionReview } from './production-review'
 import { availableCreativeRefs } from './script-knowledge'
 import { hasScriptChanges, normalizeScriptDraft, ScriptDraftError } from './script-normalize'
-import { buildScriptPrompt, SCRIPT_JSON_SCHEMA } from './script-prompt'
+import { buildScriptPrompt, SCRIPT_JSON_SCHEMA, type ScriptClipPlan } from './script-prompt'
 import { applyTargetedRevision, buildTargetedRevision } from './targeted-revision'
+import { draftRevisionBump } from './video-draft'
+import { VideoDraftHistoryService } from './video-draft-history.service'
 import { STUDIO_STEP, type StudioJobResult, type StudioScriptJobData } from './video-studio.jobs'
 import { VideoScriptReferencesService } from './video-script-references.service'
-import { VideoScriptReviewService } from './video-script-review.service'
 import { VideoStudioJobStateService } from './video-studio-job-state.service'
 
 @Injectable()
@@ -45,9 +55,13 @@ export class VideoScriptJobService {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     config: ConfigService<Env, true>,
     private readonly references: VideoScriptReferencesService,
-    private readonly scriptReview: VideoScriptReviewService,
+    private readonly events: EventEmitter2,
     private readonly productViews: ProductViewService,
     private readonly state: VideoStudioJobStateService,
+    private readonly characters: VideoCharacterService,
+    private readonly history: VideoDraftHistoryService,
+    private readonly referenceImages: ReferenceImageService,
+    @Inject(VIDEO_GEN_PORT) private readonly videoGen: VideoGenPort,
   ) {
     this.scriptTimeoutMs = config.get('VIDEO_SCRIPT_TIMEOUT_MS', { infer: true })
   }
@@ -65,10 +79,13 @@ export class VideoScriptJobService {
       generation.enterpriseProfileId = workspaceProfileId(generation.enterpriseProfileId)
       if (data.revision) return await this.runRevision(generation, data.revision, jobId)
       const image = await this.loadImage(generation)
-      const [{ persona, trend, knowledge }, enterpriseProfile] = await Promise.all([
-        this.references.gather(generation, data.revisionNote),
-        this.references.resolveEnterpriseProfile(generation),
-      ])
+      const [{ persona, trend, knowledge }, enterpriseProfile, characters, clipPlan] =
+        await Promise.all([
+          this.references.gather(generation, data.revisionNote),
+          this.references.resolveEnterpriseProfile(generation),
+          this.characters.loadBriefs(generation),
+          this.clipPlanOf(generation),
+        ])
       const context = {
         inputText: generation.inputText,
         hasImage: Boolean(image),
@@ -98,6 +115,16 @@ export class VideoScriptJobService {
         trend,
         trade: generation.tradeOptions ?? null,
         enterpriseProfile,
+        characters,
+        clipPlan,
+      }
+      const scriptSettings: VideoScriptSettings = {
+        clipAudio: context.clipAudio,
+        captionsEnabled: context.captionsEnabled,
+        clipSplitMode: clipPlan.splitMode,
+        clipGuideMode: clipPlan.guideMode,
+        clipModel: generation.clipModel ?? null,
+        hasFirstFrame: clipPlan.hasFirstFrame,
       }
       const scriptInput = {
         idempotencyKey: jobId,
@@ -133,6 +160,7 @@ export class VideoScriptJobService {
         {
           status: VideoGenerationStatus.SCRIPTED,
           ...draft,
+          ...draftRevisionBump(generation, draft),
           scriptReviewScorecard: null,
           scriptReviewStatus: null,
           scriptReviewUpdatedAt: null,
@@ -140,6 +168,7 @@ export class VideoScriptJobService {
           scriptReviewError: null,
           edit: null,
           scriptEngine: result.engine,
+          scriptSettings,
           citations: knowledge.map(hit => hit.citation),
           personaCitation: persona?.citation ?? null,
           trendCitation: trend?.citation ?? null,
@@ -163,8 +192,11 @@ export class VideoScriptJobService {
         applied: Boolean(update.affected),
       })
       if (update.affected) {
-        await this.scriptReview.submitQuietly(generation.id, data.attempt)
+        await this.history.record(generation.id, VideoDraftSource.SCRIPT)
+        await this.characters.bindQuietly(generation.id, data.attempt, characters)
         await this.productViews.startInitialQuietly(generation.id)
+        const settled: VideoScriptSettledEvent = { generationId: generation.id, error: null }
+        this.events.emit(VideoEvent.SCRIPT_SETTLED, settled)
       }
       return { generationId: generation.id, skipped: false }
     } catch (error) {
@@ -214,6 +246,7 @@ export class VideoScriptJobService {
       { id, status: VideoGenerationStatus.SCRIPTING, attempt, scriptReviewAttempt },
       {
         ...patch,
+        ...draftRevisionBump(generation, patch),
         ...(syncedEdit && { edit: syncedEdit }),
         scriptReviewScorecard: { ...ScorecardSchema.parse(review), revisedTarget: revision.target },
         status: VideoGenerationStatus.SCRIPTED,
@@ -229,7 +262,20 @@ export class VideoScriptJobService {
       shotNumbers: revision.shotNumbers,
       applied: Boolean(update.affected),
     })
+    if (update.affected) await this.history.record(id, VideoDraftSource.REVISION)
     return { generationId: id, skipped: !update.affected }
+  }
+
+  /** 重新生成脚本也按任务当前的镜头生成设置与素材写 */
+  private async clipPlanOf(generation: VideoGenerationEntity): Promise<ScriptClipPlan> {
+    const set = await this.referenceImages.getSet(generation.id)
+    return {
+      splitMode: generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
+      guideMode: generation.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
+      maxSegmentSec: Math.min(VIDEO_SEGMENT_MAX_SEC, this.videoGen.capabilities.maxSegmentSec),
+      hasFirstFrame: Boolean(set.firstFrame),
+      referenceNames: set.references.flatMap(item => (item.name?.trim() ? [item.name.trim()] : [])),
+    }
   }
 
   private async loadImage(generation: VideoGenerationEntity): Promise<ImageAsset | undefined> {

@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具：视频生成与发布
- * @description 提供生成任务与发布数据查询、异步创建和改写脚本，以及修改文案、渲染和发布的待确认操作。分镜资源只返回名称和类别，仅当前版本已完成生成前审核时可登记渲染确认单。
+ * @description 提供生成任务与发布数据查询、异步创建和改写脚本，以及修改文案、渲染和发布的待确认操作。分镜资源只返回名称和类别，仅当前版本已完成生成前审核时可登记渲染确认单；审核结论不是通过时确认单会写明结论，用户确认执行即代表接受审核意见继续生成。
  */
 import {
   AssistantToolName,
@@ -66,7 +66,8 @@ export const PRODUCTION_REVIEW_GUIDE =
   '请到「生成视频」选择该任务，确认产品三视图，完成素材、剧本和运镜的 Bot 审核。可以按建议补充素材或重新生成脚本，修改后请重新审核。'
 
 export const SCRIPT_NEXT_STEP =
-  '脚本在后台生成，完成后会在对话中通知。视频尚未生成，请勿调用渲染工具或声称正在渲染。提醒用户等脚本写好后，' + PRODUCTION_REVIEW_GUIDE
+  '脚本在后台生成，完成后会在对话中通知。视频尚未生成，请勿调用渲染工具或声称正在渲染。提醒用户等脚本写好后，' +
+  PRODUCTION_REVIEW_GUIDE
 
 const SCRIPT_FOLLOW_UP_HINT = '脚本写好后会在对话中提醒你完成生成前审核'
 
@@ -101,7 +102,7 @@ export function describePublishCopyEdits(
 const generationLabel = (generation: VideoGeneration): string =>
   generation.title ? `「${generation.title}」` : generation.id.slice(0, 8)
 
-/** 渲染前提示：镜头总是付费生成（附规格、声音开关与字幕烧录开关），以及 Bot 脚本校验缺失、未通过或评分表自身异常 */
+/** 渲染前提示：镜头总是付费生成（附规格、声音开关与字幕烧录开关），以及生成前审核缺失、未通过或评分表自身异常 */
 export function renderWarning(generation: VideoGeneration): string | null {
   const scorecard = generation.scriptReview.scorecard
   const notes: string[] = []
@@ -112,10 +113,11 @@ export function renderWarning(generation: VideoGeneration): string | null {
       '；' +
       (generation.captionsEnabled ? '成片烧录字幕' : '成片不烧录字幕（脚本中的字幕只供参考）'),
   )
-  if (!scorecard) return [...notes, '当前脚本还没有 Bot 校验结果，渲染前请确认已人工检查脚本'].join('；')
+  if (!scorecard)
+    return [...notes, '当前脚本还没有生成前审核结果，渲染前请确认已人工检查脚本'].join('；')
   if (scorecard.verdict !== ScorecardVerdict.PASS) {
     notes.push(
-      `Bot 脚本校验结论为${SCORECARD_VERDICT_LABELS[scorecard.verdict]}（${scorecard.score} 分），建议先改写脚本`,
+      `生成前审核结论为${SCORECARD_VERDICT_LABELS[scorecard.verdict]}（${scorecard.score} 分），建议先改写脚本；确认执行即表示接受审核意见仍要生成`,
     )
   }
   notes.push(...auditScorecard(scorecard).map(item => `Bot 评分表异常：${item.message}`))
@@ -126,7 +128,8 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
   return {
     [AssistantToolName.LIST_VIDEO_GENERATIONS]: {
       name: AssistantToolName.LIST_VIDEO_GENERATIONS,
-      description: '查询视频生成任务（状态、标题、版位、脚本校验结论、最近成片），按创建时间倒序。',
+      description:
+        '查询视频生成任务（状态、标题、版位、生成前审核结论、最近成片），按创建时间倒序。',
       async execute(args) {
         const page = await deps.generations.list(args)
         return {
@@ -140,7 +143,8 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
     },
     [AssistantToolName.GET_VIDEO_GENERATION]: {
       name: AssistantToolName.GET_VIDEO_GENERATION,
-      description: '查看一个视频生成任务的脚本、分镜、发布文案、Bot 审核意见、当前版本是否已审核及最近成片。',
+      description:
+        '查看一个视频生成任务的脚本、分镜、发布文案、Bot 审核意见、当前版本是否已审核及最近成片。',
       async execute(args) {
         const generation = await deps.generations.get(args.id)
         return {
@@ -164,7 +168,8 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
     },
     [AssistantToolName.GET_PUBLICATION_STATS]: {
       name: AssistantToolName.GET_PUBLICATION_STATS,
-      description: '查询成片发布数据汇总（播放、互动、完播率）与发布记录，可按平台、版位、状态与成片筛选。',
+      description:
+        '查询成片发布数据汇总（播放、互动、完播率）与发布记录，可按平台、版位、状态与成片筛选。',
       async execute({ sort, pageSize, ...filters }) {
         const [stats, page] = await Promise.all([
           deps.publications.stats(filters),
@@ -259,7 +264,8 @@ export function createVideoTools(deps: VideoToolDeps): Pick<HomeToolMap, VideoTo
         }
       },
       async execute(args) {
-        const generation = await deps.generations.render(args.id, {})
+        // 待确认单的提示已写明审核结论，用户点击确认即视为接受未通过的审核意见。
+        const generation = await deps.generations.render(args.id, { skipReview: true })
         return {
           result: generationBrief(generation),
           summary: `已提交${generationLabel(generation)}的成片渲染`,

@@ -1,6 +1,6 @@
 /**
  * @file 视频参考图实体
- * @description 生成任务下人工上传、从素材库添加或由素材拓展 AI 生成的首帧图（每个任务最多一条，再次上传替换）与参考图（数量有上限）；渲染时首帧图只用于第一段，参考图与三视图设定图一起交给视频模型。删除或替换只删除这里的记录，存储中的图片保留，供已提交镜头的请求快照恢复时读取。
+ * @description 生成任务下人工上传、从素材库添加或由素材拓展 AI 生成的首帧图（每个任务最多一条，再次上传替换）与参考图（数量有上限）；渲染时首帧图只用于第一段，参考图与三视图设定图一起交给视频模型。每张图有任务内递增、删除后不复用的序号，创作助手据此生成图片别名。删除或替换只删除这里的记录，存储中的图片保留，供已提交镜头的请求快照恢复时读取。
  */
 import {
   Column,
@@ -19,6 +19,7 @@ import { WorkspaceRow } from '@common/workspace/workspace-row'
 
 @Entity('video_reference_images')
 @Index(['generationId', 'createdAt'])
+@Index('IDX_video_reference_images_generation_seq', ['generationId', 'seq'], { unique: true })
 export class VideoReferenceImageEntity extends WorkspaceRow {
   /** 由服务端在入库前生成，图片的存储 key 需要用到它 */
   @PrimaryColumn({ type: 'uuid', comment: '参考图 id' })
@@ -26,6 +27,15 @@ export class VideoReferenceImageEntity extends WorkspaceRow {
 
   @Column({ type: 'uuid', comment: '所属生成任务 id' })
   generationId: string
+
+  /** 由数据库插入前触发器从 video_generations.image_seq 取号 */
+  @Column({
+    type: 'int',
+    insert: false,
+    update: false,
+    comment: '任务内的图片序号，从 1 递增且删除后不复用；创作助手据此生成 R{seq} / M{seq} 别名',
+  })
+  seq: number
 
   @ManyToOne(() => VideoGenerationEntity, { onDelete: 'CASCADE' })
   @JoinColumn()

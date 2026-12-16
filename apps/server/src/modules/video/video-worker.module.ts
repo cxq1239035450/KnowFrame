@@ -13,6 +13,7 @@ import { PublisherModule } from '@integrations/publisher/publisher.module'
 import { ReviewerModule } from '@integrations/reviewer/reviewer.module'
 import { StorageModule } from '@integrations/storage/storage.module'
 import { VideoDownloadModule } from '@integrations/video-download/video-download.module'
+import { AssetModule } from '@modules/asset/asset.module'
 import { EnterpriseModule } from '@modules/enterprise/enterprise.module'
 import { KnowledgeModule } from '@modules/knowledge/knowledge.module'
 import { VideoAnalysisJobService } from './analysis/video-analysis-job.service'
@@ -90,6 +91,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
     ReviewerModule,
     KnowledgeModule,
     EnterpriseModule,
+    AssetModule,
     ClipComposeModule,
     PublisherModule,
     VideoDownloadModule,

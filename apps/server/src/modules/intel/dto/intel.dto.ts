@@ -1,6 +1,6 @@
 /**
  * @file 情报 DTO
- * @description 基于共享 schema 生成情报资料、采集批次、行业采集配置、爆款内容、用户画像与每日定时采集接口的请求与响应 DTO。
+ * @description 基于共享 schema 生成情报资料、采集批次、行业采集配置、爆款内容、用户画像与定时采集状态接口的请求与响应 DTO。
  */
 import { createZodDto } from 'nestjs-zod'
 import { z } from 'zod'
@@ -18,6 +18,7 @@ import {
   IntelScheduleSchema,
   IntelTopicListQuerySchema,
   IntelTopicSchema,
+  IntelTopicUsageSchema,
   pageResultSchema,
   SocialVideoListQuerySchema,
   SocialVideoSchema,
@@ -55,6 +56,8 @@ export class UpdateIntelTopicRequestDto extends createZodDto(UpdateIntelTopicReq
 export class IntelTopicDto extends createZodDto(IntelTopicSchema) {}
 
 export class IntelTopicPageDto extends createZodDto(pageResultSchema(IntelTopicSchema)) {}
+
+export class IntelTopicUsageDto extends createZodDto(IntelTopicUsageSchema) {}
 
 export class SocialVideoListQueryDto extends createZodDto(SocialVideoListQuerySchema) {}
 

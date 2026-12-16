@@ -1,9 +1,9 @@
 /**
  * @file 本地命令执行工具测试
- * @description 使用本地 Node 进程树与跨平台替身验证输出捕获、非零退出、超时和取消清理。
+ * @description 使用本地 Node 进程树与跨平台替身验证输出捕获、非零退出、超时和取消清理；进程树清理在两个进程都启动后再取消，不依赖机器速度。
  */
-import { ChildProcess } from 'child_process'
-import { ProcessError, runProcess } from '../media/process.util'
+import { ChildProcess, spawn } from 'child_process'
+import { ProcessError, runProcess, type SpawnProcess } from '../media/process.util'
 
 const node = process.execPath
 
@@ -70,21 +70,37 @@ describe('runProcess', () => {
     expect((error as ProcessError).message).toBe('测试命令超时（300 ms）')
   })
 
-  it('超时后本地 Node 进程及其子进程均退出', async () => {
-    // 后代自行限时退出，避免清理逻辑回归时留下长时间运行的进程。
+  it('取消后本地 Node 进程及其子进程均退出', async () => {
+    // 超时与取消共用同一清理逻辑；等两个进程都启动后再取消，避免机器繁忙时进程树尚未建好就被结束。
     const script = `
       const child = require('node:child_process').spawn(process.execPath,
         ['-e', 'setTimeout(() => {}, 30000)'])
       child.on('spawn', () => console.log(process.pid, child.pid))
     `
+    const controller = new AbortController()
+    let printed = ''
+    let pids: number[] = []
+    const spawnProcess: SpawnProcess = (command, args, options) => {
+      const child = spawn(command, args, options)
+      child.stdout?.on('data', (chunk: Buffer | string) => {
+        printed += String(chunk)
+        const match = /^(\d+) (\d+)\r?\n/.exec(printed)
+        if (match) {
+          pids = [Number(match[1]), Number(match[2])]
+          controller.abort()
+        }
+      })
+      return child
+    }
     const error: unknown = await runProcess(node, ['-e', script], {
       label: '进程树',
-      timeoutMs: 2000,
+      timeoutMs: 20_000,
+      signal: controller.signal,
+      spawnProcess,
     }).catch((reason: unknown) => reason)
-    if (!(error instanceof ProcessError)) throw new Error('进程树未超时')
-    expect(error.timedOut).toBe(true)
-    expect(error.outputTail).toMatch(/^\d+ \d+$/)
-    const pids = error.outputTail.split(' ').map(Number)
+    if (!(error instanceof ProcessError)) throw new Error('进程树未结束')
+    expect(error.cancelled).toBe(true)
+    expect(pids).toHaveLength(2)
     const running = (pid: number): boolean => {
       try {
         return process.kill(pid, 0)
@@ -98,7 +114,7 @@ describe('runProcess', () => {
       await new Promise(resolve => setTimeout(resolve, 50))
     }
     expect(pids.filter(running)).toEqual([])
-  }, 10000)
+  }, 30_000)
 
   it('取消时标记 cancelled，已取消的信号不会启动进程', async () => {
     const controller = new AbortController()

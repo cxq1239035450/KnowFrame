@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务控制器
- * @description 查询工作室任务，接收脚本、定向优化、审核、镜头与剪辑请求。预估仅返回镜头计划，正式提交后通过详情轮询。
+ * @description 查询工作室任务，接收创建（产品原图与可选首帧图）、脚本、定向优化、生成前预检、审核、镜头与剪辑请求。预检与预估只返回结果、不保存，正式提交后通过详情轮询。
  */
 import {
   Body,
@@ -14,10 +14,10 @@ import {
   Post,
   Query,
   Res,
-  UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common'
-import { FileInterceptor } from '@nestjs/platform-express'
+import { FileFieldsInterceptor } from '@nestjs/platform-express'
 import {
   ApiAcceptedResponse,
   ApiBody,
@@ -32,6 +32,7 @@ import {
   OutputLanguage,
   type PageResult,
   PublishMarket,
+  type ProductionCheckResult,
   PublishPlacement,
   VIDEO_MAX_IMAGE_BYTES,
   VIDEO_MAX_CORE_MESSAGE,
@@ -39,7 +40,10 @@ import {
   VIDEO_MAX_TARGET_BUYER,
   VideoAspectRatio,
   VideoCameraMotion,
+  VideoClipGuideMode,
+  VideoClipModel,
   type VideoClipPlan,
+  VideoClipSplitMode,
   VideoContentDirection,
   type VideoGeneration,
   VideoInquiryCtaId,
@@ -52,6 +56,8 @@ import { IdParamDto } from '@dtos/id-param.dto'
 import {
   ComposeVideoRequestDto,
   CreateVideoGenerationRequestDto,
+  ProductionCheckRequestDto,
+  ProductionCheckResultDto,
   RegenerateVideoScriptRequestDto,
   ProductionReviewRequestDto,
   RenderVideoRequestDto,
@@ -64,6 +70,12 @@ import {
 } from '../dto/video-studio.dto'
 import { MediaDeliveryService } from './media-delivery.service'
 import { type UploadedImage, VideoGenerationService } from './video-generation.service'
+
+/** multer 按字段解析出的创建任务上传文件 */
+interface CreateGenerationFiles {
+  image?: UploadedImage[]
+  firstFrame?: UploadedImage[]
+}
 
 @ApiTags('视频工作室')
 @Controller('video-generations')
@@ -91,9 +103,16 @@ export class VideoGenerationsController {
         image: {
           type: 'string',
           format: 'binary',
-          description: '参考图片（PNG/JPEG/WebP），作为首帧',
+          description:
+            '产品原图（PNG/JPEG/WebP）：用于写脚本、生成三视图与素材拓展，不作为视频首帧',
         },
-        inputText: { type: 'string', description: '文案，与参考图片至少提供一项' },
+        firstFrame: {
+          type: 'string',
+          format: 'binary',
+          description:
+            '首帧图（PNG/JPEG/WebP），写脚本前存为任务首帧；clipGuideMode=first_frame 时必填，第 1 段从这张图开始生成',
+        },
+        inputText: { type: 'string', description: '文案，与产品原图至少提供一项' },
         durationSec: { type: 'integer', description: '视频时长（秒）' },
         aspectRatio: { type: 'string', enum: Object.values(VideoAspectRatio) },
         placement: { type: 'string', enum: Object.values(PublishPlacement) },
@@ -173,18 +192,49 @@ export class VideoGenerationsController {
           enum: Object.values(VideoInquiryCtaId),
           description: '结尾询盘动作（仅外贸预设）；不填取预设默认',
         },
+        clipSplitMode: {
+          type: 'string',
+          enum: Object.values(VideoClipSplitMode),
+          default: VideoClipSplitMode.SMART,
+          description: '镜头生成方式；写脚本时按它安排分段，之后修改会提示重写脚本',
+        },
+        clipGuideMode: {
+          type: 'string',
+          enum: Object.values(VideoClipGuideMode),
+          default: VideoClipGuideMode.REFERENCE,
+          description:
+            '第 1 段的引导方式：reference 参考图，first_frame 首帧起拍（需同时上传 firstFrame，第 1 段不使用三视图与参考图）',
+        },
+        clipModel: {
+          type: 'string',
+          enum: Object.values(VideoClipModel),
+          description: '镜头生成模型；不填沿用服务端默认',
+        },
+        characterIds: {
+          type: 'string',
+          description:
+            '选用的角色卡 id（最多 3 个，逗号分隔，须为本企业未归档的角色）。写脚本时注入角色设定，并把角色主图绑定为参考图与分镜资源',
+        },
       },
     },
   })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
   @Post()
-  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: VIDEO_MAX_IMAGE_BYTES } }))
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'image', maxCount: 1 },
+        { name: 'firstFrame', maxCount: 1 },
+      ],
+      { limits: { fileSize: VIDEO_MAX_IMAGE_BYTES } },
+    ),
+  )
   create(
     @Body() body: CreateVideoGenerationRequestDto,
-    @UploadedFile() image: UploadedImage | undefined,
+    @UploadedFiles() files: CreateGenerationFiles | undefined,
   ): Promise<VideoGeneration> {
-    return this.generationService.create(body, image)
+    return this.generationService.create(body, files?.image?.[0], files?.firstFrame?.[0])
   }
 
   @ApiOperation({ summary: '生成任务详情（含是否执行中、是否中断）' })
@@ -216,7 +266,23 @@ export class VideoGenerationsController {
     return this.generationService.revise(params.id, body)
   }
 
-  @ApiOperation({ summary: '按已审核的内容预估新生成、复用、重做或恢复的镜头，不保存和投递' })
+  @ApiOperation({
+    summary:
+      '生成前预检：按页面当前草稿（含未保存修改）列出分段时长、参考图张数、提示词长度、资源引用与首帧冲突等问题，不保存、不送审',
+  })
+  @ApiOkResponse({ type: ProductionCheckResultDto })
+  @HttpCode(HttpStatus.OK)
+  @Post(':id/production-checks')
+  checkProduction(
+    @Param() params: IdParamDto,
+    @Body() body: ProductionCheckRequestDto,
+  ): Promise<ProductionCheckResult> {
+    return this.generationService.checkProduction(params.id, body)
+  }
+
+  @ApiOperation({
+    summary: '按当前草稿预估新生成、复用、重做或恢复的镜头，不要求审核，不保存和投递',
+  })
   @ApiOkResponse({ type: VideoClipPlanDto })
   @HttpCode(HttpStatus.OK)
   @Post(':id/clip-preview')
@@ -228,7 +294,8 @@ export class VideoGenerationsController {
   }
 
   @ApiOperation({
-    summary: '审核完成后调度镜头，可指定独立片段并发和生成后自动合成，审核版本不一致时返回 409',
+    summary:
+      '调度镜头，可指定独立片段并发和生成后自动合成。未审核、审核已过期或结论不是通过且未传 skipReview=true 时返回 409 PRODUCTION_REVIEW_NOT_PASSED',
   })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
@@ -240,7 +307,9 @@ export class VideoGenerationsController {
     return this.generationService.render(params.id, body, true)
   }
 
-  @ApiOperation({ summary: '保存当前分镜与生成设置，提交素材、剧本和运镜审核，不生成镜头' })
+  @ApiOperation({
+    summary: '保存当前分镜与生成设置，提交素材、剧本和运镜审核，不生成镜头；素材拓展进行中返回 409',
+  })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
   @Post(':id/production-reviews')
@@ -263,7 +332,8 @@ export class VideoGenerationsController {
   }
 
   @ApiOperation({
-    summary: '按已完成生成前审核的内容提交渲染，未审核或内容变更时返回 409',
+    summary:
+      '提交渲染，未审核、审核已过期或结论不是通过且未传 skipReview=true 时返回 409 PRODUCTION_REVIEW_NOT_PASSED',
   })
   @ApiAcceptedResponse({ type: VideoGenerationDto })
   @HttpCode(HttpStatus.ACCEPTED)
@@ -273,16 +343,6 @@ export class VideoGenerationsController {
     @Body() body: RenderVideoRequestDto,
   ): Promise<VideoGeneration> {
     return this.generationService.render(params.id, body)
-  }
-
-  @ApiOperation({
-    summary: '重新提交脚本初审，没有脚本、任务执行中或审核中时返回 409',
-  })
-  @ApiAcceptedResponse({ type: VideoGenerationDto })
-  @HttpCode(HttpStatus.ACCEPTED)
-  @Post(':id/script-reviews')
-  reviewScript(@Param() params: IdParamDto): Promise<VideoGeneration> {
-    return this.generationService.requestScriptReview(params.id)
   }
 
   @ApiOperation({
@@ -298,7 +358,7 @@ export class VideoGenerationsController {
   }
 
   @ApiOperation({
-    summary: '读取生成任务的参考图片：对象存储可签名时 302 跳转到短期只读链接，否则流式返回',
+    summary: '读取生成任务的产品原图：对象存储可签名时 302 跳转到短期只读链接，否则流式返回',
   })
   @ApiProduces('image/png', 'image/jpeg', 'image/webp')
   @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })

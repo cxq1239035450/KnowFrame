@@ -1,6 +1,6 @@
 /**
  * @file 首页 worker 模块
- * @description 注册 assistant 队列的处理器；只被 worker 进程（或开启 API_RUN_WORKERS 的 API 进程）引入。回答执行服务只在这里提供；看板服务、对话工具注册表与待确认单确认服务在 API 与 worker 中各自提供实例（回答时需要读取看板、调用工具并处理“确认执行”回复）。按 ASSISTANT_DRIVER 使用 agent 或 llm 接入能力驱动工具循环。脚本跟进服务订阅视频模块的 video.script.settled 事件（只在执行脚本与校验的 worker 进程内发布），爆款内容自动拆解派发服务订阅情报模块的 intel.social.collected 事件（只在执行采集的 worker 进程内发布），因此都只在这里注册。
+ * @description 注册 assistant 队列的处理器；只被 worker 进程（或开启 API_RUN_WORKERS 的 API 进程）引入。回答执行服务只在这里提供；看板服务、对话工具注册表、待确认单确认服务与提案服务在 API 与 worker 中各自提供实例（回答时需要读取看板、调用工具、处理“确认执行”回复并让旧提案失效）。按 ASSISTANT_DRIVER 使用 agent 或 llm 接入能力驱动工具循环。脚本跟进服务订阅视频模块的 video.script.settled 事件（只在执行脚本与校验的 worker 进程内发布），爆款内容自动拆解派发服务订阅情报模块的 intel.social.collected 事件（只在执行采集的 worker 进程内发布），因此都只在这里注册。
  */
 import { BullModule } from '@nestjs/bullmq'
 import { Module } from '@nestjs/common'
@@ -13,6 +13,7 @@ import { KnowledgeModule } from '@modules/knowledge/knowledge.module'
 import { VideoModule } from '@modules/video/video.module'
 import { AssistantReplyService } from './assistant/assistant-reply.service'
 import { AssistantScriptFollowUpService } from './assistant/assistant-script-follow-up.service'
+import { AssistantProposalService } from './assistant/assistant-proposal.service'
 import { AssistantToolConfirmService } from './assistant/assistant-tool-confirm.service'
 import { AssistantProcessor } from './assistant/assistant.processor'
 import { SocialBreakdownDispatchService } from './automation/social-breakdown-dispatch.service'
@@ -35,6 +36,7 @@ import { HomeToolRegistry } from './tools/home-tool.registry'
     DashboardService,
     HomeToolRegistry,
     AssistantToolConfirmService,
+    AssistantProposalService,
     AssistantReplyService,
     AssistantProcessor,
     AssistantScriptFollowUpService,

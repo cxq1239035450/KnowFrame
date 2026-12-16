@@ -1,9 +1,8 @@
 /**
  * @file 视频生成任务服务测试
- * @description 验证创作模板与三视图门槛、新旧任务的分组方式、审核与编辑状态、素材提交和并发保护。只有当前版本已审核才可投递镜头，定向优化和独立剪辑不生成视频。
+ * @description 验证创作模板与三视图门槛、新旧任务的分组方式、审核与编辑状态、素材提交和并发保护。只有当前版本已审核才可投递镜头（换模型需重新审核、换画质不需要，审核结论不是通过时需用户确认，素材拓展进行中不能送审，失效时给出具体原因），首帧起拍创建时必须上传首帧图，生成前预检列出首帧冲突，定向优化和独立剪辑不生成视频。
  */
 import { Logger } from '@nestjs/common'
-import { EventEmitter2 } from '@nestjs/event-emitter'
 import {
   ErrorCode,
   type ProductionReviewRequest,
@@ -36,7 +35,13 @@ import { VideoProductionService } from '../studio/video-production.service'
 import { VideoStudioPipelineService } from '../studio/video-studio-pipeline.service'
 import { productionHash } from '../studio/production-review'
 import { VideoScriptReviewService } from '../studio/video-script-review.service'
-import { FakeQueue, fakeConfig, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
+import {
+  createDraftHistory,
+  FakeQueue,
+  fakeConfig,
+  InMemoryRepository,
+  PNG_BYTES,
+} from './video-studio.fakes'
 import { PROFILE_ID, tradeProfileSample } from './video-trade.fixtures'
 
 const input = {
@@ -73,7 +78,6 @@ const scripted: Partial<VideoGenerationEntity> = {
   renderEngine: null,
   renderId: null,
   attempt: 1,
-  autoRevisionCount: 0,
   citations: [],
   personaCitation: null,
   trendCitation: null,
@@ -99,9 +103,15 @@ function createGenerationService(deps: {
   clips: unknown
   referenceImages: unknown
   enterpriseProfiles: unknown
+  assets?: unknown
+  materials?: unknown
 }): VideoGenerationService {
   const repository = deps.repository as never
-  const pipeline = new VideoStudioPipelineService(repository, deps.activity)
+  const pipeline = new VideoStudioPipelineService(
+    repository,
+    deps.activity,
+    createDraftHistory(deps.repository),
+  )
   const query = new VideoGenerationQueryService(
     repository,
     pipeline,
@@ -119,6 +129,8 @@ function createGenerationService(deps: {
     deps.storage,
     deps.enterpriseProfiles as never,
     pipeline,
+    (deps.assets ?? { pickCharacters: jest.fn(async () => []) }) as never,
+    deps.referenceImages as never,
   )
   const production = new VideoProductionService(
     pipeline,
@@ -128,16 +140,10 @@ function createGenerationService(deps: {
     deps.referenceImages as never,
     deps.composer,
     deps.scriptReview,
+    { pickAudio: jest.fn() } as never,
+    (deps.materials ?? { isExpanding: jest.fn(async () => false) }) as never,
   )
-  return new VideoGenerationService(
-    repository,
-    pipeline,
-    query,
-    creator,
-    production,
-    deps.activity,
-    deps.scriptReview,
-  )
+  return new VideoGenerationService(repository, pipeline, query, creator, production, deps.activity)
 }
 
 describe('VideoGenerationService', () => {
@@ -154,11 +160,19 @@ describe('VideoGenerationService', () => {
     loadForRender: jest.Mock
     loadForRenderMany: jest.Mock
     loadNotes: jest.Mock
+    upload: jest.Mock
   }
+  let materials: { isExpanding: jest.Mock }
   let viewsRunning: jest.Mock
   let enterpriseProfiles: { resolveContentForPrompt: jest.Mock }
+  let assets: { pickCharacters: jest.Mock }
 
   beforeEach(() => {
+    assets = {
+      pickCharacters: jest.fn(async (ids: string[]) =>
+        ids.map((id, i) => ({ id, name: `角色${i + 1}` })),
+      ),
+    }
     clips = {
       engine: null,
       validateRender: jest.fn(),
@@ -174,7 +188,9 @@ describe('VideoGenerationService', () => {
       ),
       loadForRender: jest.fn(async () => ({ references: [] })),
       loadNotes: jest.fn(async () => new Map()),
+      upload: jest.fn(),
     }
+    materials = { isExpanding: jest.fn(async () => false) }
     enterpriseProfiles = { resolveContentForPrompt: jest.fn(async () => tradeProfileSample()) }
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
     repository = new InMemoryRepository<VideoGenerationEntity>()
@@ -187,11 +203,10 @@ describe('VideoGenerationService', () => {
       repository as never,
       reviewQueue as never,
       new MockReviewerAdapter(),
-      fakeConfig({ VIDEO_SCRIPT_AUTO_REVISE_ENABLED: false }),
-      queue as never,
-      new EventEmitter2(),
+      fakeConfig({}),
       referenceImages as never,
       { describe: jest.fn(async () => '设定图可见耳机正面和背面') } as never,
+      createDraftHistory(repository),
     )
     service = createGenerationService({
       repository,
@@ -214,6 +229,8 @@ describe('VideoGenerationService', () => {
       clips,
       referenceImages,
       enterpriseProfiles,
+      assets,
+      materials,
     })
   })
 
@@ -265,6 +282,30 @@ describe('VideoGenerationService', () => {
       trendCitation: null,
     })
     expect((await service.create(input)).topicId).toBeNull()
+  })
+
+  it('创建时校验选用的角色并保存名称快照，未选时不调用素材库', async () => {
+    const ids = ['55555555-5555-4555-8555-555555555551', '55555555-5555-4555-8555-555555555552']
+    const generation = await service.create({ ...input, characterIds: ids })
+    expect(assets.pickCharacters).toHaveBeenCalledWith(ids)
+    expect(generation.characters).toEqual([
+      { id: ids[0], name: '角色1' },
+      { id: ids[1], name: '角色2' },
+    ])
+    expect(repository.rows.get(generation.id)?.characters).toHaveLength(2)
+
+    assets.pickCharacters.mockClear()
+    expect((await service.create(input)).characters).toBeUndefined()
+    expect(assets.pickCharacters).not.toHaveBeenCalled()
+
+    assets.pickCharacters.mockRejectedValueOnce(
+      BusinessException.invalidState('角色“小林”已归档，请先在角色库恢复'),
+    )
+    const before = repository.rows.size
+    await expect(service.create({ ...input, characterIds: [ids[0]!] })).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+    expect(repository.rows.size).toBe(before)
   })
 
   it('创建时保存内容风格与画面风格，未填写时为 null', async () => {
@@ -357,6 +398,7 @@ describe('VideoGenerationService', () => {
     const builder = {
       from: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
       getExists: jest.fn().mockResolvedValue(false),
     }
     Object.assign(repository, { manager: { createQueryBuilder: () => builder } })
@@ -371,6 +413,7 @@ describe('VideoGenerationService', () => {
         errorCode: ErrorCode.NOT_FOUND,
       })
       expect(builder.from).toHaveBeenCalledWith('intel_topics', 'target')
+      expect(builder.andWhere).toHaveBeenCalledWith('target.deleted_at IS NULL')
       expect(repository.rows.size).toBe(1)
       expect(queue.jobs).toHaveLength(1)
     })
@@ -554,7 +597,7 @@ describe('VideoGenerationService', () => {
     const updated = await service.get(row.id)
     expect(updated).toMatchObject({ productionReviewCurrent: false, revisedTarget: 'camera' })
     expect(updated.scriptReview.scorecard).not.toHaveProperty('revisedTarget')
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {})).rejects.toThrow('生成前审核已过期')
     await service.revise(row.id, {
       target: 'script',
       attempt: row.attempt,
@@ -564,6 +607,23 @@ describe('VideoGenerationService', () => {
     })
     expect(queue.jobs[0]?.data).toMatchObject({ revision: { target: 'script' } })
     expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('送审带过期草稿版本号时返回 409，草稿有改动时版本号加一，旧客户端不带版本号仍可送审', async () => {
+    const row = repository.seed({ ...scripted, draftRevision: 2 })
+    await expect(
+      service.reviewProduction(row.id, { attempt: 1, draftRevision: 1, title: '覆盖' }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.DRAFT_REVISION_CONFLICT })
+    await expect(service.render(row.id, { attempt: 1, draftRevision: 1 })).rejects.toMatchObject({
+      errorCode: ErrorCode.DRAFT_REVISION_CONFLICT,
+    })
+    expect(row.title).toBe('标题')
+
+    await service.reviewProduction(row.id, { attempt: 1, draftRevision: 2, title: '新标题' })
+    expect(row).toMatchObject({ title: '新标题', draftRevision: 3, attempt: 2 })
+    await finishReview()
+    await service.reviewProduction(row.id, { attempt: 2 })
+    expect(row.draftRevision).toBe(3)
   })
 
   it('生成前审核原子保存规整后的草稿和状态，审核完成后才可另外投递镜头任务', async () => {
@@ -598,7 +658,7 @@ describe('VideoGenerationService', () => {
       { generationId: row.id, reviewAttempt: 1, production: true },
       expect.objectContaining({ jobId: `${row.id}-script-review-1`, attempts: 2 }),
     )
-    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('尚未完成生成前审核')
     await expect(service.reviewProduction(row.id, { attempt: 2 })).rejects.toThrow('正在审核')
     expect(clipQueue.jobs).toHaveLength(0)
     await finishReview()
@@ -651,7 +711,7 @@ describe('VideoGenerationService', () => {
     renamed[0]!.resources[0]!.fileName = '展示名.png'
     await expect(service.previewClips(row.id, { shots: renamed })).resolves.toHaveProperty('items')
     renamed[0]!.resources[0]!.name = '其他名字'
-    await expect(service.previewClips(row.id, { shots: renamed })).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, { shots: renamed })).rejects.toThrow('生成前审核已过期')
     // 即使替换为同内容图片，已删除的绑定也不得继续使用。
     referenceImages.loadForRender.mockResolvedValue({ ...refs, referenceIds: [other] })
     expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
@@ -690,6 +750,10 @@ describe('VideoGenerationService', () => {
     expect(productionHash(row, { references: [] })).toBe(expected)
     row.captionsEnabled = false
     expect(productionHash(row, { references: [] })).toBe(expected)
+    row.clipResolution = '1080P'
+    expect(productionHash(row, { references: [] })).toBe(expected)
+    row.clipModel = 'happywan-prime'
+    expect(productionHash(row, { references: [] })).not.toBe(expected)
   })
 
   it('切换字幕烧录开关不让已完成的生成前审核失效，切换原生声音同步更新同时间轴剪辑快照', async () => {
@@ -787,90 +851,56 @@ describe('VideoGenerationService', () => {
     expect(reviewQueue.jobs).toHaveLength(0)
   })
 
-  it('脚本初审、失败的生成前审核均不能代替当前素材审核', async () => {
+  it('未审核或生成前审核失败时都不能生成', async () => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation()
     const row = repository.seed(scripted)
-    await service.requestScriptReview(row.id)
-    await finishReview()
     expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {})).rejects.toThrow('尚未完成生成前审核')
     await service.reviewProduction(row.id, { attempt: 1 })
     await scriptReview.markFailed(
-      { generationId: row.id, reviewAttempt: 2, production: true },
+      { generationId: row.id, reviewAttempt: 1, production: true },
       new Error('超时'),
     )
-    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('尚未完成生成前审核')
     expect(clipQueue.jobs).toHaveLength(0)
   })
 
   it('审核后修改剧本、运镜、引导图或设定图，旧接口与镜头接口都不能绕过复审', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)
-    await expect(service.render(row.id, { script: '改稿' })).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, { script: '改稿' })).rejects.toThrow('生成前审核已过期')
     await expect(
       service.render(
         row.id,
         { shots: [{ startSec: 0, endSec: 10, visual: '环绕', caption: 'c' }] },
         true,
       ),
-    ).rejects.toThrow('Bot 审核')
-    await expect(service.render(row.id, { clipAudio: true })).rejects.toThrow('Bot 审核')
+    ).rejects.toThrow('生成前审核已过期')
+    await expect(service.render(row.id, { clipAudio: true })).rejects.toThrow('生成前审核已过期')
     referenceImages.loadForRender.mockResolvedValue({ references: [{ sha256: 'a'.repeat(64) }] })
     expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
-    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('生成前审核已过期')
     referenceImages.loadForRender.mockResolvedValue({
       references: [],
       firstFrame: { sha256: 'b'.repeat(64) },
     })
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {})).rejects.toThrow('生成前审核已过期')
     referenceImages.loadForRender.mockResolvedValue({ references: [] })
     const newViews = { sheet: '44444444-4444-4444-8444-444444444444' }
     await repository.update(
       { id: row.id },
       { productViewIds: newViews, productViewsConfirmedIds: newViews },
     )
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, {})).rejects.toThrow('生成前审核已过期')
     expect(clipQueue.jobs).toHaveLength(0)
     expect(reviewQueue.jobs).toHaveLength(1)
     expect(row.script).toBe('脚本')
   })
 
-  it('重新校验脚本：没有脚本、正在写新脚本或校验执行中时返回 INVALID_STATE', async () => {
-    const empty = repository.seed({ ...scripted, script: null })
-    await expect(service.requestScriptReview(empty.id)).rejects.toMatchObject({
-      errorCode: ErrorCode.INVALID_STATE,
-    })
-
-    const row = repository.seed(scripted)
-    const reviewed = await service.requestScriptReview(row.id)
-    expect(reviewed.scriptReview).toMatchObject({ status: 'pending', running: true })
-    // 页面据提交时间计算审核已用时间，与状态更新时间同时写入
-    expect(reviewed.scriptReviewStartedAt).toBe(reviewed.scriptReview.updatedAt)
-    expect(reviewed.scriptReviewStartedAt).toEqual(expect.any(String))
-    await expect(service.requestScriptReview(row.id)).rejects.toMatchObject({
-      errorCode: ErrorCode.INVALID_STATE,
-    })
-
-    // 队列任务已不存在（中断）时允许重新提交，次数递增
-    reviewQueue.states.clear()
-    await service.requestScriptReview(row.id)
-    expect(reviewQueue.add).toHaveBeenLastCalledWith(
-      JobName.STUDIO_SCRIPT_REVIEW,
-      { generationId: row.id, reviewAttempt: 2 },
-      expect.objectContaining({ jobId: `${row.id}-script-review-2` }),
-    )
-
-    const writing = repository.seed({ ...scripted, status: VideoGenerationStatus.SCRIPTING })
-    queue.states.set(`${writing.id}-script-1`, 'active')
-    await expect(service.requestScriptReview(writing.id)).rejects.toMatchObject({
-      errorCode: ErrorCode.INVALID_STATE,
-    })
-  })
-
-  it('投递校验任务失败时把脚本校验标记为 failed', async () => {
+  it('投递审核任务失败时把生成前审核标记为 failed', async () => {
     const row = repository.seed(scripted)
     reviewQueue.add.mockRejectedValueOnce(new Error('redis down'))
-    await expect(service.requestScriptReview(row.id)).rejects.toThrow('redis down')
+    await expect(service.reviewProduction(row.id, { attempt: 1 })).rejects.toThrow('redis down')
     expect(repository.rows.get(row.id)).toMatchObject({
       scriptReviewStatus: 'failed',
       scriptReviewError: '下发校验任务失败：redis down',
@@ -1007,18 +1037,18 @@ describe('VideoGenerationService', () => {
     })
   })
 
-  it('两次初审核对同一版本时只投递一次', async () => {
+  it('两次生成前审核核对同一版本时只投递一次', async () => {
     const row = repository.seed(scripted)
     const stale = { ...row }
-    await service.requestScriptReview(row.id)
-    await expect(scriptReview.submit(stale)).rejects.toThrow('其他请求提交')
+    await service.reviewProduction(row.id, { attempt: 1 })
+    await expect(scriptReview.submit(stale, {})).rejects.toThrow('草稿已更新')
     expect(reviewQueue.jobs).toHaveLength(1)
   })
 
   it('重写期间晚到的旧版校验不再调用审核器或回写状态', async () => {
     const row = repository.seed(scripted)
-    await service.requestScriptReview(row.id)
-    await service.regenerateScript(row.id, { attempt: 1 })
+    await service.reviewProduction(row.id, { attempt: 1 })
+    await service.regenerateScript(row.id, { attempt: row.attempt })
     const job = reviewQueue.jobs[0]!
     await expect(
       scriptReview.run(job.data as ScriptReviewJobData, job.opts.jobId),
@@ -1066,16 +1096,13 @@ describe('VideoGenerationService', () => {
     expect(await service.get(row.id)).toMatchObject({ running: false, interrupted: true })
     expect(repository.rows.get(row.id)?.edit).toEqual(edit)
   })
-  it('预估执行同一套审核与版本约束，正式提交前重新核验，失败素材未选重做时不投递', async () => {
+  it('预估不要求审核，但同样执行版本约束，正式提交前重新核验，失败素材未选重做时不投递', async () => {
     const row = repository.seed(scripted)
-    await expect(service.previewClips(row.id, { attempt: 1 })).rejects.toThrow('Bot 审核')
+    await expect(service.previewClips(row.id, { attempt: 1 })).resolves.toHaveProperty('items')
     await reviewDraft(row)
     const before = structuredClone(row)
     await expect(service.previewClips(row.id, { attempt: 1 })).rejects.toThrow('草稿已更新')
-    await expect(service.previewClips(row.id, { attempt: 2, script: '改稿' })).rejects.toThrow(
-      'Bot 审核',
-    )
-    expect(clips.preview).not.toHaveBeenCalled()
+    clips.preview.mockClear()
     const plan = await service.previewClips(row.id, { attempt: 2 })
     expect(plan.items[0]).toMatchObject({ action: 'create', clipId: null })
     clips.preview.mockResolvedValueOnce({
@@ -1216,7 +1243,7 @@ describe('VideoGenerationService', () => {
     expect(row.edit).toEqual(edit)
     expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
     const split = [shots[0]!, { ...shots[1]!, startNewGroup: true }]
-    await expect(service.previewClips(row.id, { shots: split })).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, { shots: split })).rejects.toThrow('生成前审核已过期')
     await reviewDraft(row, { shots: split })
     expect(row.shots[1]?.startNewGroup).toBe(true)
     expect(row.edit).toBeNull()
@@ -1250,7 +1277,7 @@ describe('VideoGenerationService', () => {
     await reviewDraft(row, { shots })
     expect(row.edit).toBeNull()
     const split = [shots[0]!, { ...shots[1]!, startNewGroup: true }]
-    await expect(service.previewClips(row.id, { shots: split })).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, { shots: split })).rejects.toThrow('生成前审核已过期')
     row.edit = { ...edit, clipIds: ['stairs', 'room'] }
     await reviewDraft(row, { shots: split })
     expect(row.edit?.clipIds).toEqual(['stairs', 'room'])
@@ -1263,9 +1290,16 @@ describe('VideoGenerationService', () => {
     expect(clips.validateRender).toHaveBeenCalledWith(expect.anything(), [clipId])
     expect(repository.rows.get(row.id)?.regenerateClipIds).toEqual([clipId])
   })
-  it('镜头画质与模型随渲染保存，未传时沿用任务设置', async () => {
+  it('镜头画质与模型随渲染保存，未传时沿用任务设置；换模型需重新审核，换画质不需要', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)
+    await expect(service.render(row.id, { clipModel: 'happywan-prime' })).rejects.toThrow(
+      '生成前审核已过期',
+    )
+    row.clipModel = 'happywan-prime'
+    expect((await service.get(row.id)).productionReviewStaleReasons).toEqual(['模型已更改'])
+    row.clipModel = null
+    await reviewDraft(row, { clipModel: 'happywan-prime' })
     const result = await service.render(row.id, {
       clipResolution: '1080P',
       clipModel: 'happywan-prime',
@@ -1281,6 +1315,153 @@ describe('VideoGenerationService', () => {
       clipResolution: '480P',
       clipModel: 'happywan-prime',
     })
+  })
+  it('首帧起拍创建时必须上传首帧图，首帧随任务保存并记录生成设置', async () => {
+    const firstFrame = { buffer: PNG_BYTES, size: PNG_BYTES.length }
+    const before = repository.rows.size
+    await expect(service.create({ ...input, clipGuideMode: 'first_frame' })).rejects.toMatchObject({
+      errorCode: ErrorCode.VALIDATION_FAILED,
+      message: '首帧起拍模式需要上传首帧图',
+    })
+    await expect(
+      service.create({ ...input, clipGuideMode: 'first_frame' }, undefined, {
+        buffer: Buffer.from('not an image'),
+        size: 12,
+      }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED })
+    expect(repository.rows.size).toBe(before)
+    expect(referenceImages.upload).not.toHaveBeenCalled()
+
+    const generation = await service.create(
+      {
+        ...input,
+        clipSplitMode: 'single',
+        clipGuideMode: 'first_frame',
+        clipModel: 'happywan-prime',
+      },
+      undefined,
+      firstFrame,
+    )
+    expect(referenceImages.upload).toHaveBeenCalledWith(generation.id, 'first_frame', firstFrame)
+    expect(repository.rows.get(generation.id)).toMatchObject({
+      clipSplitMode: 'single',
+      clipGuideMode: 'first_frame',
+      clipModel: 'happywan-prime',
+      scriptSettings: null,
+    })
+  })
+
+  it('审核结论不是通过时，渲染必须明确确认跳过审核；镜头预估不受影响', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    row.scriptReviewScorecard = { ...row.scriptReviewScorecard!, verdict: 'revise' }
+    await expect(service.previewClips(row.id, {})).resolves.toBeDefined()
+    await expect(service.render(row.id, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.PRODUCTION_REVIEW_NOT_PASSED,
+      message: '生成前审核未通过，确认仍要生成后再提交',
+    })
+    expect(clipQueue.jobs).toHaveLength(0)
+    await service.render(row.id, { skipReview: true })
+    expect(repository.rows.get(row.id)?.status).toBe(VideoGenerationStatus.RENDERING)
+    expect(clipQueue.jobs[0]?.data).toMatchObject({ skipReview: true })
+  })
+
+  it('从未审核或审核已过期时，确认跳过审核即可生成；分镜资源仍必须有效', async () => {
+    const row = repository.seed(scripted)
+    await expect(service.previewClips(row.id, {})).resolves.toBeDefined()
+    await expect(service.render(row.id, {}, true)).rejects.toMatchObject({
+      errorCode: ErrorCode.PRODUCTION_REVIEW_NOT_PASSED,
+      message: '尚未完成生成前审核，确认跳过审核后再提交',
+    })
+    expect(clipQueue.jobs).toHaveLength(0)
+    await service.render(row.id, { skipReview: true }, true)
+    expect(repository.rows.get(row.id)?.status).toBe(VideoGenerationStatus.RENDERING)
+
+    const stale = repository.seed(scripted)
+    await reviewDraft(stale)
+    await expect(service.render(stale.id, { script: '改稿' })).rejects.toMatchObject({
+      errorCode: ErrorCode.PRODUCTION_REVIEW_NOT_PASSED,
+      message: '生成前审核已过期，内容已变化，确认跳过审核后再提交',
+    })
+    await service.render(stale.id, { script: '改稿', skipReview: true })
+    expect(repository.rows.get(stale.id)).toMatchObject({
+      script: '改稿',
+      status: VideoGenerationStatus.RENDERING,
+    })
+  })
+
+  it('素材拓展进行中不能送审', async () => {
+    const row = repository.seed(scripted)
+    materials.isExpanding.mockResolvedValueOnce(true)
+    await expect(service.reviewProduction(row.id, { attempt: row.attempt })).rejects.toThrow(
+      '素材拓展正在进行，请完成后再送审',
+    )
+    expect(reviewQueue.jobs).toHaveLength(0)
+    await reviewDraft(row)
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(true)
+  })
+
+  it('审核失效时逐项给出原因，旧审核没有摘要时给出笼统原因', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    expect((await service.get(row.id)).productionReviewStaleReasons).toEqual([])
+    row.shots = [{ startSec: 0, endSec: 10, visual: '新画面', caption: 'c' }]
+    row.clipAudio = true
+    referenceImages.loadForRender.mockResolvedValue({
+      references: [],
+      firstFrame: { sha256: 'b'.repeat(64) },
+    })
+    const detail = await service.get(row.id)
+    expect(detail.productionReviewCurrent).toBe(false)
+    expect(detail.productionReviewStaleReasons).toEqual([
+      '脚本或分镜已修改',
+      '首帧图已更换',
+      '原生声音设置已更改',
+    ])
+    const { productionBasis: _basis, ...legacy } = row.scriptReviewScorecard!
+    row.scriptReviewScorecard = legacy
+    expect((await service.get(row.id)).productionReviewStaleReasons).toEqual(['审核内容已变化'])
+  })
+
+  it('预检按草稿列出首帧冲突与分段问题，不保存草稿', async () => {
+    const row = repository.seed({
+      ...scripted,
+      shots: [
+        {
+          startSec: 0,
+          endSec: 5,
+          visual: '人物入场',
+          caption: '',
+          resources: [{ name: '人物', kind: 'person', imageId: 'c'.repeat(8) }],
+        },
+        { startSec: 5, endSec: 10, visual: '产品特写', caption: '' },
+      ],
+    })
+    const missing = await service.checkProduction(row.id, {
+      clipSplitMode: 'per_shot',
+      clipGuideMode: 'first_frame',
+    })
+    expect(missing.issues).toContainEqual(
+      expect.objectContaining({ severity: 'error', message: '首帧模式需要先上传首帧图' }),
+    )
+    referenceImages.loadForRender.mockResolvedValue({
+      references: [],
+      firstFrame: { sha256: 'a'.repeat(64) },
+    })
+    const result = await service.checkProduction(row.id, {
+      clipSplitMode: 'per_shot',
+      clipGuideMode: 'first_frame',
+    })
+    expect(result.issues).toContainEqual({
+      severity: 'warning',
+      message: '首帧起拍模式下第 1 段不会使用产品三视图',
+      shotIndices: [0],
+    })
+    expect(repository.rows.get(row.id)?.clipGuideMode).toBeUndefined()
+    row.script = null
+    expect((await service.checkProduction(row.id, {})).issues).toEqual([
+      { severity: 'error', message: '请先生成脚本和提示词' },
+    ])
   })
   it('镜头生成方式与引导方式随渲染保存；首帧模式缺少首帧图时返回 INVALID_STATE', async () => {
     const row = repository.seed(scripted)

@@ -1,6 +1,6 @@
 /**
  * @file 内存仓储与队列测试替身
- * @description 供 Service 单元测试使用：内存仓储支持按字段相等与 In、IsNull、LessThan、ILike（%子串% 形式）、And 运算符过滤（条件数组按 OR 处理）、排序、分页、计数、条件更新、按条件删除、自增与带唯一键（可为组合键，含空值的组合不冲突）的忽略冲突插入；队列替身记录投递的任务并可设置任务状态。不连接数据库与 Redis。
+ * @description 供 Service 单元测试使用：内存仓储支持按字段相等与 In、IsNull、LessThan、LessThanOrEqual、ILike（%子串% 形式）、And 运算符过滤（条件数组按 OR 处理）、排序、分页、计数、条件更新（含 `"列" + n` 形式的自增表达式）、按条件删除、自增与带唯一键（可为组合键，含空值的组合不冲突）的忽略冲突插入，以及软删除（deletedAt 有值的行默认不参与查询，传 withDeleted 时包含）；队列替身记录投递的任务并可设置任务状态。不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -11,6 +11,21 @@ type Order = Record<string, 'ASC' | 'DESC'>
 type UniqueKey = string | string[]
 
 const field = (row: Row, key: string): unknown => (row as Record<string, unknown>)[key]
+
+const INCREMENT = /^"(\w+)" \+ (\d+)$/
+
+/** 把 TypeORM 原生 SQL 表达式（仅支持 `"列" + n` 自增）换算为写入值 */
+function resolvePatch(row: Row, patch: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(patch).map(([key, value]) => {
+      if (typeof value !== 'function') return [key, value]
+      const expression = String((value as () => unknown)())
+      const match = INCREMENT.exec(expression)
+      if (!match) throw new Error(`内存仓储不支持表达式：${expression}`)
+      return [key, Number(field(row, key) ?? 0) + Number(match[2])]
+    }),
+  )
+}
 
 function matchesValue(expected: unknown, actual: unknown): boolean {
   if (!(expected instanceof FindOperator)) return actual === expected
@@ -24,10 +39,15 @@ function matchesValue(expected: unknown, actual: unknown): boolean {
       .replace(/\\([\\%_])/g, '$1')
     return typeof actual === 'string' && actual.toLowerCase().includes(substring.toLowerCase())
   }
-  if (expected.type === 'lessThan') {
+  if (expected.type === 'lessThan' || expected.type === 'lessThanOrEqual') {
     const limit = expected.value as unknown
-    if (actual instanceof Date && limit instanceof Date) return actual.getTime() < limit.getTime()
-    return typeof actual === 'number' && typeof limit === 'number' && actual < limit
+    const inclusive = expected.type === 'lessThanOrEqual'
+    const [left, right] =
+      actual instanceof Date && limit instanceof Date
+        ? [actual.getTime(), limit.getTime()]
+        : [actual, limit]
+    if (typeof left !== 'number' || typeof right !== 'number') return false
+    return inclusive ? left <= right : left < right
   }
   throw new Error(`内存仓储不支持运算符：${expected.type}`)
 }
@@ -60,7 +80,12 @@ interface FindOptions {
   order?: Order
   skip?: number
   take?: number
+  withDeleted?: boolean
 }
+
+/** 与 TypeORM 的 DeleteDateColumn 一致：软删除的行默认不可见 */
+const visible = (row: Row, withDeleted = false): boolean =>
+  withDeleted || field(row, 'deletedAt') === undefined || field(row, 'deletedAt') === null
 
 export class InMemoryRepository<T extends Row> {
   readonly rows = new Map<string, T>()
@@ -108,8 +133,11 @@ export class InMemoryRepository<T extends Row> {
     return this.seed(input)
   }
 
-  async findOne(options: { where: Where }): Promise<T | null> {
-    return this.all().find(row => matches(row, options.where)) ?? null
+  async findOne(options: { where: Where; withDeleted?: boolean }): Promise<T | null> {
+    return (
+      this.all().find(row => visible(row, options.withDeleted) && matches(row, options.where)) ??
+      null
+    )
   }
 
   async find(options: FindOptions = {}): Promise<T[]> {
@@ -118,15 +146,16 @@ export class InMemoryRepository<T extends Row> {
 
   async findAndCount(options: FindOptions = {}): Promise<[T[], number]> {
     const rows = sortRows(
-      this.all().filter(row => matches(row, options.where)),
+      this.all().filter(row => visible(row, options.withDeleted) && matches(row, options.where)),
       options.order,
     )
     const skip = options.skip ?? 0
     return [rows.slice(skip, skip + (options.take ?? rows.length)), rows.length]
   }
 
-  async count(options: { where?: Where } = {}): Promise<number> {
-    return this.all().filter(row => matches(row, options.where)).length
+  async count(options: { where?: Where; withDeleted?: boolean } = {}): Promise<number> {
+    return this.all().filter(row => visible(row, options.withDeleted) && matches(row, options.where))
+      .length
   }
 
   async exists(options: { where: Where }): Promise<boolean> {
@@ -137,7 +166,9 @@ export class InMemoryRepository<T extends Row> {
     let affected = 0
     for (const row of this.rows.values()) {
       if (!matches(row, where)) continue
-      Object.assign(row, patch, { updatedAt: this.now() })
+      Object.assign(row, resolvePatch(row, patch as Record<string, unknown>), {
+        updatedAt: this.now(),
+      })
       affected += 1
     }
     return { affected }
@@ -148,6 +179,16 @@ export class InMemoryRepository<T extends Row> {
     for (const row of this.all()) {
       if (!matches(row, where)) continue
       this.rows.delete(row.id)
+      affected += 1
+    }
+    return { affected }
+  }
+
+  async softDelete(where: Where): Promise<{ affected: number }> {
+    let affected = 0
+    for (const row of this.rows.values()) {
+      if (!visible(row) || !matches(row, where)) continue
+      Object.assign(row, { deletedAt: this.now() })
       affected += 1
     }
     return { affected }

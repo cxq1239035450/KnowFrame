@@ -9,7 +9,7 @@ import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
 
 export interface ScriptReviewJobData extends WorkspaceJobData {
   generationId: string
-  /** 生成前审核使用已确认的图片，不触发自动重写。 */
+  /** 生成前审核为 true；停用脚本初审前排队的初审任务没有此字段，执行时直接跳过 */
   production?: boolean
   /** 提交时的校验次数；与生成任务当前值不一致的任务已过期，直接跳过 */
   reviewAttempt: number

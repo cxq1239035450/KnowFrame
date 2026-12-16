@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室队列任务
- * @description 定义脚本、定向优化、镜头生成与剪辑合成的入队参数。每个步骤通过轮次和预期状态隔离，镜头任务携带用户确认的可新提交范围。
+ * @description 定义脚本、定向优化、镜头生成与剪辑合成的入队参数。每个步骤通过轮次和预期状态隔离，镜头任务携带用户确认的可新提交范围，以及用户是否确认跳过生成前审核。
  */
 import type { WorkspaceJobData } from '@common/workspace/workspace-job'
 import type { JobState } from 'bullmq'
@@ -29,7 +29,7 @@ export interface StudioScriptJobData extends WorkspaceJobData {
 export interface StudioRenderJobData
   extends
     WorkspaceJobData,
-    Pick<RenderVideoRequest, 'approvedNewShotIndices' | 'parallelism' | 'autoEdit'> {
+    Pick<RenderVideoRequest, 'approvedNewShotIndices' | 'parallelism' | 'autoEdit' | 'skipReview'> {
   /** 旧队列任务无此字段，沿用一键生成并合成。 */
   operation?: RenderOperation
   generationId: string

@@ -10,6 +10,7 @@ import {
   IntelCollectionKind,
   IntelCollectionStatus,
   IntelCollector,
+  IntelScheduleFrequency,
   IntelSourceType,
   IntelTrigger,
   OutputLanguage,
@@ -53,7 +54,6 @@ export function socialConfig(
     INTEL_PERSONA_TIMEOUT_MS: 1000,
     INTEL_SUMMARY_TIMEOUT_MS: 1000,
     INTEL_SCHEDULE_ENABLED: false,
-    INTEL_SCHEDULE_CRON: '0 8 * * *',
     INTEL_SCHEDULE_TZ: 'Asia/Shanghai',
     RAKAZO_REVIEW_TIMEOUT_MS: 1000,
     ...overrides,
@@ -200,6 +200,11 @@ export function topicRow(
     enabled: true,
     analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
     searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
+    scheduleFrequency: IntelScheduleFrequency.DAILY,
+    scheduleTimes: ['08:00'],
+    scheduleWeekdays: [1],
+    collectNews: true,
+    collectSocial: true,
     ...overrides,
   }
 }

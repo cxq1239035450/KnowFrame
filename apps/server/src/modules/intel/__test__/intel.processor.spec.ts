@@ -1,6 +1,6 @@
 /**
  * @file 情报队列处理器测试
- * @description 验证按任务名分派采集、校验、用户画像推断、爆款规律总结与每日定时采集（日期取 cron 计划触发时刻 prevMillis，缺失时取创建时间加延迟），缺少批次 id 的旧任务直接失败，只有最终失败才标记批次，以及校验、画像、总结最终失败时分别交给对应服务标记。
+ * @description 验证按任务名分派采集、校验、用户画像推断、爆款规律总结与定时采集检查（取计划触发时刻 prevMillis，缺失时取创建时间加延迟），缺少批次 id 的旧任务直接失败，只有最终失败才标记批次，以及校验、画像、总结最终失败时分别交给对应服务标记。
  */
 import { UnrecoverableError, type Job } from 'bullmq'
 import { IntelProcessor, scheduledFireTime } from '../intel.processor'
@@ -61,7 +61,7 @@ describe('IntelProcessor', () => {
     expect(collect.markFailed).not.toHaveBeenCalled()
   })
 
-  it('分派用户画像推断与每日定时采集，定时采集的日期取 cron 计划触发时刻', async () => {
+  it('分派用户画像推断与定时采集检查，检查时刻取计划触发时刻', async () => {
     // 调度器在前一天 08:00 执行时创建下一轮任务：timestamp 是前一天，prevMillis 才是当天
     const createdAt = FIRED_AT - 24 * 60 * 60 * 1000
     const scheduled = {

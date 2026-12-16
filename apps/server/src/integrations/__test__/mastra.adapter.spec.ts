@@ -1,6 +1,6 @@
 /**
  * @file Mastra Agent 适配器测试
- * @description 用替身 fetch 模拟 Mastra workflow HTTP API，验证幂等的创建/启动/轮询流程、运行复用、错误的可重试判定、超时取消、按能力选择 agy / codex 引擎，agy 超长提示词改由本机临时文件传递，以及脚本、画面代码、情报采集、视频分析、入库评估、产品三视图（提示词组装、限制仅读取本次工作目录与本次 agy 会话内的图片并校验签名、agy 回复不是 JSON 时从会话目录按修改时间取最新图片补回）各类调用的输入组装与结果解析。
+ * @description 用替身 fetch 模拟 Mastra workflow HTTP API，验证幂等的创建/启动/轮询流程、运行复用、错误的可重试判定、超时取消、按能力选择 agy / codex 引擎，agy 超长提示词改由本机临时文件传递，以及脚本、画面代码、情报采集、视频分析、入库评估、产品三视图与角色设定图（提示词组装、限制仅读取本次工作目录与本次 agy 会话内的图片并校验签名、agy 回复不是 JSON 时从会话目录按修改时间取最新图片补回）各类调用的输入组装与结果解析。
  */
 import { existsSync, readFileSync } from 'fs'
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'fs/promises'
@@ -11,6 +11,7 @@ import { Logger } from '@nestjs/common'
 import { encodeSolidPng } from '@utils/image.util'
 import {
   AGY_INLINE_TASK_MAX_CHARS,
+  buildCharacterSheetPrompt,
   buildProductViewsPrompt,
   MastraAgentAdapter,
   parseAgyJsonOutput,
@@ -887,6 +888,46 @@ describe('buildProductViewsPrompt', () => {
     expect(prompt).not.toContain('sheet.png')
   })
 })
+
+describe('buildCharacterSheetPrompt', () => {
+  it('说明生成同一角色的正侧背全身设定图，列出角色说明、参考图片与修改意见', () => {
+    const prompt = buildCharacterSheetPrompt(
+      {
+        idempotencyKey: 'char-1-sheet-2',
+        characterDescription: '角色名称：小林\n外观：短发',
+        referenceImages: [{ bytes: VIEW_PNG, extension: 'png' }],
+        previousSheet: { bytes: VIEW_PNG, extension: 'png' },
+        note: '换成红色外套',
+        timeoutMs: 5_000,
+      },
+      'C:\\tmp\\work',
+      [
+        { label: '当前设定图', path: 'C:/tmp/work/previous-sheet.png' },
+        { label: '角色参考图 1', path: 'C:/tmp/work/reference-1.png' },
+      ],
+      'codex',
+    )
+    expect(prompt).toContain('生成一张“角色设定图”')
+    expect(prompt).toContain('正面、侧面（向右转 90°）、背面（转 180°）全身像')
+    expect(prompt).toContain('## 角色说明\n角色名称：小林\n外观：短发')
+    expect(prompt).toContain('- 角色参考图 1：C:/tmp/work/reference-1.png')
+    expect(prompt).toContain('在“当前设定图”的基础上按以下意见调整，其余保持不变：\n换成红色外套')
+    expect(prompt).toContain('C:/tmp/work/sheet.png')
+  })
+
+  it('agy 引擎且没有参考图时只按文字描述生成', () => {
+    const prompt = buildCharacterSheetPrompt(
+      { idempotencyKey: 'k', characterDescription: '', referenceImages: [], timeoutMs: 1 },
+      '/tmp/w',
+      [],
+      'agy',
+    )
+    expect(prompt).toContain('（无文字说明，以参考图片为准）')
+    expect(prompt).toContain('直接按文字描述调用图片生成工具')
+    expect(prompt).not.toContain('## 修改意见')
+  })
+})
+
 describe('agyConversationId', () => {
   it('取信封中的会话 id，拒绝非信封与含路径字符的 id', () => {
     expect(agyConversationId(JSON.stringify({ conversation_id: 'd7dde975-a1' }))).toBe(

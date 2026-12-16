@@ -102,11 +102,10 @@ async function resolveSocialRequest(
   })
 }
 
-async function previewTopicUpsert({
-  id,
-  ...fields
-}: AssistantToolArgs<typeof AssistantToolName.UPSERT_INTEL_TOPIC>,
-deps: IntelToolDeps): Promise<HomeToolPreview> {
+async function previewTopicUpsert(
+  { id, ...fields }: AssistantToolArgs<typeof AssistantToolName.UPSERT_INTEL_TOPIC>,
+  deps: IntelToolDeps,
+): Promise<HomeToolPreview> {
   if (id) {
     const changes = UpdateIntelTopicRequestSchema.parse(fields)
     const topic = await deps.topics.get(id)
