@@ -1,8 +1,13 @@
 /**
  * @file 情报常量
- * @description 热点资讯与爆款内容采集的关键词、Hashtag 与内容标签的数量和长度上限，行业采集配置的字段上限，各社媒平台的链接域名、版位归属与版位中文名称，爆款内容检索策略的全集与中文说明，以及按链接识别版位、规范化 Hashtag 的纯函数；前后端共用。只用正则解析链接，不依赖 DOM 或 Node 的 URL。
+ * @description 热点资讯与爆款内容采集的关键词、Hashtag 与内容标签的数量和长度上限，行业采集配置的字段上限与定时设置（默认值、时刻格式、完整性校验），各社媒平台的链接域名、版位归属与版位中文名称，爆款内容检索策略的全集与中文说明，以及按链接识别版位、规范化 Hashtag 的纯函数；前后端共用。只用正则解析链接，不依赖 DOM 或 Node 的 URL。
  */
-import { SocialPlacement, SocialPlatform, SocialSearchStrategy } from '../enums/intel.enum'
+import {
+  IntelScheduleFrequency,
+  SocialPlacement,
+  SocialPlatform,
+  SocialSearchStrategy,
+} from '../enums/intel.enum'
 
 export const INTEL_MAX_KEYWORDS = 10
 export const INTEL_MAX_KEYWORD_LENGTH = 50
@@ -11,6 +16,37 @@ export const INTEL_MAX_KEYWORD_LENGTH = 50
 export const INTEL_TOPIC_MAX_NAME_LENGTH = 100
 export const INTEL_TOPIC_MAX_KEYWORDS = 10
 export const INTEL_TOPIC_MAX_HASHTAGS = 20
+
+/** 行业采集配置每天最多的定时执行时刻数 */
+export const INTEL_TOPIC_MAX_SCHEDULE_TIMES = 3
+/** 新建配置默认的执行时刻 */
+export const INTEL_TOPIC_DEFAULT_SCHEDULE_TIMES: readonly string[] = ['08:00']
+/** 新建配置默认的每周执行日（ISO 星期，1 = 周一，7 = 周日） */
+export const INTEL_TOPIC_DEFAULT_SCHEDULE_WEEKDAYS: readonly number[] = [1]
+/** 执行时刻格式：24 小时制 HH:mm */
+export const INTEL_SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
+
+export interface IntelTopicScheduleFields {
+  scheduleFrequency: IntelScheduleFrequency
+  scheduleTimes: readonly string[]
+  scheduleWeekdays: readonly number[]
+  collectNews: boolean
+  collectSocial: boolean
+}
+
+/** 定时设置是否完整；仅手动时不检查其余字段。返回中文错误，合法时返回 null */
+export function topicScheduleError(fields: IntelTopicScheduleFields): string | null {
+  if (fields.scheduleFrequency === IntelScheduleFrequency.MANUAL) return null
+  if (fields.scheduleTimes.length === 0) return '请至少设置一个执行时间'
+  if (
+    fields.scheduleFrequency === IntelScheduleFrequency.WEEKLY &&
+    fields.scheduleWeekdays.length === 0
+  ) {
+    return '每周执行时请至少选择一天'
+  }
+  if (!fields.collectNews && !fields.collectSocial) return '定时采集请至少选择一种采集内容'
+  return null
+}
 
 /** 单个 Hashtag 的最大长度（含 #） */
 export const INTEL_MAX_HASHTAG_LENGTH = 100

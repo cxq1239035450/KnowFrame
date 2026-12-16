@@ -1,9 +1,12 @@
 /**
  * @file 首页对话工具参数 schema
- * @description 定义首页 Agent 可调用的 24 个对话工具的入参结构（只用可转换为 JSON Schema 的基础类型，供大模型 Function Calling 使用），以及工具名到入参 schema 的映射。后端先用这里的 schema 校验模型给出的参数，再按各业务接口自己的请求 schema 二次校验后调用对应服务。
+ * @description 定义 Agent 可调用的 31 个对话工具（其中 6 个视频草稿只读工具与草稿修改提案工具只在视频生成任务的创作助手会话中提供，任务由会话决定、参数不带任务 id，图片用别名指代；提案工具的入参定义在 video-draft-patch.schema）的入参结构（只用可转换为 JSON Schema 的基础类型，供大模型 Function Calling 使用），以及工具名到入参 schema 的映射。后端先用这里的 schema 校验模型给出的参数，再按各业务接口自己的请求 schema 二次校验后调用对应服务。
  */
 import { z } from 'zod'
-import { ASSISTANT_TOOL_MAX_PAGE_SIZE } from '../constants/home.constants'
+import {
+  ASSISTANT_DRAFT_TOOL_MAX_SHOTS,
+  ASSISTANT_TOOL_MAX_PAGE_SIZE,
+} from '../constants/home.constants'
 import {
   INTEL_MAX_HASHTAG_LENGTH,
   INTEL_MAX_KEYWORD_LENGTH,
@@ -19,7 +22,9 @@ import {
   VIDEO_MAX_HASHTAGS,
   VIDEO_MAX_INPUT_TEXT,
   VIDEO_MAX_PUBLISH_COPY,
+  VIDEO_MAX_REFERENCE_IMAGES,
   VIDEO_MAX_REVISION_NOTE,
+  VIDEO_MAX_SHOTS,
 } from '../constants/video-studio.constants'
 import { AssistantToolName, IntelRetryTarget } from '../enums/assistant.enum'
 import {
@@ -42,6 +47,8 @@ import {
   PublishPlatform,
   VideoAspectRatio,
 } from '../enums/video-studio.enum'
+import { VideoImageAliasSchema } from '../video-image-alias'
+import { ProposeVideoDraftPatchToolArgsSchema } from './video-draft-patch.schema'
 
 const pageField = () => z.number().int().min(1).default(1).describe('页码，从 1 开始')
 const pageSizeField = () =>
@@ -216,6 +223,38 @@ export const PublishVideoRenderToolArgsSchema = z.object({
   hashtags: hashtagsField(VIDEO_MAX_HASHTAGS).optional(),
 })
 
+/*
+ * 以下 6 个工具只在视频生成任务的创作助手会话中提供，任务由会话作用范围决定，参数里没有任务 id。
+ */
+
+export const GetVideoDraftToolArgsSchema = z.object({
+  shotNumbers: z
+    .array(z.int().min(1).max(VIDEO_MAX_SHOTS))
+    .min(1)
+    .max(ASSISTANT_DRAFT_TOOL_MAX_SHOTS)
+    .optional()
+    .describe(
+      `只看这些镜头，编号从 1 开始，一次最多 ${ASSISTANT_DRAFT_TOOL_MAX_SHOTS} 个；不传时返回前 ${ASSISTANT_DRAFT_TOOL_MAX_SHOTS} 镜`,
+    ),
+})
+
+export const ListVideoImagesToolArgsSchema = z.object({
+  aliases: z
+    .array(VideoImageAliasSchema)
+    .min(1)
+    .max(VIDEO_MAX_REFERENCE_IMAGES + 2)
+    .optional()
+    .describe('只看这些图片，如 R1、M2、F、V；不传返回全部图片'),
+})
+
+export const GetProductionReviewToolArgsSchema = z.object({})
+
+export const ListMaterialNeedsToolArgsSchema = z.object({})
+
+export const GetProductViewsToolArgsSchema = z.object({})
+
+export const PreviewClipPlanToolArgsSchema = z.object({})
+
 /** 工具名 → 入参 schema */
 export const ASSISTANT_TOOL_ARGS_SCHEMAS = {
   [AssistantToolName.LIST_INTEL_TOPICS]: ListIntelTopicsToolArgsSchema,
@@ -242,6 +281,13 @@ export const ASSISTANT_TOOL_ARGS_SCHEMAS = {
   [AssistantToolName.UPDATE_PUBLISH_COPY]: UpdatePublishCopyToolArgsSchema,
   [AssistantToolName.RENDER_VIDEO_GENERATION]: RenderVideoGenerationToolArgsSchema,
   [AssistantToolName.PUBLISH_VIDEO_RENDER]: PublishVideoRenderToolArgsSchema,
+  [AssistantToolName.GET_VIDEO_DRAFT]: GetVideoDraftToolArgsSchema,
+  [AssistantToolName.LIST_VIDEO_IMAGES]: ListVideoImagesToolArgsSchema,
+  [AssistantToolName.GET_PRODUCTION_REVIEW]: GetProductionReviewToolArgsSchema,
+  [AssistantToolName.LIST_MATERIAL_NEEDS]: ListMaterialNeedsToolArgsSchema,
+  [AssistantToolName.GET_PRODUCT_VIEWS]: GetProductViewsToolArgsSchema,
+  [AssistantToolName.PREVIEW_CLIP_PLAN]: PreviewClipPlanToolArgsSchema,
+  [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: ProposeVideoDraftPatchToolArgsSchema,
 } as const satisfies Record<AssistantToolName, z.ZodType>
 
 export type AssistantToolArgs<N extends AssistantToolName> = z.output<

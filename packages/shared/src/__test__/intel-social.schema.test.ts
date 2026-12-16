@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置、爆款内容与用户画像 schema 测试
- * @description 验证版位链接识别、Hashtag 规范化、行业采集配置（含检索策略）、爆款内容采集请求、爆款内容与列表查询、用户画像与爆款规律总结对合法与非法样例的校验结果，保证前后端契约稳定。
+ * @description 验证版位链接识别、Hashtag 规范化、行业采集配置（含检索策略、定时设置与关联数据数量）、爆款内容采集请求、爆款内容与列表查询、用户画像与爆款规律总结对合法与非法样例的校验结果，保证前后端契约稳定。
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -14,7 +14,10 @@ import {
   CreateSocialCollectionRequestSchema,
   detectSocialPlacement,
   INTEL_TOPIC_MAX_HASHTAGS,
+  INTEL_TOPIC_MAX_SCHEDULE_TIMES,
+  IntelScheduleFrequency,
   IntelTopicListQuerySchema,
+  IntelTopicUsageSchema,
   isSocialPlacementUrl,
   isSocialPlatformUrl,
   normalizeHashtag,
@@ -26,6 +29,7 @@ import {
   SocialTrendSummarySchema,
   SocialVideoListQuerySchema,
   SocialVideoSchema,
+  topicScheduleError,
   UpdateIntelTopicRequestSchema,
 } from '../index'
 
@@ -150,7 +154,62 @@ describe('CreateIntelTopicRequestSchema', () => {
       enabled: true,
       analysisAspects: [...ALL_VIDEO_ANALYSIS_ASPECTS],
       searchStrategies: [...ALL_SOCIAL_SEARCH_STRATEGIES],
+      scheduleFrequency: 'daily',
+      scheduleTimes: ['08:00'],
+      scheduleWeekdays: [1],
+      collectNews: true,
+      collectSocial: true,
     })
+  })
+
+  it('执行时间去重并排序，拒绝格式错误与超过上限', () => {
+    const base = { name: 'A', keywords: ['a'] }
+    expect(
+      CreateIntelTopicRequestSchema.parse({ ...base, scheduleTimes: ['14:30', '08:00', '14:30'] })
+        .scheduleTimes,
+    ).toEqual(['08:00', '14:30'])
+    for (const time of ['8:00', '24:00', '12:60', '1200']) {
+      expect(
+        CreateIntelTopicRequestSchema.safeParse({ ...base, scheduleTimes: [time] }).success,
+      ).toBe(false)
+    }
+    const tooMany = Array.from({ length: INTEL_TOPIC_MAX_SCHEDULE_TIMES + 1 }, (_, i) => `0${i}:00`)
+    expect(
+      CreateIntelTopicRequestSchema.safeParse({ ...base, scheduleTimes: tooMany }).success,
+    ).toBe(false)
+  })
+
+  it('定时设置必须完整，仅手动时不检查', () => {
+    const base = { name: 'A', keywords: ['a'] }
+    const message = (body: object): string | undefined => {
+      const result = CreateIntelTopicRequestSchema.safeParse({ ...base, ...body })
+      return result.success ? undefined : result.error.issues[0]?.message
+    }
+    expect(message({ scheduleTimes: [] })).toBe('请至少设置一个执行时间')
+    expect(message({ scheduleFrequency: 'weekly', scheduleWeekdays: [] })).toBe(
+      '每周执行时请至少选择一天',
+    )
+    expect(message({ collectNews: false, collectSocial: false })).toBe(
+      '定时采集请至少选择一种采集内容',
+    )
+    expect(
+      message({
+        scheduleFrequency: 'manual',
+        scheduleTimes: [],
+        collectNews: false,
+        collectSocial: false,
+      }),
+    ).toBeUndefined()
+    expect(
+      CreateIntelTopicRequestSchema.parse({
+        ...base,
+        scheduleFrequency: 'weekly',
+        scheduleWeekdays: [5, 1, 5],
+      }).scheduleWeekdays,
+    ).toEqual([1, 5])
+    expect(message({ scheduleWeekdays: [0] })).toBeDefined()
+    expect(message({ scheduleWeekdays: [8] })).toBeDefined()
+    expect(message({ scheduleFrequency: 'hourly' })).toBeDefined()
   })
 
   it('自动拆解的补充维度可以为空，拒绝未知维度', () => {
@@ -218,12 +277,49 @@ describe('UpdateIntelTopicRequestSchema', () => {
     expect(UpdateIntelTopicRequestSchema.parse({ hashtags: ['a'] })).toEqual({ hashtags: ['#a'] })
     expect(UpdateIntelTopicRequestSchema.safeParse({}).success).toBe(false)
   })
+
+  it('可以只修改定时设置，完整性由服务端合并后校验', () => {
+    expect(
+      UpdateIntelTopicRequestSchema.parse({
+        scheduleTimes: ['21:00', '09:30'],
+        collectNews: false,
+      }),
+    ).toEqual({ scheduleTimes: ['09:30', '21:00'], collectNews: false })
+  })
+})
+
+describe('topicScheduleError', () => {
+  const base = {
+    scheduleFrequency: IntelScheduleFrequency.DAILY,
+    scheduleTimes: ['08:00'],
+    scheduleWeekdays: [],
+    collectNews: true,
+    collectSocial: false,
+  }
+  it('每天、工作日不需要执行日，每周需要', () => {
+    expect(topicScheduleError(base)).toBeNull()
+    expect(
+      topicScheduleError({ ...base, scheduleFrequency: IntelScheduleFrequency.WEEKDAYS }),
+    ).toBeNull()
+    expect(topicScheduleError({ ...base, scheduleFrequency: IntelScheduleFrequency.WEEKLY })).toBe(
+      '每周执行时请至少选择一天',
+    )
+  })
 })
 
 describe('IntelTopicListQuerySchema', () => {
   it('把 query 字符串转换为布尔值', () => {
     expect(IntelTopicListQuerySchema.parse({ enabled: 'false' }).enabled).toBe(false)
     expect(IntelTopicListQuerySchema.parse({}).enabled).toBeUndefined()
+  })
+})
+
+describe('IntelTopicUsageSchema', () => {
+  it('四类历史数据数量都是非负整数', () => {
+    const usage = { collectionCount: 3, newsItemCount: 0, socialVideoCount: 12, personaCount: 1 }
+    expect(IntelTopicUsageSchema.parse(usage)).toEqual(usage)
+    expect(IntelTopicUsageSchema.safeParse({ ...usage, personaCount: -1 }).success).toBe(false)
+    expect(IntelTopicUsageSchema.safeParse({ ...usage, newsItemCount: 1.5 }).success).toBe(false)
   })
 })
 

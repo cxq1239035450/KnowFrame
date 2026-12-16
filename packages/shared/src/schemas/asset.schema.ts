@@ -1,10 +1,11 @@
 /**
  * @file 素材库 schema
- * @description 定义工作空间素材库的素材结构、列表查询、上传表单字段、修改请求，以及从生成任务的参考图、三视图手动存入素材库和从素材库添加参考图的请求与结果。不暴露存储路径。
+ * @description 定义工作空间素材库的素材结构、列表查询（按类型筛选，默认只列图片）、图片与背景音乐的上传表单字段、修改请求，以及从生成任务的参考图、三视图手动存入素材库和从素材库添加参考图的请求与结果。不暴露存储路径。
  */
 import { z } from 'zod'
 import {
   ASSET_MAX_DESCRIPTION,
+  ASSET_MAX_LICENSE_NOTE,
   ASSET_MAX_NAME,
   ASSET_MAX_TAG,
   ASSET_MAX_TAGS,
@@ -18,6 +19,8 @@ const singleLine = /^[^\r\n\t]*$/
 
 export const AssetNameSchema = z.string().trim().min(1).max(ASSET_MAX_NAME).regex(singleLine)
 export const AssetDescriptionSchema = z.string().trim().max(ASSET_MAX_DESCRIPTION)
+/** 背景音乐的授权说明或来源（如曲库名称与授权编号），音频必填 */
+export const AssetLicenseNoteSchema = z.string().trim().min(1).max(ASSET_MAX_LICENSE_NOTE)
 
 /** 单个标签：不含逗号、井号与空白分隔以外的控制字符，用于筛选 */
 export const AssetTagSchema = z
@@ -59,7 +62,11 @@ export const AssetSchema = z.object({
   bytes: z.number().int().min(0),
   width: z.number().int().positive().nullable(),
   height: z.number().int().positive().nullable(),
-  /** 被添加为参考图的次数 */
+  /** 音频时长（秒）；图片或无法识别时为空 */
+  durationSec: z.number().positive().nullable(),
+  /** 音频的授权说明或来源；图片为空 */
+  licenseNote: z.string().nullable(),
+  /** 被添加为参考图或用作配乐的次数 */
   usageCount: z.number().int().min(0),
   lastUsedAt: z.iso.datetime().nullable(),
   mediaUrl: z.string(),
@@ -71,6 +78,8 @@ export type Asset = z.infer<typeof AssetSchema>
 export const AssetPageSchema = pageResultSchema(AssetSchema)
 
 export const AssetListQuerySchema = PaginationQuerySchema.extend({
+  /** 默认只列图片，参考图选择等既有调用方不会看到音频 */
+  kind: z.enum(AssetKind).default(AssetKind.IMAGE),
   /** 匹配名称、描述与标签 */
   keyword: z.string().trim().max(ASSET_MAX_NAME).optional(),
   tag: AssetTagSchema.optional(),
@@ -93,8 +102,17 @@ export const UploadAssetRequestSchema = AssetInfoSchema.extend({
 })
 export type UploadAssetRequest = z.infer<typeof UploadAssetRequestSchema>
 
+/** 背景音乐上传表单字段（音频作为文件字段 audio 上传），授权说明必填；音频不区分真实性 */
+export const UploadAudioAssetRequestSchema = AssetInfoSchema.omit({ authenticity: true }).extend({
+  tags: AssetTagsFieldSchema.optional(),
+  licenseNote: AssetLicenseNoteSchema,
+})
+export type UploadAudioAssetRequest = z.infer<typeof UploadAudioAssetRequestSchema>
+
+/** licenseNote 只能修改音频素材 */
 export const UpdateAssetRequestSchema = AssetInfoSchema.extend({
   tags: AssetTagsSchema.optional(),
+  licenseNote: AssetLicenseNoteSchema.optional(),
   status: z.enum(AssetStatus).optional(),
 }).refine(body => Object.values(body).some(value => value !== undefined), '至少修改一项')
 export type UpdateAssetRequest = z.infer<typeof UpdateAssetRequestSchema>

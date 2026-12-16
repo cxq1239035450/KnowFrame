@@ -45,7 +45,7 @@
 
 `VideoGenerationStatus.CLIPS_READY` 表示镜头已就绪。`VideoEditSchema` 约定选中的镜头 ID、是否保留原声、是否烧录字幕及最多 3600 条独立字幕。时间以秒为单位，按序排列，可间断，不能重叠。`ComposeVideoRequestSchema` 额外要求当前任务的 `attempt`。镜头归属和字幕总时长由服务端按任务校验。
 
-视频工作室的 ProductionReviewRequestSchema 接收草稿与当前 attempt，不允许携带付费重做指令。任务详情的 productionReviewCurrent 只表示当前内容已完成生成前审核，具体建议由 scriptReview 返回。
+视频工作室的 ProductionReviewRequestSchema 接收草稿与当前 attempt，不允许携带付费重做指令。任务详情的 productionReviewCurrent 只表示当前内容已完成生成前审核，具体建议由 scriptReview 返回；审核失效时 productionReviewStaleReasons 列出原因（如首帧图已更换、模型已更改）。scriptSettings 记录最近一次写脚本时采用的镜头生成设置，页面据此提示脚本可能不匹配。RenderVideoRequestSchema 的 skipReview 表示用户已确认在未审核、审核已过期或审核未通过时仍然生成，否则服务端返回 PRODUCTION_REVIEW_NOT_PASSED；镜头预估（clip-preview）不要求审核。ProductionCheckRequestSchema / ProductionCheckResultSchema 用于生成前预检（`POST /video-generations/:id/production-checks`），按未保存的草稿返回 error / warning 问题。创建任务可同时提交 clipSplitMode、clipGuideMode、clipModel 与首帧图文件 firstFrame。
 
 `VideoRevisionRequestSchema` 只接收 `script` 或 `camera`。提交时携带当前 `attempt`、评分表的 `reviewedAt`、从 1 开始的分镜编号 `shotNumbers` 和确认后的修改意见 `revisionNote`。返回的 `revisedTarget` 表示上次审核后最近一次优化的范围，复审后清除。
 

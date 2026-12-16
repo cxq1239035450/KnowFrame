@@ -1,6 +1,6 @@
 /**
  * @file 首页助手 schema
- * @description 定义首页 Agent 对话的会话、消息、分级建议操作（L0 页面跳转、L1 低风险采集/重校验/脚本草稿生成、L2 双审一致候选审批）及其确认执行结果记录的请求结构，以及回答中的工具调用轨迹（read 自动执行、L1 直接执行、L2 待确认单）、待确认单确认/取消的请求结构，以及能否用文字回复确认待确认单的判定（只有恰好一张且不是对外发布时才可以）。
+ * @description 定义 Agent 对话的会话（含作用范围：首页或某个视频生成任务）、消息、分级建议操作（L0 页面跳转、L1 低风险采集/重校验/脚本草稿生成、L2 双审一致候选审批）及其确认执行结果记录的请求结构，以及回答中的工具调用轨迹（read 自动执行、proposal 草稿修改提案、L1 直接执行、L2 待确认单）、待确认单确认/取消与提案处理结果的请求结构，以及能否用文字回复确认待确认单的判定（只有恰好一张且不是对外发布时才可以）。
  */
 import { z } from 'zod'
 import {
@@ -12,6 +12,7 @@ import {
   ASSISTANT_TOOL_SUMMARY_MAX_CHARS,
   ASSISTANT_TOOL_TITLE_MAX_CHARS,
 } from '../constants/home.constants'
+import { VIDEO_DRAFT_PATCH_MAX_OPS } from '../constants/video-draft.constants'
 import {
   ALL_SOCIAL_PLACEMENTS,
   INTEL_MAX_KEYWORD_LENGTH,
@@ -33,8 +34,10 @@ import {
 import {
   AssistantActionExecutionStatus,
   AssistantActionType,
+  AssistantConversationScope,
   AssistantMessageRole,
   AssistantMessageStatus,
+  AssistantProposalDecision,
   AssistantToolCallStatus,
   AssistantToolDecision,
   AssistantToolName,
@@ -52,6 +55,7 @@ import {
 import { PaginationQuerySchema } from './common.schema'
 import { TimeZoneSchema } from './dashboard.schema'
 import { hashtagList } from './intel-social.schema'
+import { VideoDraftProposalSchema } from './video-draft-patch.schema'
 
 const actionLabelField = () => z.string().trim().min(1).max(ASSISTANT_ACTION_LABEL_MAX_CHARS)
 
@@ -199,6 +203,8 @@ export const AssistantToolCallSchema = z.object({
   /** 查询或操作对象的 id（批次、候选、生成任务等） */
   targetRefId: z.string().max(64).nullable(),
   executedAt: z.iso.datetime().nullable(),
+  /** 草稿修改提案（只有登记成功的 proposal 分级调用有） */
+  proposal: VideoDraftProposalSchema.optional(),
 })
 export type AssistantToolCall = z.infer<typeof AssistantToolCallSchema>
 
@@ -242,6 +248,10 @@ export const AssistantConversationSchema = z.object({
   id: z.uuid(),
   /** 取第一条消息 */
   title: z.string(),
+  /** 作用范围；旧版接口不返回，视为 global */
+  scope: z.enum(AssistantConversationScope).optional(),
+  /** 作用范围对应的对象 id，如视频生成任务 id；global 为 null */
+  scopeId: z.uuid().nullable().optional(),
   lastMessageAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
 })
@@ -254,6 +264,12 @@ export const AssistantConversationDetailSchema = AssistantConversationSchema.ext
 export type AssistantConversationDetail = z.infer<typeof AssistantConversationDetailSchema>
 
 export const AssistantConversationListQuerySchema = PaginationQuerySchema
+
+/** 取得或创建某个视频生成任务的创作助手会话 */
+export const VideoGenerationConversationParamSchema = z.object({ generationId: z.uuid() })
+export type VideoGenerationConversationParam = z.infer<
+  typeof VideoGenerationConversationParamSchema
+>
 export type AssistantConversationListQuery = z.infer<typeof AssistantConversationListQuerySchema>
 
 /** 发送一条消息；新建会话时同时发送第一条消息 */
@@ -272,6 +288,23 @@ export const RecordAssistantActionExecutionRequestSchema = z.object({
 export type RecordAssistantActionExecutionRequest = z.infer<
   typeof RecordAssistantActionExecutionRequestSchema
 >
+
+/** 记录用户对草稿修改提案的处理结果；应用时草稿已通过视频草稿保存接口写入 */
+export const RecordAssistantProposalRequestSchema = z
+  .object({
+    decision: z.enum(AssistantProposalDecision),
+    /** 应用的修改项 id，放弃时为空数组 */
+    appliedOpIds: z.array(z.string().min(1).max(8)).max(VIDEO_DRAFT_PATCH_MAX_OPS),
+    /** 应用后保存的草稿版本，放弃时为当前草稿版本 */
+    draftRevision: z.int().min(0),
+  })
+  .strict()
+  .refine(
+    value =>
+      (value.decision === AssistantProposalDecision.APPLIED) === value.appliedOpIds.length > 0,
+    { message: '应用时至少包含一个修改项，放弃时不能包含修改项', path: ['appliedOpIds'] },
+  )
+export type RecordAssistantProposalRequest = z.infer<typeof RecordAssistantProposalRequestSchema>
 
 /** 确认执行或取消一条 L2 待确认单 */
 export const ConfirmAssistantToolCallRequestSchema = z.object({

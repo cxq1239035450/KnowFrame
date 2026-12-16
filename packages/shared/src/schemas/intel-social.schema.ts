@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置、爆款内容与用户画像 schema
- * @description 定义行业采集配置（关键词、Hashtag、版位、市场与语言、爆款内容自动拆解的补充维度、爆款内容检索策略）、按版位采集的爆款内容（链接、账号、发布时间、时长、开场钩子、原帖 Hashtag、中文内容标签、可选的播放与互动数据、评论样本、数据来源）、Agent 推断的分版位用户画像（按行业配置 × 版位 × 市场 × 语言分版本）、采集批次的爆款规律总结、手动发起爆款内容采集与重新生成画像的请求，以及每日定时采集的状态。互动数据拿不到时为 null，不允许编造。本文件不得 import intel.schema，避免循环依赖。
+ * @description 定义行业采集配置（关键词、Hashtag、版位、市场与语言、爆款内容自动拆解的补充维度、爆款内容检索策略、定时频率 / 执行时刻 / 采集内容）、按版位采集的爆款内容（链接、账号、发布时间、时长、开场钩子、原帖 Hashtag、中文内容标签、可选的播放与互动数据、评论样本、数据来源）、Agent 推断的分版位用户画像（按行业配置 × 版位 × 市场 × 语言分版本）、采集批次的爆款规律总结、手动发起爆款内容采集与重新生成画像的请求，以及定时采集的状态。互动数据拿不到时为 null，不允许编造。本文件不得 import intel.schema，避免循环依赖。
  */
 import { z } from 'zod'
 import {
@@ -11,8 +11,13 @@ import {
   INTEL_MAX_KEYWORDS,
   INTEL_TOPIC_MAX_HASHTAGS,
   INTEL_TOPIC_MAX_KEYWORDS,
+  INTEL_SCHEDULE_TIME_PATTERN,
+  INTEL_TOPIC_DEFAULT_SCHEDULE_TIMES,
+  INTEL_TOPIC_DEFAULT_SCHEDULE_WEEKDAYS,
   INTEL_TOPIC_MAX_NAME_LENGTH,
+  INTEL_TOPIC_MAX_SCHEDULE_TIMES,
   normalizeHashtag,
+  topicScheduleError,
   SOCIAL_CONTENT_TAG_MAX_LENGTH,
   SOCIAL_CONTENT_TAGS_MAX,
   SOCIAL_CONTENT_TAGS_MIN,
@@ -23,6 +28,7 @@ import {
 } from '../constants/intel.constants'
 import {
   AudiencePersonaStatus,
+  IntelScheduleFrequency,
   PersonaConfidence,
   SocialPlacement,
   SocialPlatform,
@@ -78,10 +84,25 @@ export const socialSearchStrategyList = () =>
     .array(z.enum(SocialSearchStrategy))
     .transform(values => ALL_SOCIAL_SEARCH_STRATEGIES.filter(item => values.includes(item)))
 
+/** 执行时刻：HH:mm，去重后按时间先后排列 */
+const scheduleTimeList = () =>
+  z
+    .array(z.string().regex(INTEL_SCHEDULE_TIME_PATTERN, '执行时间格式应为 HH:mm'))
+    .transform(values => [...new Set(values)].sort())
+    .refine(values => values.length <= INTEL_TOPIC_MAX_SCHEDULE_TIMES, {
+      message: `执行时间最多 ${INTEL_TOPIC_MAX_SCHEDULE_TIMES} 个`,
+    })
+
+/** 每周执行日：ISO 星期 1–7，去重后升序 */
+const scheduleWeekdayList = () =>
+  z
+    .array(z.number().int().min(1).max(7))
+    .transform(values => [...new Set(values)].sort((a, b) => a - b))
+
 const marketField = () => z.enum(PublishMarket).default(PublishMarket.GLOBAL)
 const languageField = () => z.enum(OutputLanguage).nullable().default(null)
 
-/** 行业采集配置：一个垂直行业的关键词、Hashtag 与要采集的版位，定时采集按启用中的配置执行 */
+/** 行业采集配置：一个垂直行业的关键词、Hashtag 与要采集的版位，定时采集按启用中的配置执行；已删除的配置不再返回 */
 export const IntelTopicSchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -99,6 +120,18 @@ export const IntelTopicSchema = z.object({
   analysisAspects: z.array(z.enum(VideoAnalysisAspect)),
   /** 爆款内容采集默认使用的检索策略 */
   searchStrategies: z.array(z.enum(SocialSearchStrategy)),
+  /** 定时频率；仅手动时不参与定时采集 */
+  scheduleFrequency: z.enum(IntelScheduleFrequency),
+  /** 每天的执行时刻（HH:mm，按 INTEL_SCHEDULE_TZ） */
+  scheduleTimes: z.array(z.string()),
+  /** 每周执行日（ISO 星期，1 = 周一），只在每周频率下使用 */
+  scheduleWeekdays: z.array(z.number().int()),
+  /** 定时采集是否采热点资讯 */
+  collectNews: z.boolean(),
+  /** 定时采集是否采爆款内容 */
+  collectSocial: z.boolean(),
+  /** 下一次定时执行时间；定时总开关关闭、配置停用或仅手动时为 null */
+  nextScheduledAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 })
@@ -115,14 +148,23 @@ export const CreateIntelTopicRequestSchema = z
     enabled: z.boolean().default(true),
     analysisAspects: videoAnalysisAspectList().default([...ALL_VIDEO_ANALYSIS_ASPECTS]),
     searchStrategies: socialSearchStrategyList().default([...ALL_SOCIAL_SEARCH_STRATEGIES]),
+    scheduleFrequency: z.enum(IntelScheduleFrequency).default(IntelScheduleFrequency.DAILY),
+    scheduleTimes: scheduleTimeList().default([...INTEL_TOPIC_DEFAULT_SCHEDULE_TIMES]),
+    scheduleWeekdays: scheduleWeekdayList().default([...INTEL_TOPIC_DEFAULT_SCHEDULE_WEEKDAYS]),
+    collectNews: z.boolean().default(true),
+    collectSocial: z.boolean().default(true),
   })
   .refine(body => body.keywords.length + body.hashtags.length >= 1, {
     message: NEED_KEYWORD_OR_HASHTAG,
     path: ['keywords'],
   })
+  .superRefine((body, ctx) => {
+    const error = topicScheduleError(body)
+    if (error) ctx.addIssue({ code: 'custom', message: error, path: ['scheduleTimes'] })
+  })
 export type CreateIntelTopicRequest = z.infer<typeof CreateIntelTopicRequestSchema>
 
-/** 修改行业采集配置，只更新传入的字段；合并后仍需至少一个关键词或 Hashtag，由服务端校验 */
+/** 修改行业采集配置，只更新传入的字段；合并后仍需至少一个关键词或 Hashtag、定时设置完整，由服务端校验 */
 export const UpdateIntelTopicRequestSchema = z
   .object({
     name: z.string().trim().min(1).max(INTEL_TOPIC_MAX_NAME_LENGTH),
@@ -134,6 +176,11 @@ export const UpdateIntelTopicRequestSchema = z
     enabled: z.boolean(),
     analysisAspects: videoAnalysisAspectList(),
     searchStrategies: socialSearchStrategyList(),
+    scheduleFrequency: z.enum(IntelScheduleFrequency),
+    scheduleTimes: scheduleTimeList(),
+    scheduleWeekdays: scheduleWeekdayList(),
+    collectNews: z.boolean(),
+    collectSocial: z.boolean(),
   })
   .partial()
   .refine(body => Object.keys(body).length > 0, '至少修改一个字段')
@@ -143,6 +190,15 @@ export const IntelTopicListQuerySchema = PaginationQuerySchema.extend({
   enabled: z.stringbool().optional(),
 })
 export type IntelTopicListQuery = z.infer<typeof IntelTopicListQuerySchema>
+
+/** 关联某个行业采集配置的历史数据数量，删除前提示用户；删除后这些记录保留 */
+export const IntelTopicUsageSchema = z.object({
+  collectionCount: z.number().int().min(0),
+  newsItemCount: z.number().int().min(0),
+  socialVideoCount: z.number().int().min(0),
+  personaCount: z.number().int().min(0),
+})
+export type IntelTopicUsage = z.infer<typeof IntelTopicUsageSchema>
 
 /** 播放与互动数据，页面上拿不到的为 null */
 const SocialVideoMetricsSchema = z.object({
@@ -348,16 +404,17 @@ export type SocialTrendSummary = z.infer<typeof SocialTrendSummarySchema>
 /** Agent 返回的爆款规律总结，不含服务端统计的 topContentTags */
 export const SocialTrendSummaryAgentSchema = SocialTrendSummarySchema.omit({ topContentTags: true })
 
-/** 每日定时采集的状态 */
+/** 定时采集的状态；执行时间由各行业采集配置设置 */
 export const IntelScheduleSchema = z.object({
+  /** 定时采集总开关（INTEL_SCHEDULE_ENABLED） */
   enabled: z.boolean(),
-  /** cron 表达式，如 0 8 * * * */
-  cron: z.string(),
+  /** 各配置执行时刻所用的时区（INTEL_SCHEDULE_TZ） */
   timezone: z.string(),
+  /** 所有参与定时的配置中最早的下一次执行时间 */
   nextRunAt: z.iso.datetime().nullable(),
   /** 最近一次定时采集批次的创建时间 */
   lastRunAt: z.iso.datetime().nullable(),
-  /** 参与定时采集的启用中的行业采集配置数 */
-  enabledTopicCount: z.number().int().min(0),
+  /** 参与定时采集的配置数：已启用且不是仅手动 */
+  scheduledTopicCount: z.number().int().min(0),
 })
 export type IntelSchedule = z.infer<typeof IntelScheduleSchema>

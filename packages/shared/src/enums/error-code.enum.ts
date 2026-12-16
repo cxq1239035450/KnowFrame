@@ -14,8 +14,12 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   /** 当前状态不允许该操作 */
   INVALID_STATE: 'INVALID_STATE',
+  /** 草稿在提交前已被其他页面或系统更新（如素材自动绑定），需要刷新或确认覆盖 */
+  DRAFT_REVISION_CONFLICT: 'DRAFT_REVISION_CONFLICT',
   /** 产品三视图尚未人工确认，不能生成视频 */
   PRODUCT_VIEWS_NOT_CONFIRMED: 'PRODUCT_VIEWS_NOT_CONFIRMED',
+  /** 生成前审核结论不是通过，需要用户明确确认后才能继续生成 */
+  PRODUCTION_REVIEW_NOT_PASSED: 'PRODUCTION_REVIEW_NOT_PASSED',
   /** 请求过于频繁 */
   TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
   /** 其他 4xx HTTP 错误 */

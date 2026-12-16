@@ -1,6 +1,6 @@
 /**
  * @file 情报枚举
- * @description 定义情报资料的来源类型、采集方式、采集批次的类型 / 触发方式 / 状态，以及爆款内容与用户画像所用的社媒平台、平台版位、画像状态与置信度、爆款规律总结状态、爆款内容数据来源与排序方式，以及爆款内容检索策略。
+ * @description 定义情报资料的来源类型、采集方式、采集批次的类型 / 触发方式 / 状态，以及爆款内容与用户画像所用的社媒平台、平台版位、画像状态与置信度、爆款规律总结状态、爆款内容数据来源与排序方式，爆款内容检索策略，以及行业采集配置的定时频率。
  */
 
 /** 情报来源类型；新的采集只采行业动态，竞品与参考保留用于展示历史资料 */
@@ -45,7 +45,7 @@ export type IntelCollectionKind = (typeof IntelCollectionKind)[keyof typeof Inte
 /** 采集批次的触发方式 */
 export const IntelTrigger = {
   MANUAL: 'manual',
-  /** 每日定时采集 */
+  /** 按行业采集配置的定时设置触发 */
   SCHEDULE: 'schedule',
 } as const
 export type IntelTrigger = (typeof IntelTrigger)[keyof typeof IntelTrigger]
@@ -132,3 +132,17 @@ export const SocialSearchStrategy = {
   PROFILE_TERMS: 'profile-terms',
 } as const
 export type SocialSearchStrategy = (typeof SocialSearchStrategy)[keyof typeof SocialSearchStrategy]
+
+/** 行业采集配置的定时频率；时区统一使用 INTEL_SCHEDULE_TZ */
+export const IntelScheduleFrequency = {
+  /** 每天 */
+  DAILY: 'daily',
+  /** 周一至周五 */
+  WEEKDAYS: 'weekdays',
+  /** 每周指定的几天 */
+  WEEKLY: 'weekly',
+  /** 不定时，只手动采集 */
+  MANUAL: 'manual',
+} as const
+export type IntelScheduleFrequency =
+  (typeof IntelScheduleFrequency)[keyof typeof IntelScheduleFrequency]

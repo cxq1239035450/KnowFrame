@@ -1,10 +1,11 @@
 /**
  * @file 首页常量
- * @description 定义功能页名称、看板趋势天数、最近动态条数，首页 Agent 对话的消息长度、会话标题长度、建议操作数量与风险分级映射，以及对话工具的步数与数量上限、风险分级、只能点击卡片确认的工具、所属功能页与中文名称，系统直接写入的回答的来源名称。
+ * @description 定义功能页名称、看板趋势天数、最近动态条数，首页 Agent 对话的消息长度、会话标题长度、建议操作数量与风险分级映射，以及对话工具的步数与数量上限、风险分级、只能点击卡片确认的工具、所属功能页与中文名称、每种会话作用范围可用的工具，系统直接写入的回答的来源名称。
  */
 import {
   AssistantActionTier,
   AssistantActionType,
+  AssistantConversationScope,
   AssistantSystemEngine,
   AssistantToolName,
   AssistantToolTier,
@@ -72,9 +73,12 @@ export const ASSISTANT_TOOL_SUMMARY_MAX_CHARS = 300
 /** 列表类工具单次最多返回的条数 */
 export const ASSISTANT_TOOL_MAX_PAGE_SIZE = 20
 
+/** 查看草稿工具单次最多返回的镜头数，不指定镜头时返回前这么多镜 */
+export const ASSISTANT_DRAFT_TOOL_MAX_SHOTS = 20
+
 /**
  * 每个对话工具的风险分级：会改动对外内容或调用外部服务（采集、发布文案、渲染、发布）以及改动采集配置、知识库的工具为 L2，
- * 只登记待确认单，由用户确认后执行
+ * 只登记待确认单，由用户确认后执行；修改视频草稿只能登记提案（proposal），由用户审阅后在页面应用
  */
 export const ASSISTANT_TOOL_TIERS: Record<AssistantToolName, AssistantToolTier> = {
   [AssistantToolName.LIST_INTEL_TOPICS]: AssistantToolTier.READ,
@@ -101,6 +105,13 @@ export const ASSISTANT_TOOL_TIERS: Record<AssistantToolName, AssistantToolTier> 
   [AssistantToolName.UPDATE_PUBLISH_COPY]: AssistantToolTier.L2,
   [AssistantToolName.RENDER_VIDEO_GENERATION]: AssistantToolTier.L2,
   [AssistantToolName.PUBLISH_VIDEO_RENDER]: AssistantToolTier.L2,
+  [AssistantToolName.GET_VIDEO_DRAFT]: AssistantToolTier.READ,
+  [AssistantToolName.LIST_VIDEO_IMAGES]: AssistantToolTier.READ,
+  [AssistantToolName.GET_PRODUCTION_REVIEW]: AssistantToolTier.READ,
+  [AssistantToolName.LIST_MATERIAL_NEEDS]: AssistantToolTier.READ,
+  [AssistantToolName.GET_PRODUCT_VIEWS]: AssistantToolTier.READ,
+  [AssistantToolName.PREVIEW_CLIP_PLAN]: AssistantToolTier.READ,
+  [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: AssistantToolTier.PROPOSAL,
 }
 
 /** 只能点击卡片确认、不接受文字回复确认的 L2 工具（对外公开且不可撤回） */
@@ -134,6 +145,13 @@ export const ASSISTANT_TOOL_SECTIONS: Record<AssistantToolName, AppSection> = {
   [AssistantToolName.UPDATE_PUBLISH_COPY]: AppSection.VIDEO_STUDIO,
   [AssistantToolName.RENDER_VIDEO_GENERATION]: AppSection.VIDEO_STUDIO,
   [AssistantToolName.PUBLISH_VIDEO_RENDER]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.GET_VIDEO_DRAFT]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.LIST_VIDEO_IMAGES]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.GET_PRODUCTION_REVIEW]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.LIST_MATERIAL_NEEDS]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.GET_PRODUCT_VIEWS]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.PREVIEW_CLIP_PLAN]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: AppSection.VIDEO_STUDIO,
 }
 
 /** 系统直接写入的回答在消息下方展示的来源名称 */
@@ -168,4 +186,36 @@ export const ASSISTANT_TOOL_LABELS: Record<AssistantToolName, string> = {
   [AssistantToolName.UPDATE_PUBLISH_COPY]: '修改发布文案',
   [AssistantToolName.RENDER_VIDEO_GENERATION]: '提交渲染成片',
   [AssistantToolName.PUBLISH_VIDEO_RENDER]: '发布成片到社媒',
+  [AssistantToolName.GET_VIDEO_DRAFT]: '查看当前草稿',
+  [AssistantToolName.LIST_VIDEO_IMAGES]: '查看任务图片',
+  [AssistantToolName.GET_PRODUCTION_REVIEW]: '查看生成前审核',
+  [AssistantToolName.LIST_MATERIAL_NEEDS]: '查看素材需求',
+  [AssistantToolName.GET_PRODUCT_VIEWS]: '查看三视图状态',
+  [AssistantToolName.PREVIEW_CLIP_PLAN]: '预估镜头生成',
+  [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: '提出草稿修改',
+}
+
+/** 只在视频生成任务的创作助手会话中提供的工具：任务由会话决定，首页会话不提供 */
+export const ASSISTANT_VIDEO_DRAFT_TOOLS: readonly AssistantToolName[] = [
+  AssistantToolName.GET_VIDEO_DRAFT,
+  AssistantToolName.LIST_VIDEO_IMAGES,
+  AssistantToolName.GET_PRODUCTION_REVIEW,
+  AssistantToolName.LIST_MATERIAL_NEEDS,
+  AssistantToolName.GET_PRODUCT_VIEWS,
+  AssistantToolName.PREVIEW_CLIP_PLAN,
+  AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH,
+]
+
+/** 每种会话作用范围可用的工具，顺序即提供给模型的顺序 */
+export const ASSISTANT_SCOPE_TOOLS: Record<
+  AssistantConversationScope,
+  readonly AssistantToolName[]
+> = {
+  [AssistantConversationScope.GLOBAL]: Object.values(AssistantToolName).filter(
+    name => !ASSISTANT_VIDEO_DRAFT_TOOLS.includes(name),
+  ),
+  [AssistantConversationScope.VIDEO_GENERATION]: [
+    ...ASSISTANT_VIDEO_DRAFT_TOOLS,
+    AssistantToolName.SEARCH_KNOWLEDGE,
+  ],
 }

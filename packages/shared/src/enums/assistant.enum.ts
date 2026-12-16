@@ -1,6 +1,6 @@
 /**
  * @file 首页助手枚举
- * @description 定义首页 Agent 对话中消息的角色、状态，建议操作的类型、风险分级与执行状态，入库候选的双审一致性判定，以及对话工具的名称、风险分级、调用状态与确认决定枚举。
+ * @description 定义首页 Agent 对话中消息的角色、状态，建议操作的类型、风险分级与执行状态，入库候选的双审一致性判定，会话作用范围（首页或某个视频生成任务），以及对话工具的名称、风险分级、调用状态、待确认单的确认决定与草稿修改提案的处理结果枚举。
  */
 
 /** 消息角色 */
@@ -72,9 +72,13 @@ export const CandidateAuditVerdict = {
 export type CandidateAuditVerdict =
   (typeof CandidateAuditVerdict)[keyof typeof CandidateAuditVerdict]
 
-/** 首页对话工具的风险分级：read 只读自动执行，L1 低风险任务在用户明确指令下直接执行，L2 高影响写操作只生成待确认单 */
+/**
+ * 对话工具的风险分级：read 只读自动执行，proposal 只登记草稿修改提案（由用户在页面审阅后应用），
+ * L1 低风险任务在用户明确指令下直接执行，L2 高影响写操作只生成待确认单
+ */
 export const AssistantToolTier = {
   READ: 'read',
+  PROPOSAL: 'proposal',
   L1: 'L1',
   L2: 'L2',
 } as const
@@ -87,6 +91,10 @@ export type AssistantToolTier = (typeof AssistantToolTier)[keyof typeof Assistan
  * - confirmed：L2 已确认并执行成功
  * - cancelled：L2 已取消
  * - failed：参数校验或执行失败（L2 可重新确认）
+ * - proposed：草稿修改提案已登记，等待用户审阅
+ * - applied / partially-applied：用户应用了提案的全部或部分修改
+ * - dismissed：用户放弃了提案
+ * - superseded：同一会话中有了更新的提案，旧提案不再处理
  */
 export const AssistantToolCallStatus = {
   EXECUTED: 'executed',
@@ -94,6 +102,11 @@ export const AssistantToolCallStatus = {
   CONFIRMED: 'confirmed',
   CANCELLED: 'cancelled',
   FAILED: 'failed',
+  PROPOSED: 'proposed',
+  APPLIED: 'applied',
+  PARTIALLY_APPLIED: 'partially-applied',
+  DISMISSED: 'dismissed',
+  SUPERSEDED: 'superseded',
 } as const
 export type AssistantToolCallStatus =
   (typeof AssistantToolCallStatus)[keyof typeof AssistantToolCallStatus]
@@ -106,6 +119,14 @@ export const AssistantToolDecision = {
 export type AssistantToolDecision =
   (typeof AssistantToolDecision)[keyof typeof AssistantToolDecision]
 
+/** 用户对草稿修改提案的处理结果；应用时草稿的写入走视频草稿保存接口，这里只记录结果 */
+export const AssistantProposalDecision = {
+  APPLIED: 'applied',
+  DISMISSED: 'dismissed',
+} as const
+export type AssistantProposalDecision =
+  (typeof AssistantProposalDecision)[keyof typeof AssistantProposalDecision]
+
 /**
  * 不经过模型、由系统直接写入的回答所记录的引擎：
  * - tool-confirm：用户回复“确认执行”/“取消”后处理待确认单的结果
@@ -117,6 +138,14 @@ export const AssistantSystemEngine = {
 } as const
 export type AssistantSystemEngine =
   (typeof AssistantSystemEngine)[keyof typeof AssistantSystemEngine]
+
+/** 会话作用范围：global 为首页会话；video_generation 为某个视频生成任务的创作助手会话，只能使用该任务的视频工具 */
+export const AssistantConversationScope = {
+  GLOBAL: 'global',
+  VIDEO_GENERATION: 'video_generation',
+} as const
+export type AssistantConversationScope =
+  (typeof AssistantConversationScope)[keyof typeof AssistantConversationScope]
 
 /** 首页对话可调用的工具，前后端统一识别 */
 export const AssistantToolName = {
@@ -144,6 +173,13 @@ export const AssistantToolName = {
   UPDATE_PUBLISH_COPY: 'update_publish_copy',
   RENDER_VIDEO_GENERATION: 'render_video_generation',
   PUBLISH_VIDEO_RENDER: 'publish_video_render',
+  GET_VIDEO_DRAFT: 'get_video_draft',
+  LIST_VIDEO_IMAGES: 'list_video_images',
+  GET_PRODUCTION_REVIEW: 'get_production_review',
+  LIST_MATERIAL_NEEDS: 'list_material_needs',
+  GET_PRODUCT_VIEWS: 'get_product_views',
+  PREVIEW_CLIP_PLAN: 'preview_clip_plan',
+  PROPOSE_VIDEO_DRAFT_PATCH: 'propose_video_draft_patch',
 } as const
 export type AssistantToolName = (typeof AssistantToolName)[keyof typeof AssistantToolName]
 

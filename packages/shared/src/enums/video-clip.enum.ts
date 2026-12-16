@@ -1,6 +1,6 @@
 /**
  * @file 镜头素材枚举
- * @description 镜头素材状态（区分外部生成、结果待核对与素材已保存；状态未知不能自动重新付费提交）、可选的生成画质与模型、多镜头的生成方式（逐镜头拆分或整段一次生成）与画面引导方式（参考图或首帧）。
+ * @description 镜头素材状态（区分外部生成、结果待核对与素材已保存；状态未知不能自动重新付费提交）、可选的生成画质与模型、多镜头的生成方式（逐镜头拆分或整段一次生成）与画面引导方式（参考图或首帧），以及生成前预检问题的级别。
  */
 export const VideoClipStatus = {
   PENDING: 'pending',
@@ -73,3 +73,11 @@ export type VideoCaptionPosition = (typeof VideoCaptionPosition)[keyof typeof Vi
 
 /** 整段一次生成的素材记录的镜头序号 */
 export const WHOLE_VIDEO_SHOT_INDEX = -1
+
+/** 生成前预检问题级别：error 会在送审或生成时被拒绝，warning 只提示不会生效的设置 */
+export const ProductionCheckSeverity = {
+  ERROR: 'error',
+  WARNING: 'warning',
+} as const
+export type ProductionCheckSeverity =
+  (typeof ProductionCheckSeverity)[keyof typeof ProductionCheckSeverity]
