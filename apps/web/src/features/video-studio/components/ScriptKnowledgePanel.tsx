@@ -1,14 +1,15 @@
 /**
  * @file 脚本创作依据
- * @description 按需展开脚本创作思路、画像、爆款规律和知识库引用，保留来源与版本。
+ * @description 按需展开脚本创作思路、画像、爆款规律和知识库引用，保留来源与版本；写脚本时参考了已审批的审核经验时按 [L1]… 列出。
  */
-import type { VideoGeneration } from '@knowframe/shared'
+import { VIDEO_REVIEW_LESSON_GROUP_LABELS, type VideoGeneration } from '@knowframe/shared'
 import { Flex, Tag, Tooltip, Typography } from 'antd'
 import {
   type CreativeRefKind,
   type CreativeRefView,
   listReferencedSources,
   resolveCreativeRef,
+  reviewLessonRef,
 } from '../creative-basis'
 
 const REF_COLORS: Record<CreativeRefKind, string> = {
@@ -63,6 +64,29 @@ function SourceList({ generation }: { generation: VideoGeneration }): React.JSX.
   )
 }
 
+function ReviewLessonList({ generation }: { generation: VideoGeneration }): React.JSX.Element | null {
+  const lessons = generation.reviewLessons
+  if (!lessons.length) return null
+  return (
+    <Flex vertical gap={4}>
+      <Typography.Text strong>参考的审核经验：</Typography.Text>
+      {lessons.map((lesson, index) => (
+        <Flex key={lesson.citation.entryId} gap={6} align="baseline" wrap>
+          <Tooltip title={`${lesson.citation.title} v${lesson.citation.version}`}>
+            <Tag color="orange">{reviewLessonRef(index)}</Tag>
+          </Tooltip>
+          <Typography.Text type="secondary">
+            {VIDEO_REVIEW_LESSON_GROUP_LABELS[lesson.group]}
+          </Typography.Text>
+          <Typography.Text style={{ flex: 1, minWidth: 0 }}>{lesson.rule}</Typography.Text>
+        </Flex>
+      ))}
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        经验只约束写法，不作为产品事实；生成前审核按同一批经验核对是否重犯。
+      </Typography.Text>
+    </Flex>
+  )
+}
 function CreativeBasis({ generation }: { generation: VideoGeneration }): React.JSX.Element {
   const basis = generation.creativeBasis
   if (!basis) {
@@ -99,6 +123,7 @@ export function ScriptKnowledgePanel({
     <Flex vertical gap={16}>
       <CreativeBasis generation={generation} />
       <SourceList generation={generation} />
+      <ReviewLessonList generation={generation} />
     </Flex>
   )
 }

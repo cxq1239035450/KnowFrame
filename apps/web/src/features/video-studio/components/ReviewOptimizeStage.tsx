@@ -1,6 +1,6 @@
 /**
  * @file 审核与优化环节
- * @description 镜头制作第四步：审核结论不再对应当前内容时在顶部列出过期原因并提供重新审核入口；下方是生成前审核（结论、分数、进行中的已用时），按素材、剧本、运镜分组处理建议并记录待处理、已处理或忽略。素材建议可转为素材需求草稿，交给上一步“素材拓展”的编辑区（由用户核对后保存），转换成功的建议自动标为已处理。主按钮（重新审核或生成镜头）由页面操作栏提供，这里不重复。
+ * @description 镜头制作第四步：审核结论不再对应当前内容时在顶部列出过期原因并提供重新审核入口；下方是生成前审核（结论、分数、进行中的已用时），按素材、剧本、运镜分组处理建议并记录待处理、已处理或忽略。素材建议可转为素材需求草稿，交给上一步“素材拓展”的编辑区（由用户核对后保存），转换成功的建议自动标为已处理。最下方展示本企业审核经验的整理进度并可手动整理。主按钮（重新审核或生成镜头）由页面操作栏提供，这里不重复。
  */
 import { type VideoGeneration } from '@knowframe/shared'
 import { App, Card, Flex } from 'antd'
@@ -13,6 +13,7 @@ import {
   suggestionKey,
 } from '../review-suggestion-status'
 import type { ScriptSuggestion } from '../script-review'
+import { ReviewLessonsCard } from './ReviewLessonsCard'
 import { ReviewStaleAlert } from './ReviewStaleAlert'
 import { ScriptReviewPanel } from './ScriptReviewPanel'
 
@@ -90,6 +91,7 @@ export function ReviewOptimizeStage({
           convertDisabledReason={needs.data ? undefined : '正在读取素材拓展清单'}
         />
       </Card>
+      <ReviewLessonsCard />
     </Flex>
   )
 }

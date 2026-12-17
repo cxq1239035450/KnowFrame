@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本参考资料服务
- * @description 为脚本步骤读取行业版位画像、爆款规律、知识库资料（资料与视频分析分开检索后去重，最多取提示词预算允许的条数）和企业画像；只读不写，任一来源读取失败都降级为空并记日志，不让脚本步骤失败。只在 worker 中提供。
+ * @description 为脚本步骤读取行业版位画像、爆款规律、知识库资料（资料与视频分析分开检索后去重，最多取提示词预算允许的条数）、按提示词预算挑选的已审批审核经验和企业画像；只读不写，任一来源读取失败都降级为空并记日志，不让脚本步骤失败。只在 worker 中提供。
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
@@ -9,6 +9,8 @@ import {
   KnowledgeEntryKind,
   type KnowledgeSearchHit,
   socialPlacementsForPublish,
+  VIDEO_REVIEW_LESSON_PROMPT_MAX,
+  type VideoReviewLessonRef,
 } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
@@ -19,7 +21,7 @@ import {
   type TrendSummaryHit,
 } from '@modules/knowledge/search/knowledge-search.service'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
-import { buildKnowledgeQuery } from './script-knowledge'
+import { buildKnowledgeQuery, selectReviewLessons } from './script-knowledge'
 import { SCRIPT_PROMPT_BUDGET } from './script-prompt-budget'
 import { toErrorMessage } from './video-studio.jobs'
 
@@ -31,6 +33,8 @@ export interface ScriptReferences {
   persona: PlacementPersonaHit | null
   trend: TrendSummaryHit | null
   knowledge: KnowledgeSearchHit[]
+  /** 已按预算挑选的审核经验，顺序即提示词中的 [L1]… */
+  reviewLessons: VideoReviewLessonRef[]
 }
 
 @Injectable()
@@ -67,7 +71,7 @@ export class VideoScriptReferencesService {
       topicId: generation.topicId,
       profileId: generation.enterpriseProfileId ?? null,
     }
-    const [persona, trend, knowledge] = await Promise.all([
+    const [persona, trend, knowledge, lessons] = await Promise.all([
       this.readQuietly(generation.id, '行业版位画像', null, () =>
         this.knowledgeSearch.findPlacementPersona(query),
       ),
@@ -75,8 +79,15 @@ export class VideoScriptReferencesService {
         this.knowledgeSearch.findTrendSummary(query),
       ),
       this.searchKnowledge(generation, revisionNote),
+      this.readQuietly(generation.id, '审核经验', [], () =>
+        this.knowledgeSearch.findReviewLessons({
+          profileId: query.profileId,
+          limit: VIDEO_REVIEW_LESSON_PROMPT_MAX,
+        }),
+      ),
     ])
-    return { persona, trend, knowledge }
+    const reviewLessons = selectReviewLessons(lessons, SCRIPT_PROMPT_BUDGET.reviewLessons)
+    return { persona, trend, knowledge, reviewLessons }
   }
 
   private async searchKnowledge(

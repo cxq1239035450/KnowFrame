@@ -1,6 +1,6 @@
 /**
  * @file 创作依据与发布文案展示
- * @description 纯函数：把创作依据中的资料编号（P1 行业版位画像、T1 爆款规律、K1… 知识库资料）对应到生成任务保存的引用，拼出可直接粘贴到平台的发布文本，并把发布文案编辑表单转换为请求体（Hashtag 按共享规则规范化与校验）。
+ * @description 纯函数：把创作依据中的资料编号（P1 行业版位画像、T1 爆款规律、K1… 知识库资料）对应到生成任务保存的引用，给出审核经验的 [L*] 编号，拼出可直接粘贴到平台的发布文本，并把发布文案编辑表单转换为请求体（Hashtag 按共享规则规范化与校验）。
  */
 import {
   type Citation,
@@ -58,6 +58,9 @@ export function listReferencedSources(generation: CitationSource): CreativeRefVi
   ]
   return refs.map(ref => resolveCreativeRef(generation, ref))
 }
+
+/** 审核经验编号，与写脚本提示词中的 [L1]、[L2]… 一致 */
+export const reviewLessonRef = (index: number): string => `L${index + 1}`
 
 /** 发布文案与 Hashtag 拼成一段，Hashtag 另起一段并以空格分隔 */
 export function formatPublishText(publishCopy: string | null, hashtags: readonly string[]): string {

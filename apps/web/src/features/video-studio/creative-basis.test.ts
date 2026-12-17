@@ -1,6 +1,6 @@
 /**
  * @file 创作依据与发布文案展示测试
- * @description 覆盖资料编号到引用的对应（含失效编号）、参考资料列表顺序、发布文本拼接，以及发布文案表单的规范化与校验提示。
+ * @description 覆盖资料编号到引用的对应（含失效编号）、参考资料列表顺序、审核经验编号、发布文本拼接，以及发布文案表单的规范化与校验提示。
  */
 import { VIDEO_MAX_HASHTAGS } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import {
   formatPublishText,
   listReferencedSources,
   resolveCreativeRef,
+  reviewLessonRef,
 } from './creative-basis'
 
 const citation = (title: string) => ({
@@ -70,5 +71,11 @@ describe('buildPublishCopyRequest', () => {
     expect(buildPublishCopyRequest({ publishCopy: '', hashtags: many })).toMatchObject({
       ok: false,
     })
+  })
+})
+
+describe('reviewLessonRef', () => {
+  it('按顺序编号为 L1、L2…，与写脚本提示词一致', () => {
+    expect([0, 1].map(reviewLessonRef)).toEqual(['L1', 'L2'])
   })
 })

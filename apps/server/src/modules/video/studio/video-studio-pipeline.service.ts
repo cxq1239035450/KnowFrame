@@ -13,6 +13,7 @@ import {
   type VideoClipSplitMode,
   type VideoEdit,
   VideoGenerationStatus,
+  type VideoReviewSuggestionStates,
   type VideoRevisionRequest,
 } from '@knowframe/shared'
 import { workspaceJob } from '@common/workspace/workspace-job'
@@ -52,6 +53,8 @@ export type StudioSubmitPatch = ScriptEditPatch & {
   clipModel?: VideoClipModel | null
   clipSplitMode?: VideoClipSplitMode
   clipGuideMode?: VideoClipGuideMode
+  /** 定向优化时一并标为已处理的建议，与状态推进写在同一次条件更新中 */
+  scriptReviewSuggestions?: VideoReviewSuggestionStates
 }
 
 /** 随队列任务下发给 worker 的步骤参数 */

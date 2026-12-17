@@ -1,6 +1,6 @@
 /**
  * @file 视频审核建议分组
- * @description 按素材、剧本、运镜分组展示审核建议，各组独立勾选。传入处理状态时每条显示待处理、已处理或忽略，完成补充素材、转为素材需求或定向优化后自动标为已处理；补充素材、定向优化和完整重写分别确认，定向优化只接收当前组的建议。
+ * @description 按素材、剧本、运镜分组展示审核建议，各组独立勾选。传入处理状态时每条显示待处理、已处理或忽略，完成补充素材或转为素材需求后自动标为已处理，定向优化由服务端随提交标记；补充素材、定向优化和完整重写分别确认，定向优化只接收当前组的建议。
  */
 import { type Scorecard, type VideoGeneration, VideoRevisionTarget } from '@knowframe/shared'
 import { Button, Flex, Tabs, Typography } from 'antd'
@@ -142,7 +142,6 @@ export function ReviewSuggestionList({
             suggestions={scoped}
             disabled={noRevision}
             onClose={close}
-            onDone={() => markDone(scoped)}
           />
         )
       )}

@@ -1,11 +1,12 @@
 /**
  * @file 视频工作室队列处理器测试
- * @description 验证脚本写好后发布落定事件且不自动审核、按任务当前的镜头生成设置写脚本并记录写脚本采用的设置、定向改稿隔离、生成前版本复核、分组选材、独立字幕、合成去重与重试，以及素材库配乐的取用与不可用时改用自动生成的配乐。
+ * @description 验证脚本写好后发布落定事件且不自动审核、按任务当前的镜头生成设置写脚本并记录写脚本采用的设置、定向改稿隔离、生成前版本复核、分组选材、独立字幕、合成去重与重试，以及素材库配乐的取用与不可用时改用自动生成的配乐。按落库版本断言脚本和合成反馈。
  */
 import { Logger } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { UnrecoverableError } from 'bullmq'
 import {
+  AgentFeedbackKind,
   BotReviewStatus,
   VideoClipSplitMode,
   VideoGenerationStatus,
@@ -105,6 +106,7 @@ const generationRow = (
   renderEngine: null,
   renderId: 'old-render',
   attempt: 1,
+  draftRevision: 0,
   citations: [],
   personaCitation: null,
   trendCitation: null,
@@ -159,6 +161,7 @@ const job = (
   }) as never
 
 describe('VideoStudioProcessor', () => {
+  let feedback: jest.Mock
   let generations: InMemoryRepository<VideoGenerationEntity>
   let renders: InMemoryRepository<VideoRenderEntity>
   let agent: MockAgentAdapter
@@ -208,6 +211,7 @@ describe('VideoStudioProcessor', () => {
         createDraftHistory(generations),
         scriptReferenceImages as never,
         { capabilities: HAPPYWAN_CAPABILITIES } as never,
+        { feedback } as never,
       ),
       new VideoRenderJobService(
         generations as never,
@@ -219,12 +223,14 @@ describe('VideoStudioProcessor', () => {
         referenceImages as never,
         state,
         assets as never,
+        { feedback } as never,
       ),
     )
     return new VideoStudioProcessor(jobService)
   }
 
   beforeEach(async () => {
+    feedback = jest.fn()
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
     jest.spyOn(Logger.prototype, 'warn').mockImplementation()
     jest.spyOn(Logger.prototype, 'error').mockImplementation()
@@ -273,6 +279,17 @@ describe('VideoStudioProcessor', () => {
       await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
       const saved = generations.rows.get(row.id)!
       expect(draft).toHaveBeenCalledTimes(7)
+      const key = `${row.id}-${JobName.STUDIO_SCRIPT}-1`
+      expect(draft.mock.calls[1]![0].trace).toMatchObject({ subjectId: row.id, parentKey: key })
+      expect(feedback).toHaveBeenCalledTimes(1)
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'draftVideoScript', key },
+        expect.objectContaining({
+          kind: AgentFeedbackKind.OUTPUT,
+          revision: 1,
+          metrics: expect.objectContaining({ shots: 24 }),
+        }),
+      )
       expect(saved.shots).toHaveLength(24)
       expect(saved.shots.filter(s => s.startNewGroup).map(s => s.startSec)).toEqual([
         20, 40, 60, 80, 100,
@@ -295,6 +312,48 @@ describe('VideoStudioProcessor', () => {
       ).rejects.toThrow('第1章')
       expect(row.status).toBe(VideoGenerationStatus.FAILED)
       expect(row.shots).toHaveLength(0)
+      expect(feedback).not.toHaveBeenCalled()
+    })
+
+    it('脚本实际写入后按数据库返回版本归因，引用只附条目编号和版本，自动绑定不改写归因', async () => {
+      const row = generations.seed(generationRow({ draftRevision: 4 }))
+      knowledgeSearch.findPlacementPersona.mockResolvedValueOnce(personaHit)
+      knowledgeSearch.findTrendSummary.mockResolvedValueOnce(trendHit)
+      const draft = jest.spyOn(agent, 'draftVideoScript')
+      characters.bindQuietly.mockImplementationOnce(async () => {
+        row.draftRevision += 1
+      })
+      await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
+      expect(row.draftRevision).toBe(6)
+      const call = draft.mock.calls[0]![0]
+      expect(call.trace).toEqual({
+        subjectId: row.id,
+        revision: 4,
+        references: [
+          { entryId: ENTRY_ID, version: 2 },
+          { entryId: PERSONA_ID, version: 1 },
+          { entryId: TREND_ID, version: 1 },
+        ],
+      })
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'draftVideoScript', key: call.idempotencyKey },
+        expect.objectContaining({
+          kind: AgentFeedbackKind.OUTPUT,
+          revision: 5,
+          metrics: expect.objectContaining({ citations: 3 }),
+        }),
+      )
+    })
+
+    it('调用成功但旧轮次未能回写时不记录产出', async () => {
+      const row = generations.seed(generationRow({}))
+      const original = agent.draftVideoScript.bind(agent)
+      jest.spyOn(agent, 'draftVideoScript').mockImplementationOnce(async input => {
+        row.attempt += 1
+        return original(input)
+      })
+      await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
+      expect(feedback).not.toHaveBeenCalled()
     })
 
     it('调用 Agent 写脚本，规整后写回并清空旧成片', async () => {
@@ -671,6 +730,17 @@ describe('VideoStudioProcessor', () => {
         job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 2, revision }),
       )
       expect(draft).toHaveBeenCalledTimes(2)
+      expect(feedback).toHaveBeenCalledTimes(2)
+      for (const [call] of draft.mock.calls) {
+        expect(feedback).toHaveBeenCalledWith(
+          { operation: 'draftVideoScript', key: call.idempotencyKey },
+          expect.objectContaining({
+            kind: AgentFeedbackKind.OUTPUT,
+            revision: row.draftRevision,
+            metrics: expect.objectContaining({ batchCount: 2 }),
+          }),
+        )
+      }
       expect(row.shots[0]?.caption).toBe('旧字幕')
       expect(row.shots[2]?.caption).toContain('S3')
       expect(row.shots[13]?.caption).toContain('S14')
@@ -805,6 +875,7 @@ describe('VideoStudioProcessor', () => {
           }),
         ),
       ).rejects.toThrow('配音失败')
+      expect(feedback).not.toHaveBeenCalled()
       expect(clipJobs.generate).toHaveBeenCalledWith(expect.anything(), expect.anything(), [0], 2)
       expect(row).toMatchObject({
         failedStage: 'compose',
@@ -826,6 +897,7 @@ describe('VideoStudioProcessor', () => {
       )
       expect(row.status).toBe(VideoGenerationStatus.RENDERED)
       expect(clipJobs.generate).toHaveBeenCalledTimes(1)
+      expect(feedback).toHaveBeenCalledTimes(1)
     })
     it('自动合成取用素材库配乐并记一次使用，配乐不可用时改用自动生成的配乐', async () => {
       const musicAssetId = '33333333-3333-4333-8333-333333333333'
@@ -1086,6 +1158,10 @@ describe('VideoStudioProcessor', () => {
       expect(saved?.sha256).toBe(sha256(stored ?? Buffer.alloc(0)))
       expect(saved?.bytes).toBe(stored?.length)
       expect(result).toEqual({ generationId: row.id, skipped: false, renderId: saved?.id })
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'draftVideoScript', subjectId: row.id, revision: row.draftRevision },
+        expect.objectContaining({ kind: AgentFeedbackKind.COMPOSE, artifactId: saved?.id }),
+      )
       expect(generations.rows.get(row.id)).toMatchObject({
         status: VideoGenerationStatus.RENDERED,
         renderId: saved?.id,

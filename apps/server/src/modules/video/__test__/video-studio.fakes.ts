@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室测试替身
- * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持 OR、大小写不敏感的字面子串、按字段相等、typeorm 范围运算符、IsNull、Not 与 In 过滤、排序、分页、计数、条件更新（含 `"列" + n` 形式的自增表达式）与条件删除，不连接数据库与 Redis。
+ * @description 供视频工作室与视频分析单元测试使用的内存仓储、队列与配置替身：支持 OR、大小写不敏感的字面子串、按字段相等、typeorm 范围运算符、IsNull、Not 与 In 过滤、排序、分页、计数、条件更新（含 `"列" + n` 形式的自增表达式）与条件删除，不连接数据库与 Redis。更新时可模拟 PostgreSQL 返回写入的草稿版本。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -161,18 +161,25 @@ export class InMemoryRepository<T extends Row> {
     return { affected }
   }
 
-  async update(where: Where, patch: Partial<T>): Promise<{ affected: number }> {
+  async update(
+    where: Where,
+    patch: Partial<T>,
+    options?: { returning?: string[] },
+  ): Promise<{ affected: number; raw?: unknown[] }> {
     let affected = 0
+    const raw: unknown[] = []
     for (const row of this.rows.values()) {
       if (!matches(row, where)) continue
       Object.assign(row, resolvePatch(row, patch as Record<string, unknown>), {
         updatedAt: this.now(),
       })
+      if (options?.returning?.includes('draftRevision')) {
+        raw.push({ draft_revision: field(row, 'draftRevision') })
+      }
       affected += 1
     }
-    return { affected }
+    return options?.returning ? { affected, raw } : { affected }
   }
-
 }
 
 export interface QueuedJob {

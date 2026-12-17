@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本校验材料
- * @description 依据真实片段边界组织素材证据、时间线、衔接状态和分镜配图编号，并附上写脚本时使用的企业画像要点，引导 Bot 核查剧本、素材与运镜。审核要求单独给出评分标准、严重度定义与不应判为问题的制作约定（字幕后期烧录、模型图按段编号），以及与写脚本共用的交付前自查清单。图片 ID 和文件名不进入审核文本。
+ * @description 依据真实片段边界组织素材证据、时间线、衔接状态和分镜配图编号，并附上写脚本时使用的企业画像要点，引导 Bot 核查剧本、素材与运镜。审核要求单独给出评分标准、严重度定义与不应判为问题的制作约定（字幕后期烧录、模型图按段编号），以及与写脚本共用的交付前自查清单和写脚本时遵守的已审批审核经验 [L1]…（重犯时在问题描述中注明编号）。图片 ID 和文件名不进入审核文本。
  */
 import {
   buildEnterpriseProfileDigest,
@@ -18,11 +18,12 @@ import {
   videoClipSegments,
   videoSegmentLabel,
   type VideoShot,
+  type VideoReviewLessonRef,
   type VideoTradeOptions,
 } from '@knowframe/shared'
 import { describeShotResources, hasBoundResources, segmentImages } from '../clips/shot-resources'
 import { continuityPrompt, segmentTimeRange } from '../clips/smart-segments'
-import { knowledgeRef, PERSONA_REF, TREND_REF } from './script-knowledge'
+import { formatReviewLessons, knowledgeRef, PERSONA_REF, TREND_REF } from './script-knowledge'
 import { buildRenderPlatformBrief, requireOutputLanguage } from './script-prompt'
 import { scriptSelfCheckLines } from './script-self-check'
 import {
@@ -67,6 +68,8 @@ export interface ScriptReviewMaterialInput {
   trade?: VideoTradeOptions | null
   /** 写脚本时使用的企业画像；脚本可引用其中的企业信息 */
   enterpriseProfile?: EnterpriseProfileContent | null
+  /** 写脚本时遵守的已审批审核经验，编号与写脚本提示词一致 */
+  reviewLessons?: readonly VideoReviewLessonRef[]
 }
 
 const formatSec = (value: number): string => `${Math.round(value * 10) / 10}`
@@ -270,8 +273,9 @@ export function buildScriptReviewMaterial(
 
 /** 审核要求必须独立于待审内容，避免 Bot 按防注入规则忽略补充建议的要求。 */
 export function buildScriptReviewGuidance(
-  input: Pick<ScriptReviewMaterialInput, 'trade' | 'captionsEnabled'>,
+  input: Pick<ScriptReviewMaterialInput, 'trade' | 'captionsEnabled' | 'reviewLessons'>,
 ): string {
+  const lessons = input.reviewLessons ?? []
   return [
     '## 校验要求',
     '- 这是生成前审核：画面由 AI 视频模型按参考图生成。分别分析素材、剧本和运镜，逐段对照现有素材、镜头时长、提示词和负面限制，指出冲突。',
@@ -284,6 +288,12 @@ export function buildScriptReviewGuidance(
     '- 区分用户必须提供的事实或素材与可由脚本改写解决的问题。',
     '- 写脚本时要求按以下自查清单交付，逐条核对是否违反；违反时按实际影响定严重度，不因清单本身提高严重度：',
     ...scriptSelfCheckLines(),
+    ...(lessons.length
+      ? [
+          '- 写脚本时还要求遵守以下本企业过往审核经验（从反复出现的审核问题归纳、经人工审批），逐条核对是否重犯；重犯时按实际影响定严重度，在 description 开头注明经验编号（如“重犯 L1：”），ref 仍填出问题的分段：',
+          ...formatReviewLessons(lessons).map(line => `  ${line}`),
+        ]
+      : []),
     '- summary 用简短中文概括优先要补充的内容或已满足的条件，最多 100 字。不要重复列出各项分数。',
     '- 检查受众定位、开场钩子与节奏是否符合行业版位画像与爆款规律（有的话），Hashtag 是否与内容相关。',
     ...tradeChecks(input.trade),

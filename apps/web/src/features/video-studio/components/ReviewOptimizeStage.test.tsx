@@ -1,6 +1,6 @@
 /**
  * @file 审核与优化环节渲染测试
- * @description 验证第三步同时展示审核结论与分数、按素材/剧本/运镜分组的建议及处理状态、素材建议的“转为素材需求”与“上传/从素材库选择”（全部需实拍时只能上传），素材拓展面板已移到上一步、不在本环节；审核过期时列出原因与重新审核入口；审核超过 5 分钟显示已用时与可能卡住的提示且不提供重复提交。渲染不发请求。
+ * @description 验证第三步同时展示审核结论与分数、按素材/剧本/运镜分组的建议及处理状态、素材建议的“转为素材需求”与“上传/从素材库选择”（全部需实拍时只能上传），素材拓展面板已移到上一步、不在本环节；审核过期时列出原因与重新审核入口；审核超过 5 分钟显示已用时与可能卡住的提示且不提供重复提交；底部展示审核经验整理进度，问题不足时“立即整理”不可用。渲染不发请求。
  */
 import type { Scorecard, VideoGeneration, VideoMaterialNeedSet } from '@knowframe/shared'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -36,6 +36,17 @@ vi.mock('../api/reference-images.api', () => ({
   useReferenceImages: () => ({
     data: { generationId: GENERATION, firstFrame: null, references: [] },
   }),
+}))
+vi.mock('../api/video-review-lessons.api', () => ({
+  useReviewLessonOverview: () => ({
+    data: { rubricVersion: 2, newIssueCount: 3, threshold: 20, minIssues: 5, latestRun: null },
+    isError: false,
+  }),
+  useStartReviewLessonRun: () => ({ mutate, isPending: false }),
+}))
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useNavigate: () => vi.fn(),
 }))
 vi.mock('../api/asset-library.api', () => ({
   useSaveReferenceToLibrary: () => ({ isPending: false }),
@@ -125,6 +136,8 @@ describe('审核与优化环节', () => {
     expect(html).toContain('转为素材需求')
     expect(html).toContain('上传/从素材库选择')
     expect(html).not.toContain('素材拓展（可选）')
+    expect(html).toContain('上次整理后新增 3 个中、高严重度问题，满 20')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>(<[^>]+>)*立即整理/)
     expect(mutate).not.toHaveBeenCalled()
   })
 

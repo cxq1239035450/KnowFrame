@@ -45,6 +45,7 @@ const BASE: VideoGeneration = {
   hashtags: [],
   creativeBasis: null,
   citations: [],
+  reviewLessons: [],
   personaCitation: null,
   trendCitation: null,
   scriptReview: {

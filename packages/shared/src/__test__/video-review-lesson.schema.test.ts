@@ -1,14 +1,18 @@
 /**
  * @file 审核经验 schema 测试
- * @description 覆盖建议处理状态（键格式、只接受已处理与忽略）、审核经验条目（分组、规则长度）、整理记录与评分表的评分规则版本字段的合法与非法样例。
+ * @description 覆盖建议处理状态（键格式、只接受已处理与忽略）、定向优化附带的建议键（格式、去重、条数）、审核经验条目（分组、规则长度）、写脚本采用的经验引用（条数上限）、整理记录与评分表的评分规则版本字段的合法与非法样例。
  */
 import { describe, expect, it } from 'vitest'
 import {
   ScorecardSchema,
   UpdateVideoReviewSuggestionsSchema,
+  VIDEO_REVIEW_LESSON_PROMPT_MAX,
   VIDEO_REVIEW_LESSON_RULE_MAX,
+  VIDEO_REVIEW_SUGGESTION_KEYS_MAX,
+  VideoReviewLessonRefsSchema,
   VideoReviewLessonRunSchema,
   VideoReviewLessonSchema,
+  VideoRevisionRequestSchema,
 } from '../index'
 
 const reviewedAt = '2026-12-17T03:00:00.000Z'
@@ -30,6 +34,60 @@ describe('UpdateVideoReviewSuggestionsSchema', () => {
     ]
     for (const input of bad)
       expect(UpdateVideoReviewSuggestionsSchema.safeParse(input).success).toBe(false)
+  })
+})
+
+describe('VideoRevisionRequestSchema.suggestionKeys', () => {
+  const revision = {
+    target: 'script',
+    attempt: 3,
+    reviewedAt,
+    revisionNote: '精简结尾',
+    shotNumbers: [2],
+  }
+
+  it('可以省略；提供时接受合法且不重复的建议键', () => {
+    expect(VideoRevisionRequestSchema.parse(revision).suggestionKeys).toBeUndefined()
+    expect(
+      VideoRevisionRequestSchema.parse({ ...revision, suggestionKeys: ['issue-0', 'issue-3'] })
+        .suggestionKeys,
+    ).toEqual(['issue-0', 'issue-3'])
+  })
+
+  it('拒绝空数组、重复键、非法格式与超过上限', () => {
+    const tooMany = Array.from(
+      { length: VIDEO_REVIEW_SUGGESTION_KEYS_MAX + 1 },
+      (_, i) => `issue-${i}`,
+    )
+    for (const suggestionKeys of [[], ['issue-0', 'issue-0'], ['materials:abc'], tooMany])
+      expect(VideoRevisionRequestSchema.safeParse({ ...revision, suggestionKeys }).success).toBe(
+        false,
+      )
+  })
+})
+
+describe('VideoReviewLessonRefsSchema', () => {
+  const ref = {
+    citation: {
+      entryId: '0b6c2b5e-6f3a-4f3e-9d61-2f1b8a8d6a11',
+      version: 1,
+      title: '审核经验 · 素材 · 占位须补素材',
+      sourceUrl: null,
+    },
+    group: 'materials',
+    rule: '缺少实拍图时写待补充占位',
+  }
+
+  it('接受不超过注入上限的经验引用', () => {
+    const refs = Array.from({ length: VIDEO_REVIEW_LESSON_PROMPT_MAX }, () => ref)
+    expect(VideoReviewLessonRefsSchema.parse(refs)).toHaveLength(VIDEO_REVIEW_LESSON_PROMPT_MAX)
+  })
+
+  it('拒绝超过上限、未知分组与空规则', () => {
+    const refs = Array.from({ length: VIDEO_REVIEW_LESSON_PROMPT_MAX + 1 }, () => ref)
+    expect(VideoReviewLessonRefsSchema.safeParse(refs).success).toBe(false)
+    expect(VideoReviewLessonRefsSchema.safeParse([{ ...ref, group: 'audio' }]).success).toBe(false)
+    expect(VideoReviewLessonRefsSchema.safeParse([{ ...ref, rule: '' }]).success).toBe(false)
   })
 })
 

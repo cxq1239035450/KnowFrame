@@ -1,13 +1,16 @@
 /**
  * @file 视频脚本任务执行服务
- * @description 执行 video-studio 队列中的脚本步骤：由参考资料服务读取行业版位画像、爆款规律、知识库资料与企业画像，并读取选用角色卡的最新设定后，连同镜头生成设置（生成方式、引导方式、单段时长上限、是否已有首帧图与已有参考图名称）交 Agent 写脚本（长片按章节展开，日志记录提示词总字数与各动态段字数），或按审核意见定向优化选定分镜；条件回写结果并记录本次写脚本采用的设置（scriptSettings），再按角色名称自动绑定角色参考图（首帧起拍的第 1 段不绑定）、启动三视图，并发布脚本落定事件（脚本写好后不再自动审核，审核放在生成前）。
+ * @description 执行 video-studio 队列中的脚本步骤：连同任务保存的创意要点（对话创建时确认，重写脚本时同样带上），由参考资料服务读取行业版位画像、爆款规律、知识库资料、已审批的审核经验与企业画像，并读取选用角色卡的最新设定后，连同镜头生成设置（生成方式、引导方式、单段时长上限、是否已有首帧图与已有参考图名称）交 Agent 写脚本（长片按章节展开，日志记录提示词总字数与各动态段字数），或按审核意见定向优化选定分镜；条件回写结果并记录本次写脚本采用的设置（scriptSettings）与审核经验（reviewLessons，生成前审核按同一批核对），再按角色名称自动绑定角色参考图（首帧起拍的第 1 段不绑定）、启动三视图，并发布脚本落定事件（脚本写好后不再自动审核，审核放在生成前）。在统一调用记录中关联输入引用与草稿落库版本。
  */
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
+import { z } from 'zod'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   ScorecardSchema,
   VIDEO_SEGMENT_MAX_SEC,
   VideoClipGuideMode,
@@ -17,6 +20,7 @@ import {
   type VideoRevisionRequest,
   type VideoScriptSettings,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { workspaceProfileId } from '@common/workspace/workspace-owner'
 import type { Env } from '@configs/env.config'
 import { BusinessException } from '@exceptions/business.exception'
@@ -48,6 +52,9 @@ import { STUDIO_STEP, type StudioJobResult, type StudioScriptJobData } from './v
 import { VideoScriptReferencesService } from './video-script-references.service'
 import { VideoStudioJobStateService } from './video-studio-job-state.service'
 
+// 由同一条 UPDATE 返回实际落库版本，避免重读时角色绑定或其他修改已经推进草稿。
+const WrittenRevisionSchema = z.tuple([z.object({ draft_revision: z.int().nonnegative() })])
+
 @Injectable()
 export class VideoScriptJobService {
   private readonly logger = new Logger(VideoScriptJobService.name)
@@ -67,6 +74,7 @@ export class VideoScriptJobService {
     private readonly history: VideoDraftHistoryService,
     private readonly referenceImages: ReferenceImageService,
     @Inject(VIDEO_GEN_PORT) private readonly videoGen: VideoGenPort,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {
     this.scriptTimeoutMs = config.get('VIDEO_SCRIPT_TIMEOUT_MS', { infer: true })
   }
@@ -84,7 +92,7 @@ export class VideoScriptJobService {
       generation.enterpriseProfileId = workspaceProfileId(generation.enterpriseProfileId)
       if (data.revision) return await this.runRevision(generation, data.revision, jobId)
       const image = await this.loadImage(generation)
-      const [{ persona, trend, knowledge }, enterpriseProfile, characters, clipPlan] =
+      const [{ persona, trend, knowledge, reviewLessons }, enterpriseProfile, characters, clipPlan] =
         await Promise.all([
           this.references.gather(generation, data.revisionNote),
           this.references.resolveEnterpriseProfile(generation),
@@ -93,6 +101,7 @@ export class VideoScriptJobService {
         ])
       const context = {
         inputText: generation.inputText,
+        creativeBrief: generation.creativeBrief ?? null,
         hasImage: Boolean(image),
         durationSec: generation.durationSec,
         aspectRatio: generation.aspectRatio,
@@ -118,6 +127,7 @@ export class VideoScriptJobService {
         knowledge,
         persona,
         trend,
+        reviewLessons,
         trade: generation.tradeOptions ?? null,
         enterpriseProfile,
         characters,
@@ -131,8 +141,12 @@ export class VideoScriptJobService {
         clipModel: generation.clipModel ?? null,
         hasFirstFrame: clipPlan.hasFirstFrame,
       }
+      const references = [...knowledge, persona, trend, ...reviewLessons].flatMap(hit =>
+        hit ? [{ entryId: hit.citation.entryId, version: hit.citation.version }] : [],
+      )
       const scriptInput = {
         idempotencyKey: jobId,
+        trace: { subjectId: generation.id, revision: generation.draftRevision, references },
         prompt: buildScriptPrompt(context),
         outputSchema: SCRIPT_JSON_SCHEMA,
         image,
@@ -154,7 +168,11 @@ export class VideoScriptJobService {
       if (generation.durationSec > VIDEO_SEGMENT_MAX_SEC) {
         draft.shots = await expandChapters(
           this.agent,
-          { ...scriptInput, prompt: buildScriptPrompt(context, true) },
+          {
+            ...scriptInput,
+            trace: { ...scriptInput.trace, parentKey: jobId },
+            prompt: buildScriptPrompt(context, true),
+          },
           draft,
           generation.durationSec,
           async () =>
@@ -182,11 +200,13 @@ export class VideoScriptJobService {
           citations: knowledge.map(hit => hit.citation),
           personaCitation: persona?.citation ?? null,
           trendCitation: trend?.citation ?? null,
+          reviewLessons,
           renderId: null,
           renderEngine: null,
           error: null,
           failedStage: null,
         },
+        { returning: ['draftRevision'] },
       )
       this.logger.log({
         msg: '脚本生成完成',
@@ -197,11 +217,17 @@ export class VideoScriptJobService {
         citations: knowledge.length,
         persona: persona?.entryId ?? null,
         trend: trend?.entryId ?? null,
+        reviewLessons: reviewLessons.length,
         presetId: generation.tradeOptions?.presetId ?? null,
         enterpriseProfile: Boolean(enterpriseProfile),
         applied: Boolean(update.affected),
       })
       if (update.affected) {
+        await this.recordOutput(jobId, update.raw, {
+          shots: draft.shots.length,
+          citations: references.length,
+          citedRefs: draft.creativeBasis?.refs.length ?? 0,
+        })
         await this.history.record(generation.id, VideoDraftSource.SCRIPT)
         await this.characters.bindQuietly(generation.id, data.attempt, characters)
         await this.productViews.startInitialQuietly(generation.id)
@@ -233,16 +259,20 @@ export class VideoScriptJobService {
     const image = await this.loadImage(generation)
     const patch: ReturnType<typeof applyTargetedRevision> = { shots: generation.shots }
     const selected = [...revision.shotNumbers].sort((a, b) => a - b)
+    const batches: Array<{ key: string; selectedShots: number }> = []
     for (let start = 0; start < selected.length; start += 8) {
       const batch = { ...revision, shotNumbers: selected.slice(start, start + 8) }
       const current = { ...generation, ...patch }
+      const key = selected.length <= 8 ? jobId : jobId + '-rev-' + start
       const result = await this.agent.draftVideoScript({
         ...buildTargetedRevision(current, batch),
-        idempotencyKey: selected.length <= 8 ? jobId : jobId + '-rev-' + start,
+        idempotencyKey: key,
+        trace: { subjectId: id, revision: generation.draftRevision },
         image,
         timeoutMs: this.scriptTimeoutMs,
       })
       Object.assign(patch, applyTargetedRevision(current, batch, result.draft, selected.length > 8))
+      batches.push({ key, selectedShots: batch.shotNumbers.length })
     }
     if (
       selected.length > 8 &&
@@ -263,6 +293,7 @@ export class VideoScriptJobService {
         error: null,
         failedStage: null,
       },
+      { returning: ['draftRevision'] },
     )
     this.logger.log({
       msg: '定向优化完成',
@@ -272,8 +303,32 @@ export class VideoScriptJobService {
       shotNumbers: revision.shotNumbers,
       applied: Boolean(update.affected),
     })
-    if (update.affected) await this.history.record(id, VideoDraftSource.REVISION)
+    if (update.affected) {
+      // 多批改稿统一落库，不能在中间批次成功时提前归因。
+      for (const { key, selectedShots } of batches) {
+        await this.recordOutput(key, update.raw, {
+          shots: patch.shots.length,
+          selectedShots,
+          batchCount: batches.length,
+        })
+      }
+      await this.history.record(id, VideoDraftSource.REVISION)
+    }
     return { generationId: id, skipped: !update.affected }
+  }
+
+  private async recordOutput(
+    key: string,
+    raw: unknown,
+    metrics: Record<string, number>,
+  ): Promise<void> {
+    const written = WrittenRevisionSchema.safeParse(raw)
+    if (!written.success) return
+    const revision = written.data[0].draft_revision
+    await this.trace?.feedback(
+      { operation: AgentOperation.DRAFT_VIDEO_SCRIPT, key },
+      { kind: AgentFeedbackKind.OUTPUT, eventKey: `draft-${revision}`, revision, metrics },
+    )
   }
 
   /** 重新生成脚本也按任务当前的镜头生成设置与素材写 */

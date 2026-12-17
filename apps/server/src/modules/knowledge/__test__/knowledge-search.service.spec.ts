@@ -1,6 +1,6 @@
 /**
  * @file 知识检索服务测试
- * @description 验证语义检索、画像与爆款规律始终按归属企业限定（没有企业时不查询）时的 SQL 与参数、结果附引用依据，版位画像与爆款规律总结按行业（同行业 > 通用，排除其他行业）、版位优先级、匹配程度（版位 + 市场 + 语言 > 版位 + 市场 > 仅版位，全球通用优先）与时间挑选。
+ * @description 验证语义检索、画像、爆款规律与审核经验始终按归属企业限定（没有企业时不查询）时的 SQL 与参数、结果附引用依据，审核经验规则优先取正文（审批时可能编辑过）并丢弃分组不合法的行，版位画像与爆款规律总结按行业（同行业 > 通用，排除其他行业）、版位优先级、匹配程度（版位 + 市场 + 语言 > 版位 + 市场 > 仅版位，全球通用优先）与时间挑选。
  */
 import { KnowledgeEntryKind } from '@knowframe/shared'
 import { runInWorkspace } from '@common/workspace/workspace-context'
@@ -11,6 +11,8 @@ import {
   type PersonaRow,
   rankPersonaCandidates,
   rankTrendCandidates,
+  type ReviewLessonRow,
+  toReviewLessonRef,
   type TrendRow,
 } from '../search/knowledge-search.service'
 
@@ -433,5 +435,57 @@ describe('KnowledgeSearchService.findPlacementPersona', () => {
     expect(await service.findPlacementPersona(query)).toBeNull()
     expect(await service.findPlacementPersona({ ...query, placements: [] })).toBeNull()
     expect(dataSource.query).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('KnowledgeSearchService.findReviewLessons', () => {
+  const lessonRow = (overrides: Partial<ReviewLessonRow>): ReviewLessonRow => ({
+    entryId: ENTRY_ID,
+    version: 2,
+    title: '审核经验 · 素材 · 占位须补素材',
+    content: '审核经验：占位须补素材\n分组：素材\n规则：缺少实拍图时写待补充占位\n依据：…',
+    sourceUrl: null,
+    group: 'materials',
+    rule: 'Agent 归纳的旧规则',
+    ...overrides,
+  })
+
+  it('只查询本企业 review-lesson 类型的当前版本，按条数限制，结果附引用', async () => {
+    const dataSource = { query: jest.fn().mockResolvedValue([lessonRow({})]) }
+    const service = new KnowledgeSearchService(dataSource as never, new MockLlmAdapter())
+    const lessons = await service.findReviewLessons({ profileId: PROFILE_ID, limit: 8 })
+    const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]]
+    expect(sql).toContain('e.profile_id = $2::uuid')
+    expect(sql).toContain('ORDER BY v.created_at DESC')
+    expect(params).toEqual([KnowledgeEntryKind.REVIEW_LESSON, PROFILE_ID, 8])
+    expect(lessons).toEqual([
+      {
+        citation: {
+          entryId: ENTRY_ID,
+          version: 2,
+          title: '审核经验 · 素材 · 占位须补素材',
+          sourceUrl: null,
+        },
+        group: 'materials',
+        rule: '缺少实拍图时写待补充占位',
+      },
+    ])
+  })
+
+  it('没有企业或条数为 0 时不查询', async () => {
+    const dataSource = { query: jest.fn() }
+    const service = new KnowledgeSearchService(dataSource as never, new MockLlmAdapter())
+    expect(await service.findReviewLessons({ limit: 8 })).toEqual([])
+    expect(await service.findReviewLessons({ profileId: PROFILE_ID, limit: 0 })).toEqual([])
+    expect(dataSource.query).not.toHaveBeenCalled()
+  })
+
+  it('正文没有规则行时用元数据规则，分组不合法或规则为空时丢弃', () => {
+    expect(toReviewLessonRef(lessonRow({ content: '人工改写的正文' }))?.rule).toBe(
+      'Agent 归纳的旧规则',
+    )
+    expect(toReviewLessonRef(lessonRow({ group: 'audio' }))).toBeNull()
+    expect(toReviewLessonRef(lessonRow({ group: null }))).toBeNull()
+    expect(toReviewLessonRef(lessonRow({ content: '无规则', rule: null }))).toBeNull()
   })
 })

@@ -14,6 +14,7 @@ import {
   RATING_SUMMARY_DEFAULT_LIMIT,
   RATING_SUMMARY_MAX_LIMIT,
   VIDEO_DEFAULT_ASPECT_RATIO,
+  VIDEO_DEFAULT_CLIP_AUDIO,
   VIDEO_DEFAULT_DURATION_SEC,
   VIDEO_DURATION_MAX_SEC,
   VIDEO_DURATION_MIN_SEC,
@@ -74,9 +75,14 @@ import {
   VideoTradePresetId,
 } from '../enums/video-trade.enum'
 import { VIDEO_MAX_CORE_MESSAGE, VIDEO_MAX_TARGET_BUYER } from '../constants/video-trade.constants'
+import { VIDEO_MAX_CREATIVE_BRIEF } from '../constants/video-brief.constants'
 import { VideoContentTemplate } from '../enums/video-content-template.enum'
 import { BotReviewSchema } from './bot-review.schema'
-import { VideoReviewSuggestionStatesSchema } from './video-review-lesson.schema'
+import {
+  VideoReviewLessonRefsSchema,
+  VideoReviewSuggestionKeysSchema,
+  VideoReviewSuggestionStatesSchema,
+} from './video-review-lesson.schema'
 import { VideoCharacterIdsSchema, VideoGenerationCharacterSchema } from './character.schema'
 import { PaginationQuerySchema } from './common.schema'
 import { hashtagList } from './intel-social.schema'
@@ -192,6 +198,8 @@ export const VideoGenerationSchema = z.object({
   failedStage: z.enum(VideoGenerationStage).nullable(),
   error: z.string().nullable(),
   inputText: z.string().nullable(),
+  /** 对话创建时确认的创意要点；表单创建或旧任务为 null */
+  creativeBrief: z.string().nullable().optional(),
   /** 产品原图地址：用于写脚本、生成三视图与素材拓展，不作为视频首帧（首帧单独上传）；没有图片时为 null */
   imageUrl: z.string().nullable(),
   durationSec: z.number().int(),
@@ -237,6 +245,8 @@ export const VideoGenerationSchema = z.object({
   scriptReview: BotReviewSchema,
   /** 当前一轮生成前审核建议的处理状态；与评分表审核时间不一致或从未标记时为 null */
   scriptReviewSuggestions: VideoReviewSuggestionStatesSchema.nullable(),
+  /** 最近一次写脚本时采用的已审批审核经验 [L1]…，生成前审核按同一批经验核对；没有时为空数组 */
+  reviewLessons: VideoReviewLessonRefsSchema,
   /** 最近一次提交脚本校验或生成前审核的时间，页面据此计算审核已用时间；未提交时为 null，旧版本服务端不返回 */
   scriptReviewStartedAt: z.iso.datetime().nullable().optional(),
   /** 标明当前素材、分镜和提示词是否与已完成的生成前审核一致。 */
@@ -321,7 +331,7 @@ export const CreateVideoGenerationRequestSchema = z
     /** 当前工作空间中的行业采集配置 id */
     topicId: z.preprocess(emptyToUndefined, z.uuid().optional()),
     /** 默认是否生成画面原生声音；生成视频时还可以切换 */
-    clipAudio: z.preprocess(parseMultipartBoolean, z.boolean().default(false)),
+    clipAudio: z.preprocess(parseMultipartBoolean, z.boolean().default(VIDEO_DEFAULT_CLIP_AUDIO)),
     /** 默认是否在成片中烧录字幕；生成视频时还可以切换 */
     captionsEnabled: z.preprocess(parseMultipartBoolean, z.boolean().default(true)),
     /** 企业画像 id，省略时沿用当前工作空间 */
@@ -350,6 +360,11 @@ export const CreateVideoGenerationRequestSchema = z
     clipSplitMode: z.preprocess(emptyToUndefined, z.enum(VideoClipSplitMode).optional()),
     clipGuideMode: z.preprocess(emptyToUndefined, z.enum(VideoClipGuideMode).optional()),
     clipModel: z.preprocess(emptyToUndefined, z.enum(VideoClipModel).optional()),
+    /** 对话创建时确认的创意方向与补充要求，写进脚本提示词，重写脚本时保留 */
+    creativeBrief: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_CREATIVE_BRIEF).optional(),
+    ),
   })
   .superRefine((value, ctx) => {
     if (value.contentTemplate === VideoContentTemplate.FREE && value.presetId) {
@@ -383,6 +398,8 @@ export const VideoRevisionRequestSchema = z.strictObject({
     .min(1)
     .max(VIDEO_MAX_SHOTS)
     .refine(items => new Set(items).size === items.length, '镜头编号不能重复'),
+  /** 本次优化依据的审核建议，提交成功时与优化一起标为已处理；必须属于 reviewedAt 对应的这一轮审核 */
+  suggestionKeys: VideoReviewSuggestionKeysSchema.optional(),
 })
 export type VideoRevisionRequest = z.infer<typeof VideoRevisionRequestSchema>
 

@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务服务测试
- * @description 验证创作模板与三视图门槛、新旧任务的分组方式、审核与编辑状态、素材提交和并发保护。只有当前版本已审核才可投递镜头（换模型需重新审核、换画质不需要，审核结论不是通过时需用户确认，素材拓展进行中不能送审，失效时给出具体原因），首帧起拍创建时必须上传首帧图，生成前预检列出首帧冲突，定向优化和独立剪辑不生成视频。
+ * @description 验证创作模板与三视图门槛、新旧任务的分组方式、审核与编辑状态、素材提交和并发保护。只有当前版本已审核才可投递镜头（换模型需重新审核、换画质不需要，审核结论不是通过时需用户确认，素材拓展进行中不能送审，失效时给出具体原因），首帧起拍创建时必须上传首帧图，生成前预检列出首帧冲突，定向优化和独立剪辑不生成视频（带建议键时同一次提交把建议标为已处理）；创建时保存对话确认的创意要点。
  */
 import { Logger } from '@nestjs/common'
 import {
@@ -28,6 +28,7 @@ import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { ScriptReviewJobData } from '../review/video-review.jobs'
 import { MockClipComposer } from './clip-composer.fake'
 import { VideoStudioActivityService } from '../studio/video-studio-activity.service'
+import { suggestionKeysOf } from '../studio/video-review-suggestion.service'
 import { VideoGenerationCreateService } from '../studio/video-generation-create.service'
 import { VideoGenerationQueryService } from '../studio/video-generation-query.service'
 import { VideoGenerationService } from '../studio/video-generation.service'
@@ -323,6 +324,14 @@ describe('VideoGenerationService', () => {
     })
     expect(await service.create(input)).toMatchObject({ contentStyle: null, visualStyle: null })
   })
+
+  it('创建时保存对话确认的创意要点并在详情中返回，未提供时为 null', async () => {
+    const briefed = await service.create({ ...input, creativeBrief: '创意方向：痛点开场' })
+    expect(briefed.creativeBrief).toBe('创意方向：痛点开场')
+    expect(repository.rows.get(briefed.id)?.creativeBrief).toBe('创意方向：痛点开场')
+    expect((await service.create(input)).creativeBrief).toBeNull()
+  })
+
   it('选了外贸预设时按预设默认值补全并保存外贸选项，用户填写的选项保留', async () => {
     const preset = findVideoTradePreset(VideoTradePresetId.PRODUCT_OVERVIEW)
     const generation = await service.create({
@@ -591,6 +600,29 @@ describe('VideoGenerationService', () => {
     expect(clipQueue.jobs).toHaveLength(0)
   })
 
+  it('定向优化带建议键时与提交写在同一次更新中标为已处理，键不存在时不投递', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const review = row.scriptReviewScorecard!
+    const keys = [...suggestionKeysOf(review)]
+    const input = {
+      target: 'script' as const,
+      attempt: row.attempt,
+      reviewedAt: review.reviewedAt,
+      revisionNote: '缩短结尾',
+      shotNumbers: [1],
+    }
+    await expect(
+      service.revise(row.id, { ...input, suggestionKeys: ['issue-99'] }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.INVALID_STATE })
+    expect(queue.jobs).toHaveLength(0)
+    await service.revise(row.id, { ...input, suggestionKeys: keys.slice(0, 1) })
+    expect(row.scriptReviewSuggestions).toEqual({
+      reviewedAt: review.reviewedAt,
+      statuses: { [keys[0]!]: 'done' },
+    })
+    expect(queue.jobs).toHaveLength(1)
+  })
   it('可沿用上次审核意见继续优化其他项，只有复审后才恢复生成资格', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)

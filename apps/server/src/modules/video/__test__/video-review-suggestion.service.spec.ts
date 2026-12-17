@@ -1,6 +1,6 @@
 /**
  * @file 生成前审核建议处理状态测试
- * @description 验证建议标记只接受与当前评分表同一轮、且指向实际存在的问题（没有问题时为维度与总结）的键，整体替换后保存；审核未完成、轮次不一致或期间重新提交时返回 409；任务详情只返回与当前评分表同一轮的标记。
+ * @description 验证建议标记只接受与当前评分表同一轮、且指向实际存在的问题（没有问题时为维度与总结）的键，整体替换后保存；审核未完成、轮次不一致或期间重新提交时返回 409；任务详情只返回与当前评分表同一轮的标记；定向优化合并已处理标记时保留本轮其他标记、丢弃上一轮。
  */
 import {
   BotReviewStatus,
@@ -13,6 +13,7 @@ import {
 import { InMemoryRepository } from '@utils/__test__/in-memory.fakes'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
 import {
+  markSuggestionsDone,
   suggestionKeysOf,
   VideoReviewSuggestionService,
 } from '../studio/video-review-suggestion.service'
@@ -142,5 +143,34 @@ describe('VideoReviewSuggestionService', () => {
       ).scriptReviewSuggestions
     expect(view(REVIEWED_AT)?.statuses).toEqual({ 'issue-0': VideoReviewSuggestionStatus.DONE })
     expect(view('2026-04-01T00:00:00.000Z')).toBeNull()
+  })
+  it('定向优化合并已处理标记：保留本轮其他标记，丢弃上一轮，未知键返回 409', () => {
+    const card = scorecard()
+    expect(
+      markSuggestionsDone(
+        card,
+        { reviewedAt: REVIEWED_AT, statuses: { 'issue-1': VideoReviewSuggestionStatus.IGNORED } },
+        ['issue-0'],
+      ),
+    ).toEqual({
+      reviewedAt: REVIEWED_AT,
+      statuses: {
+        'issue-0': VideoReviewSuggestionStatus.DONE,
+        'issue-1': VideoReviewSuggestionStatus.IGNORED,
+      },
+    })
+    expect(
+      markSuggestionsDone(
+        card,
+        {
+          reviewedAt: '2026-04-01T00:00:00.000Z',
+          statuses: { 'issue-1': VideoReviewSuggestionStatus.IGNORED },
+        },
+        ['issue-0'],
+      ),
+    ).toEqual({ reviewedAt: REVIEWED_AT, statuses: { 'issue-0': VideoReviewSuggestionStatus.DONE } })
+    expect(() => markSuggestionsDone(card, null, ['issue-9'])).toThrow(
+      expect.objectContaining({ errorCode: 'INVALID_STATE' }),
+    )
   })
 })

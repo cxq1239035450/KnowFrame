@@ -1,6 +1,6 @@
 /**
  * @file 知识检索服务
- * @description 按企业限定语义检索、画像与爆款规律的可见范围，返回附版本依据的当前知识。SQL 始终带企业条件，没有当前工作空间也未指定企业时直接返回空结果，不存在跨企业共享的知识；行业未指定的通用画像只在所属企业内参与匹配。
+ * @description 按企业限定语义检索、画像与爆款规律的可见范围，读取最近入库的审核经验，返回附版本依据的当前知识。SQL 始终带企业条件，没有当前工作空间也未指定企业时直接返回空结果，不存在跨企业共享的知识；行业未指定的通用画像只在所属企业内参与匹配。
  */
 import { Inject, Injectable } from '@nestjs/common'
 import { DataSource } from 'typeorm'
@@ -12,6 +12,9 @@ import {
   OutputLanguage,
   PublishMarket,
   SocialPlacement,
+  VIDEO_REVIEW_LESSON_RULE_MAX,
+  VideoReviewLessonGroup,
+  type VideoReviewLessonRef,
 } from '@knowframe/shared'
 import { workspaceProfileId } from '@common/workspace/workspace-owner'
 import { LLM_PORT, type LlmPort } from '@integrations/llm/llm.port'
@@ -84,6 +87,44 @@ const TREND_SQL = `
     AND e.profile_id = $5::uuid
   ORDER BY v.created_at DESC
   LIMIT $4`
+
+const REVIEW_LESSON_SQL = `
+  SELECT v.entry_id AS "entryId", v.version, e.title, v.content, v.source_url AS "sourceUrl",
+         v.metadata ->> 'group' AS "group", v.metadata ->> 'rule' AS rule
+  FROM knowledge_entries e
+  JOIN knowledge_versions v ON v.entry_id = e.id AND v.version = e.current_version
+  WHERE e.kind = $1 AND e.profile_id = $2::uuid
+  ORDER BY v.created_at DESC
+  LIMIT $3`
+
+/** 审核经验当前版本的一行原始数据，分组与规则来自版本元数据 */
+export interface ReviewLessonRow {
+  entryId: string
+  version: number
+  title: string
+  content: string
+  sourceUrl: string | null
+  group: string | null
+  rule: string | null
+}
+
+const LESSON_GROUPS = new Set<string>(Object.values(VideoReviewLessonGroup))
+const RULE_LINE = /^规则：(.+)$/m
+
+/**
+ * 把审核经验行转换为写脚本可用的经验（纯函数）：审批时可能编辑过正文，规则优先取正文中的“规则：”行，
+ * 没有时用元数据中 Agent 归纳的规则；分组不合法或规则为空的行返回 null。
+ */
+export function toReviewLessonRef(row: ReviewLessonRow): VideoReviewLessonRef | null {
+  if (!row.group || !LESSON_GROUPS.has(row.group)) return null
+  const rule = (RULE_LINE.exec(row.content)?.[1] ?? row.rule ?? '').trim()
+  if (!rule) return null
+  return {
+    citation: toCitation(row),
+    group: row.group as VideoReviewLessonGroup,
+    rule: Array.from(rule).slice(0, VIDEO_REVIEW_LESSON_RULE_MAX).join(''),
+  }
+}
 
 /** 画像与投放目标的匹配程度：版位 + 市场 + 语言 / 版位 + 市场 / 仅版位 */
 export type PersonaMatchLevel = 'exact' | 'market' | 'placement'
@@ -382,6 +423,21 @@ export class KnowledgeSearchService {
       topicName: row.topicName,
       citation: toCitation(row),
     }
+  }
+
+  /** 本企业已审批的审核经验（当前版本），最近入库的在前；没有企业时返回空数组 */
+  async findReviewLessons(input: {
+    profileId?: string | null
+    limit: number
+  }): Promise<VideoReviewLessonRef[]> {
+    const profileId = workspaceProfileId(input.profileId)
+    if (!profileId || input.limit <= 0) return []
+    const rows: ReviewLessonRow[] = await this.dataSource.query(REVIEW_LESSON_SQL, [
+      KnowledgeEntryKind.REVIEW_LESSON,
+      profileId,
+      input.limit,
+    ])
+    return rows.flatMap(row => toReviewLessonRef(row) ?? [])
   }
 }
 

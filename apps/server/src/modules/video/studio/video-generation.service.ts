@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务服务
- * @description 视频工作室生成任务的对外入口，供控制器、镜头恢复与首页对话调用：创建、查询、生成前预检与生产提交分别委托创建、查询与生产服务；重新生成脚本、定向优化与发布文案修改在此直接处理。推进步骤统一经流水线服务。
+ * @description 视频工作室生成任务的对外入口，供控制器、镜头恢复与首页对话调用：创建、查询、生成前预检与生产提交分别委托创建、查询与生产服务；重新生成脚本、定向优化（请求附带的审核建议与状态推进一起标为已处理）与发布文案修改在此直接处理。推进步骤统一经流水线服务。
  */
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -27,6 +27,7 @@ import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import type { StoredMedia } from './media.util'
 import { requireRevisionReview } from './production-review'
 import { normalizePublishCopyEdits } from './script-normalize'
+import { markSuggestionsDone } from './video-review-suggestion.service'
 import { type UploadedImage, VideoGenerationCreateService } from './video-generation-create.service'
 import { VideoGenerationQueryService } from './video-generation-query.service'
 import { VideoProductionService } from './video-production.service'
@@ -84,8 +85,17 @@ export class VideoGenerationService {
     await this.activity.assertIdle(generation)
     if (generation.attempt !== input.attempt)
       throw BusinessException.invalidState('脚本已更新，请刷新后再优化')
-    requireRevisionReview(generation, input)
-    await this.pipeline.submit(generation, STUDIO_STEP.SCRIPT, {}, { revision: input })
+    const review = requireRevisionReview(generation, input)
+    const patch = input.suggestionKeys
+      ? {
+          scriptReviewSuggestions: markSuggestionsDone(
+            review,
+            generation.scriptReviewSuggestions,
+            input.suggestionKeys,
+          ),
+        }
+      : {}
+    await this.pipeline.submit(generation, STUDIO_STEP.SCRIPT, patch, { revision: input })
     return this.query.get(id)
   }
 

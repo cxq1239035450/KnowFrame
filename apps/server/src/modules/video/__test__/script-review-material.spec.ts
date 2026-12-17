@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本校验材料测试
- * @description 验证审核材料中的制作要求、素材、创作与引用依据、外贸预设和发布文案。核对实际分组的段内时间、衔接与模型图号。
+ * @description 验证审核材料中的制作要求、素材、创作与引用依据、外贸预设和发布文案，以及写脚本时采用的审核经验。核对实际分组的段内时间、衔接与模型图号。
  */
 import {
   type EnterpriseProfileContent,
@@ -197,6 +197,26 @@ describe('buildScriptReviewMaterial', () => {
     expect(guidance).toContain('总分与结论由系统按维度分和问题严重度计算')
   })
 
+  it('写脚本时采用了审核经验时，审核要求逐条列出并要求注明重犯的经验编号；没有时不出现', () => {
+    const guidance = buildScriptReviewGuidance({
+      reviewLessons: [
+        {
+          citation: {
+            entryId: '22222222-2222-4222-8222-222222222222',
+            version: 1,
+            title: '审核经验 · 素材',
+            sourceUrl: null,
+          },
+          group: 'materials',
+          rule: '工厂实景必须用实拍图',
+        },
+      ],
+    })
+    expect(guidance).toContain('  [L1] 素材：工厂实景必须用实拍图')
+    expect(guidance).toContain('重犯 L1：')
+    expect(buildScriptReviewGuidance(input)).not.toContain('过往审核经验')
+    expect(buildScriptReviewGuidance({ reviewLessons: [] })).not.toContain('过往审核经验')
+  })
   it('制作要求中包含内容风格与画面风格，未指定时标注未指定', () => {
     expect(buildScriptReviewMaterial(input)).toContain('- 内容风格：未指定；画面风格：未指定')
     expect(
