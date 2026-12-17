@@ -54,6 +54,7 @@ const BASE: VideoGeneration = {
     running: false,
     updatedAt: null,
   },
+  scriptReviewSuggestions: null,
   renderId: null,
   videoUrl: null,
   productViewsConfirmed: false,

@@ -1,6 +1,6 @@
 /**
  * @file mock 适配器测试
- * @description 验证 mock 适配器的确定性与关键约束（向量维度与单位长度、采集结果含重复内容、脚本草稿确定性、画面代码写出目标文件、爆款内容、分版位用户画像与爆款规律总结按 JSON Schema 中的 enum 生成合法输出、企业画像输出合法且确定、脚本镜头不带视角与三视图设定图生成确定的 PNG、素材需求建议跳过需实拍与待补充事实的镜头、素材图按画幅生成确定的 PNG，模拟发布的幂等、失败比例与随时间增长的视频数据等）。
+ * @description 验证 mock 适配器的确定性与关键约束（向量维度与单位长度、采集结果含重复内容、脚本草稿确定性、画面代码写出目标文件、爆款内容、分版位用户画像与爆款规律总结按 JSON Schema 中的 enum 生成合法输出、企业画像输出合法且确定、审核经验按问题分组归纳且确定、脚本镜头不带视角与三视图设定图生成确定的 PNG、素材需求建议跳过需实拍与待补充事实的镜头、素材图按画幅生成确定的 PNG，模拟发布的幂等、失败比例与随时间增长的视频数据等）。
  */
 import { readFile, mkdtemp, rm } from 'fs/promises'
 import { tmpdir } from 'os'
@@ -200,6 +200,25 @@ describe('MockAgentAdapter', () => {
     const parsed = EnterpriseProfileContentSchema.parse(result.output)
     expect(parsed.name).toContain('dqsvalve.com')
     expect(parsed.evidence.map(e => e.url)).toEqual(['https://dqsvalve.com/'])
+  })
+
+  it('summarizeReviewLessons 按问题分组归纳，出现两次以上的分组才成为经验且结果确定', async () => {
+    const agent = new MockAgentAdapter()
+    const input = {
+      idempotencyKey: 'k',
+      prompt: [
+        '- [I1] 分组=materials 严重度=high 类型：缺实拍',
+        '- [I2] 分组=script 严重度=medium 类型：钩子弱',
+        '- [I3] 分组=materials 严重度=medium 类型：缺参考图',
+      ].join('\n'),
+      outputSchema: {},
+      timeoutMs: 1_000,
+    }
+    const result = await agent.summarizeReviewLessons(input)
+    expect(result).toEqual(await agent.summarizeReviewLessons(input))
+    expect(result.output.lessons).toEqual([
+      expect.objectContaining({ group: 'materials', issueRefs: ['I1', 'I3'] }),
+    ])
   })
 
   it('脚本草稿的镜头不再指定视角', async () => {

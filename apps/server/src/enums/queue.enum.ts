@@ -58,6 +58,8 @@ export const JobName = {
   MATERIAL_IMAGE_REFINE: 'material-image-refine',
   /** bot 校验视频脚本 */
   STUDIO_SCRIPT_REVIEW: 'studio-script-review',
+  /** Agent 把近期生成前审核问题归纳为写稿经验并提交入库审批 */
+  REVIEW_LESSONS_SUMMARIZE: 'review-lessons-summarize',
   ANALYSIS_RUN: 'analysis-run',
   /** bot 校验视频分析并提交入库审批 */
   ANALYSIS_REVIEW: 'analysis-review',

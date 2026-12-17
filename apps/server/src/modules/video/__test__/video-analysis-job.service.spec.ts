@@ -225,7 +225,7 @@ describe('视频分析执行与校验', () => {
         ),
       )
     analysisProcessor = processorWith(downloader)
-    reviewProcessor = new VideoReviewProcessor({} as never, reviewService)
+    reviewProcessor = new VideoReviewProcessor({} as never, reviewService, {} as never)
   })
 
   afterEach(() => jest.restoreAllMocks())

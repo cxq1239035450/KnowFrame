@@ -78,7 +78,7 @@ describe('ReviewClipsColumn', () => {
   })
   it('只对当前有效的审核显示分组处理入口', () => {
     const pending: ScriptSuggestion[] = [
-      { group: 'camera', label: '调整上摇', detail: '减慢上摇', shotNumbers: [2] },
+      { key: 'issue-0', group: 'camera', label: '调整上摇', detail: '减慢上摇', shotNumbers: [2] },
     ]
     const reviewed = {
       ...draft,

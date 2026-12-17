@@ -1,6 +1,6 @@
 /**
  * @file 视频创作接口与 Query hooks
- * @description 封装工作室的生成任务、生成前审核与预检、定向优化、剪辑合成与成片管理请求，任务执行中自动轮询并刷新相关缓存。
+ * @description 封装工作室的生成任务、生成前审核与预检、审核建议处理标记（乐观更新，失败回滚）、定向优化、剪辑合成与成片管理请求，任务执行中自动轮询并刷新相关缓存。
  */
 import {
   type IntelTopic,
@@ -16,6 +16,7 @@ import {
   type ComposeVideoRequest,
   type RenderVideoRequest,
   type UpdateVideoPublishCopyRequest,
+  type UpdateVideoReviewSuggestions,
   type UploadVideoRenderResult,
   UploadVideoRenderResultSchema,
   type VideoClip,
@@ -27,6 +28,8 @@ import {
   VideoClipPlanSchema,
   type VideoRender,
   VideoRenderSchema,
+  type VideoReviewSuggestionStates,
+  VideoReviewSuggestionStatesSchema,
   type VideoStudioMeta,
   VideoStudioMetaSchema,
 } from '@knowframe/shared'
@@ -272,6 +275,41 @@ export function useUpdatePublishCopy(): UseMutationResult<
       }),
     onSuccess: generation => {
       queryClient.setQueryData(videoStudioKeys.generation(generation.id), generation)
+    },
+  })
+}
+
+interface ReviewSuggestionsContext {
+  previous: VideoGeneration | undefined
+}
+
+/** 先写入详情缓存让各处立即显示新状态，保存失败时恢复并重新读取 */
+export function useUpdateReviewSuggestions(): UseMutationResult<
+  VideoReviewSuggestionStates,
+  Error,
+  { id: string; body: UpdateVideoReviewSuggestions },
+  ReviewSuggestionsContext
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateVideoReviewSuggestions }) =>
+      request(`/video-generations/${id}/review-suggestions`, {
+        method: 'PUT',
+        body,
+        schema: VideoReviewSuggestionStatesSchema,
+      }),
+    onMutate: async ({ id, body }) => {
+      const key = videoStudioKeys.generation(id)
+      await queryClient.cancelQueries({ queryKey: key })
+      const previous = queryClient.getQueryData<VideoGeneration>(key)
+      if (previous) queryClient.setQueryData(key, { ...previous, scriptReviewSuggestions: body })
+      return { previous }
+    },
+    onError: (_, { id }, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(videoStudioKeys.generation(id), context.previous)
+      }
+      void queryClient.invalidateQueries({ queryKey: videoStudioKeys.generation(id) })
     },
   })
 }

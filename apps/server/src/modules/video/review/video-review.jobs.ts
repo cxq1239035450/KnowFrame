@@ -1,6 +1,6 @@
 /**
  * @file 视频 bot 校验队列任务
- * @description 定义 video-review 队列中脚本校验与视频分析校验任务的数据结构、确定性 jobId 与重试策略，以及把实体上保存的校验字段映射为共享包中的 BotReview。校验交给外部 bot 执行，与本机的脚本、渲染、抽帧任务分开排队。
+ * @description 定义 video-review 队列中脚本校验、视频分析校验与审核经验整理任务的数据结构、确定性 jobId 与重试策略，以及把实体上保存的校验字段映射为共享包中的 BotReview。校验交给外部 bot 执行，与本机的脚本、渲染、抽帧任务分开排队。
  */
 import type { JobsOptions } from 'bullmq'
 import { type BotReview, BotReviewStatus, type Scorecard } from '@knowframe/shared'
@@ -20,7 +20,11 @@ export interface AnalysisReviewJobData extends WorkspaceJobData {
   reviewAttempt: number
 }
 
-export type VideoReviewJobData = ScriptReviewJobData | AnalysisReviewJobData
+export interface ReviewLessonJobData extends WorkspaceJobData {
+  runId: string
+}
+
+export type VideoReviewJobData = ScriptReviewJobData | AnalysisReviewJobData | ReviewLessonJobData
 
 export interface VideoReviewJobResult {
   id: string
@@ -41,6 +45,11 @@ export const REVIEW_JOB_OPTIONS: JobsOptions = { ...DEFAULT_JOB_OPTIONS, attempt
 
 export function scriptReviewJobId(generationId: string, reviewAttempt: number): string {
   return `${generationId}-script-review-${reviewAttempt}`
+}
+
+/** 每次整理记录只投递一次；Agent 以同一 jobId 为幂等键，重试复用同一次归纳 */
+export function reviewLessonJobId(runId: string): string {
+  return `${runId}-review-lessons`
 }
 
 export function analysisReviewJobId(analysisId: string, reviewAttempt: number): string {

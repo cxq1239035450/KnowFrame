@@ -12,6 +12,7 @@ export const KIND_COLOR: Record<KnowledgeEntryKind, string> = {
   trend: '#da527d',
   enterprise: '#4861ad',
   work: '#cf8118',
+  'review-lesson': '#d4582a',
 }
 export const RELATIONS = {
   kind: '类型与分类',

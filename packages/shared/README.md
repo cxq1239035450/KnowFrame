@@ -6,7 +6,7 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| `src/schemas` | 按业务划分的 Zod schema：`common`（分页、统一响应）、`intel` / `intel-social`（热点资讯、爆款内容、画像、爆款规律）、`knowledge` / `knowledge-candidate`（知识条目与入库审批）、`video-analysis`、`video-studio`、`video-publication`、`video`（作品交付物，供作品归档）、`bot-review`（bot 评分表） |
+| `src/schemas` | 按业务划分的 Zod schema：`common`（分页、统一响应）、`intel` / `intel-social`（热点资讯、爆款内容、画像、爆款规律）、`knowledge` / `knowledge-candidate`（知识条目与入库审批）、`video-analysis`、`video-studio`、`video-publication`、`video-review-lesson`（生成前审核建议处理标记与审核经验整理）、`video`（作品交付物，供作品归档）、`bot-review`（bot 评分表） |
 | `src/enums` | 情报、知识库、视频分析 / 生成 / 发布、bot 评分维度、错误码等枚举（`as const` 对象 + 同名类型） |
 | `src/constants` | 前后端共用的常量与纯函数（如关键词上限、版位识别、发布平台与市场配置） |
 | `src/index.ts` | 统一导出 |
@@ -29,6 +29,7 @@
 - `findVideoResourceMentions` 从左到右按原文匹配名称。同一起点优先匹配较长名称，结果互不重叠，`from` 和 `to` 是 UTF-16 偏移量，范围为左闭右开。前端高亮与服务端生成配图说明共用这一规则。手动编辑和定向优化运镜后，`syncShotResources` 会按新正文分配资源，未引用的名称保留一份供下次插入。
 - `VideoClipSplitMode` 支持 `smart`、`per_shot` 和 `single`。智能分组共用 `videoClipSegments(shots, mode)`，结合时长、正文、已引用的场景与人物道具图片划分连续片段。`VideoShot.startNewGroup` 为可选布尔值，智能分组时为真表示从该镜头另起一段。
 - `VideoClipPlanSchema` 是只读镜头预估。每项给出镜头下标、素材秒数、已有素材 ID 与 `create / reuse / resume / redo / failed / unknown` 之一。整段使用 -1，逐镜从 0 开始。合并多镜时，预估条目及 `VideoClip` 的 `shotIndex` 和可选 `shotEndIndex` 分别为首末镜下标，包含末镜。计划范围不能重叠。
+- 生成前审核评分表带 `rubricVersion`（`SCRIPT_REVIEW_RUBRIC_VERSION`，修改评分标准时提高），旧审核可省略。`VideoReviewSuggestionStatesSchema`（`{ reviewedAt, statuses }`）记录一轮审核中各建议的处理标记，键为 `issue-<评分表原始序号>`、`dim-<维度>` 或 `summary`，只存 `done` / `ignored`；任务详情的 `scriptReviewSuggestions` 在审核更新后为 `null`。审核经验整理的记录、概况与阈值常量（`VIDEO_REVIEW_LESSON_*`）见 `video-review-lesson.schema.ts` 与 `video-review-lesson.constants.ts`；知识条目类型新增 `review-lesson`，入库候选来源新增 `video-review`。
 - `RenderVideoRequestSchema` 的 `regenerateClipIds` 指定手工重做的已有素材，`approvedNewShotIndices` 限制本次允许新提交的片段，合并多镜时只传该段首镜下标。空数组只复用或恢复，省略则兼容旧版。生成前审核不接受这两个字段。
 
 ## 企业工作空间

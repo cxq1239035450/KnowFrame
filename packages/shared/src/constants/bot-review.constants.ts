@@ -1,6 +1,6 @@
 /**
  * @file bot 校验常量
- * @description 各校验对象的评分维度（key、名称与评分说明）、名称与结论展示文字；后端用于组织 bot 提示词并校验返回的维度，前端用于展示评分表。
+ * @description 各校验对象的评分维度（key、名称与评分说明）、名称与结论展示文字，以及视频脚本生成前审核的评分规则版本；后端用于组织 bot 提示词并校验返回的维度，前端用于展示评分表。
  */
 import { ScorecardSubject, ScorecardVerdict } from '../enums/bot-review.enum'
 
@@ -92,4 +92,10 @@ export const SCORECARD_VERDICT_LABELS: Record<ScorecardVerdict, string> = {
 }
 
 export const SCORECARD_MAX_SCORE = 100
+
+/**
+ * 视频脚本生成前审核的评分规则版本，写入评分表的 rubricVersion。
+ * 维度说明、总分计算或严重度口径变化时加 1；审核经验只整理当前版本的问题，旧版本的问题口径不同。
+ */
+export const SCRIPT_REVIEW_RUBRIC_VERSION = 2
 export const SCORECARD_DIMENSION_MAX_SCORE = 10

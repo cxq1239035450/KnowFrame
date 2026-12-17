@@ -1,6 +1,6 @@
 /**
  * @file 视频审核建议整理
- * @description 按素材、剧本、运镜分组审核意见。把分镜编号解析为可调整的优化范围，保留旧审核中的资料编号与原始建议。
+ * @description 按素材、剧本、运镜分组审核意见，每条带上与服务端一致的处理标记键（按评分表中的原始序号，不受排序影响）。把分镜编号解析为可调整的优化范围，保留旧审核中的资料编号与原始建议。
  */
 import {
   type Scorecard,
@@ -12,6 +12,8 @@ import { sortIssues } from '@/components/scorecard'
 import { formatSec } from './shots'
 
 export interface ScriptSuggestion {
+  /** 处理标记的键：issue-<问题在评分表中的序号>，没有问题列表时为 dim-<维度 key> 或 summary */
+  key: string
   label: string
   detail: string
   group: VideoRevisionTarget | 'materials'
@@ -54,7 +56,8 @@ function makeSuggestion(
   detail: string,
   ref: string,
   shots: readonly VideoShot[],
-  key = type,
+  key: string,
+  groupBy = type,
 ): ScriptSuggestion {
   const shotNumbers = referencedShots(ref, shots.length)
   const [number] = shotNumbers
@@ -64,9 +67,10 @@ function makeSuggestion(
       ? `第 ${number} 镜（${formatSec(shot.startSec)}–${formatSec(shot.endSec)}）`
       : ref
   return {
+    key,
     label: [type, location].filter(Boolean).join(' · '),
     detail: detail.trim(),
-    group: suggestionGroup(key),
+    group: suggestionGroup(groupBy),
     shotNumbers,
   }
 }
@@ -77,14 +81,24 @@ export function scriptSuggestions(
 ): ScriptSuggestion[] {
   if (review.issues.length) {
     return sortIssues(review.issues).map(issue =>
-      makeSuggestion(issue.type, issue.description, issue.ref?.trim() ?? '', shots),
+      makeSuggestion(
+        issue.type,
+        issue.description,
+        issue.ref?.trim() ?? '',
+        shots,
+        `issue-${review.issues.indexOf(issue)}`,
+      ),
     )
   }
   if (review.verdict === ScorecardVerdict.PASS) return []
   const comments = review.dimensions.filter(item => item.comment.trim())
   if (comments.length)
-    return comments.map(item => makeSuggestion(item.label, item.comment, '', shots, item.key))
-  return review.summary.trim() ? [makeSuggestion('审核意见', review.summary, '', shots)] : []
+    return comments.map(item =>
+      makeSuggestion(item.label, item.comment, '', shots, `dim-${item.key}`, item.key),
+    )
+  return review.summary.trim()
+    ? [makeSuggestion('审核意见', review.summary, '', shots, 'summary')]
+    : []
 }
 
 export function suggestionText(item: ScriptSuggestion): string {

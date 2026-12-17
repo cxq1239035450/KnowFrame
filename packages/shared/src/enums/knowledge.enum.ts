@@ -1,6 +1,6 @@
 /**
  * @file 知识库枚举
- * @description 定义知识条目类型，以及入库候选的来源、状态、Agent 评估建议与人工审批结论。
+ * @description 定义知识条目类型（含从生成前审核问题归纳的审核经验），以及入库候选的来源、状态、Agent 评估建议与人工审批结论。
  */
 
 /** 知识条目类型 */
@@ -17,6 +17,8 @@ export const KnowledgeEntryKind = {
   TREND: 'trend',
   /** Agent 阅读企业官网生成、经人工确认的企业画像 */
   ENTERPRISE: 'enterprise',
+  /** Agent 从同一企业的生成前审核问题归纳、经人工审批的写稿经验 */
+  REVIEW_LESSON: 'review-lesson',
 } as const
 export type KnowledgeEntryKind = (typeof KnowledgeEntryKind)[keyof typeof KnowledgeEntryKind]
 
@@ -29,6 +31,8 @@ export const KnowledgeCandidateSource = {
   INTEL_SOCIAL_SUMMARY: 'intel-social-summary',
   /** 企业画像 */
   ENTERPRISE_PROFILE: 'enterprise-profile',
+  /** 生成前审核问题归纳的审核经验 */
+  VIDEO_REVIEW: 'video-review',
 } as const
 export type KnowledgeCandidateSource =
   (typeof KnowledgeCandidateSource)[keyof typeof KnowledgeCandidateSource]

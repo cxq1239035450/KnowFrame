@@ -23,6 +23,7 @@ export const KIND_META: Record<KnowledgeEntryKind, TagMeta> = {
   [KnowledgeEntryKind.PERSONA]: { label: '用户画像', color: 'cyan' },
   [KnowledgeEntryKind.TREND]: { label: '爆款规律', color: 'magenta' },
   [KnowledgeEntryKind.ENTERPRISE]: { label: '企业画像', color: 'geekblue' },
+  [KnowledgeEntryKind.REVIEW_LESSON]: { label: '审核经验', color: 'volcano' },
 }
 
 export const EMPTY_TEXT = '—'

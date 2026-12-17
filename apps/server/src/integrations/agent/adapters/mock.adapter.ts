@@ -637,4 +637,23 @@ export class MockAgentAdapter implements AgentPort {
       durationMs: 0,
     }
   }
+
+  /** 按提示词中“- [I序号] 分组=…”的问题行分组，每个出现两次以上的分组归纳一条经验，引用该组全部问题 */
+  async summarizeReviewLessons(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    const digest = digestOf(input.prompt)
+    const groups = new Map<string, string[]>()
+    for (const match of input.prompt.matchAll(/^- \[(I\d+)\] 分组=(\w+)/gm)) {
+      const [, ref = '', group = ''] = match
+      groups.set(group, [...(groups.get(group) ?? []), ref])
+    }
+    const lessons = [...groups]
+      .filter(([, refs]) => refs.length >= 2)
+      .map(([group, refs]) => ({
+        title: `模拟经验：${group}`,
+        rule: `mock：${group} 类问题在近期审核中出现 ${refs.length} 次，交付前逐条核对（${digest}）`,
+        group,
+        issueRefs: refs,
+      }))
+    return { output: { lessons }, engine: this.engine.id, durationMs: 0 }
+  }
 }

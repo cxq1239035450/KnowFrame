@@ -34,6 +34,7 @@ export const CANDIDATE_SOURCE_META: Record<KnowledgeCandidateSource, TagMeta> = 
   [KnowledgeCandidateSource.AUDIENCE_PERSONA]: { label: '用户画像', color: 'cyan' },
   [KnowledgeCandidateSource.INTEL_SOCIAL_SUMMARY]: { label: '爆款规律总结', color: 'magenta' },
   [KnowledgeCandidateSource.ENTERPRISE_PROFILE]: { label: '企业画像', color: 'geekblue' },
+  [KnowledgeCandidateSource.VIDEO_REVIEW]: { label: '审核经验整理', color: 'volcano' },
 }
 
 export const RECOMMENDATION_META: Record<KnowledgeAssessmentRecommendation, TagMeta> = {

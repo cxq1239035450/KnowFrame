@@ -43,6 +43,8 @@ export const ScorecardSchema = z.object({
   /** 给出评分表的 bot */
   reviewer: z.object({ id: z.string(), label: z.string() }),
   reviewedAt: z.iso.datetime(),
+  /** 给出评分时采用的评分规则版本；目前只有视频脚本生成前审核记录，旧评分表没有 */
+  rubricVersion: z.number().int().positive().optional(),
 })
 export type Scorecard = z.infer<typeof ScorecardSchema>
 

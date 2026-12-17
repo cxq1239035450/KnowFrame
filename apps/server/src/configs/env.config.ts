@@ -151,6 +151,7 @@ export const EnvSchema = z
     MASTRA_ASSISTANT_ENGINE: mastraEngineOverride,
     MASTRA_ENTERPRISE_PROFILE_ENGINE: mastraEngineOverride,
     MASTRA_PRODUCT_VIEW_ENGINE: mastraEngineOverride,
+    MASTRA_REVIEW_LESSON_ENGINE: mastraEngineOverride,
     /** 单次 HTTP 请求的超时时间；workflow 本身的执行时长由各调用方的超时控制 */
     MASTRA_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
     /** 轮询 workflow 运行状态的间隔 */
@@ -223,6 +224,8 @@ export const EnvSchema = z
     VIDEO_ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().default(900_000),
     /** 生成前审核：视觉 Agent 逐图核验素材的单次最长等待时间，超时后自动重试一次 */
     VIDEO_REVIEW_VISUAL_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+    /** 审核经验整理：Agent 归纳一批审核问题的最长等待时间 */
+    VIDEO_REVIEW_LESSON_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
     /** 视频分析：按镜头抽帧时至少抽取的关键帧数（镜头太少时按时长均匀补足） */
     VIDEO_ANALYSIS_FRAME_COUNT: z.coerce.number().int().min(1).max(16).default(8),
     /** 视频分析：最多抽取的关键帧数；镜头较多时每个镜头只取一帧，再均匀挑选镜头 */

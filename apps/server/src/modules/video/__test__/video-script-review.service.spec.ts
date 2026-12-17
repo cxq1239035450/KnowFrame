@@ -1,12 +1,13 @@
 /**
  * @file 视频生成前审核测试
- * @description 验证生成前审核使用当前视觉证据评分并记录审核版本、附上企业画像（读取失败时不附）、总分与结论由服务端计算、仅供用户决策不自动改稿、不发布脚本落定事件，失败重试时不误用旧结果，以及停用前排队的脚本初审任务被跳过并还原审核状态。
+ * @description 验证生成前审核使用当前视觉证据评分并记录审核版本、附上企业画像（读取失败时不附）、总分与结论由服务端计算、审核完成时间与评分规则版本由服务端写入并在回写成功后检查审核经验自动整理、仅供用户决策不自动改稿、不发布脚本落定事件，失败重试时不误用旧结果，以及停用前排队的脚本初审任务被跳过并还原审核状态。
  */
 import { Logger } from '@nestjs/common'
 import { UnrecoverableError } from 'bullmq'
 import {
   BotReviewStatus,
   SCORECARD_DIMENSIONS,
+  SCRIPT_REVIEW_RUBRIC_VERSION,
   ScorecardIssueSeverity,
   ScorecardSubject,
   ScorecardVerdict,
@@ -95,6 +96,7 @@ describe('VideoScriptReviewService', () => {
   let processor: VideoReviewProcessor
   let describeAssets: jest.Mock
   let resolveProfile: jest.Mock
+  let triggerLessons: jest.Mock
 
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
@@ -105,6 +107,7 @@ describe('VideoScriptReviewService', () => {
     reviewer = new MockReviewerAdapter()
     describeAssets = jest.fn(async () => '首帧只有正面，缺少耳机侧面细节')
     resolveProfile = jest.fn(async () => null)
+    triggerLessons = jest.fn(async () => undefined)
     service = new VideoScriptReviewService(
       generations as never,
       reviewQueue as never,
@@ -117,8 +120,9 @@ describe('VideoScriptReviewService', () => {
       { describe: describeAssets } as never,
       createDraftHistory(generations),
       { resolveContentOrNull: resolveProfile } as never,
+      { triggerIfDue: triggerLessons } as never,
     )
-    processor = new VideoReviewProcessor(service, {} as never)
+    processor = new VideoReviewProcessor(service, {} as never, {} as never)
   })
 
   afterEach(() => jest.restoreAllMocks())
@@ -178,6 +182,12 @@ describe('VideoScriptReviewService', () => {
     expect(saved?.scriptReviewScorecard?.subject).toBe(ScorecardSubject.VIDEO_SCRIPT)
     expect(saved?.scriptReviewScorecard?.productionHash).toMatch(/^[a-f0-9]{64}$/)
     expect(saved?.scriptReviewUpdatedAt).toBeInstanceOf(Date)
+    // 审核完成时间由服务端写入（mock bot 自报 1970 年），与状态更新时间一致
+    expect(saved?.scriptReviewScorecard?.reviewedAt).toBe(
+      saved?.scriptReviewUpdatedAt?.toISOString(),
+    )
+    expect(saved?.scriptReviewScorecard?.rubricVersion).toBe(SCRIPT_REVIEW_RUBRIC_VERSION)
+    expect(triggerLessons).toHaveBeenCalledTimes(1)
   })
 
   it('长片三批覆盖所有镜号，再按原维度做全片审核', async () => {
@@ -237,6 +247,7 @@ describe('VideoScriptReviewService', () => {
       ).resolves.toEqual({ id: row.id, skipped: true })
     }
     expect(review).not.toHaveBeenCalled()
+    expect(triggerLessons).not.toHaveBeenCalled()
   })
 
   it('停用前排队的脚本初审任务不再执行，审核状态还原为未提交', async () => {

@@ -57,6 +57,8 @@ export const AgentCapability = {
   ENTERPRISE_PROFILE: 'enterprise-profile',
   /** 生成产品三视图设定图（一张图内画出正、侧、背面） */
   PRODUCT_VIEWS: 'product-views',
+  /** 把同一企业近期生成前审核的问题归纳为写稿经验 */
+  REVIEW_LESSONS: 'review-lessons',
 } as const
 export type AgentCapability = (typeof AgentCapability)[keyof typeof AgentCapability]
 
@@ -265,6 +267,8 @@ export interface AgentPort {
   answerAssistant(input: StructuredTaskInput): Promise<StructuredOutputResult>
   /** 联网阅读企业官网（产品、应用、案例等页面），返回符合 outputSchema 的企业画像 */
   profileEnterprise(input: StructuredTaskInput): Promise<StructuredOutputResult>
+  /** 只依据提示词中的审核问题（不联网、不改文件）归纳可复用的写稿经验，返回符合 outputSchema 的结果 */
+  summarizeReviewLessons(input: StructuredTaskInput): Promise<StructuredOutputResult>
   /** 依据产品图片与说明生成一张白底三视图设定图（正面、侧面、背面画在同一张图上） */
   generateProductViews(input: GenerateProductViewsInput): Promise<GenerateProductViewsResult>
   /** 依据角色说明与已有图片生成一张白底角色设定图（正面、侧面、背面全身像画在同一张图上），与三视图使用同一执行引擎 */

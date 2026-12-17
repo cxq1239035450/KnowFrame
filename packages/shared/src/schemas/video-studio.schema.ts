@@ -76,6 +76,7 @@ import {
 import { VIDEO_MAX_CORE_MESSAGE, VIDEO_MAX_TARGET_BUYER } from '../constants/video-trade.constants'
 import { VideoContentTemplate } from '../enums/video-content-template.enum'
 import { BotReviewSchema } from './bot-review.schema'
+import { VideoReviewSuggestionStatesSchema } from './video-review-lesson.schema'
 import { VideoCharacterIdsSchema, VideoGenerationCharacterSchema } from './character.schema'
 import { PaginationQuerySchema } from './common.schema'
 import { hashtagList } from './intel-social.schema'
@@ -234,6 +235,8 @@ export const VideoGenerationSchema = z.object({
   trendCitation: CitationSchema.nullable(),
   /** bot 对当前脚本的校验与评分表 */
   scriptReview: BotReviewSchema,
+  /** 当前一轮生成前审核建议的处理状态；与评分表审核时间不一致或从未标记时为 null */
+  scriptReviewSuggestions: VideoReviewSuggestionStatesSchema.nullable(),
   /** 最近一次提交脚本校验或生成前审核的时间，页面据此计算审核已用时间；未提交时为 null，旧版本服务端不返回 */
   scriptReviewStartedAt: z.iso.datetime().nullable().optional(),
   /** 标明当前素材、分镜和提示词是否与已完成的生成前审核一致。 */

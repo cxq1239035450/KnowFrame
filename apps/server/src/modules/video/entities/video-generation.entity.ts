@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务实体
- * @description 视频工作室的生成任务：创作模板（外贸产品 / 自由创作）、用户素材（文案、参考图片、时长、画幅、发布目标、内容风格与画面风格、可选的行业）、Agent 写出的脚本、提示词、发布文案、推荐 Hashtag 与创作依据、写脚本时参考的行业版位画像、爆款规律与知识库资料、bot 脚本审核意见（含审核时的内容摘要，用于说明审核失效原因）与最近一次定向优化范围、最近一次写脚本时采用的镜头生成设置、执行状态、最近一次成片与独立剪辑快照，镜头原生声音开关、成片字幕烧录开关、画质、模型、生成方式（逐镜头或整段）与第一段引导方式（参考图或首帧）、写脚本时结合的企业画像与外贸预设配置（自由创作为空）、创建时选用的角色卡名称快照，当前选用与人工确认的产品三视图设定图，以及素材拓展需求分析的版本号与失败原因。attempt 每提交一次脚本、定向优化、生成前审核或渲染加 1；draftRevision 在草稿内容（脚本、分镜、提示词与镜头生成设置）每变化一次加 1，与 attempt 独立，历史快照见 video_draft_revisions；scriptReviewAttempt 每提交一次脚本校验加 1，用于生成幂等 jobId 并识别过期的队列任务。
+ * @description 视频工作室的生成任务：创作模板（外贸产品 / 自由创作）、用户素材（文案、参考图片、时长、画幅、发布目标、内容风格与画面风格、可选的行业）、Agent 写出的脚本、提示词、发布文案、推荐 Hashtag 与创作依据、写脚本时参考的行业版位画像、爆款规律与知识库资料、bot 脚本审核意见（含审核时的内容摘要，用于说明审核失效原因）、当前一轮审核建议的处理状态与最近一次定向优化范围、最近一次写脚本时采用的镜头生成设置、执行状态、最近一次成片与独立剪辑快照，镜头原生声音开关、成片字幕烧录开关、画质、模型、生成方式（逐镜头或整段）与第一段引导方式（参考图或首帧）、写脚本时结合的企业画像与外贸预设配置（自由创作为空）、创建时选用的角色卡名称快照，当前选用与人工确认的产品三视图设定图，以及素材拓展需求分析的版本号与失败原因。attempt 每提交一次脚本、定向优化、生成前审核或渲染加 1；draftRevision 在草稿内容（脚本、分镜、提示词与镜头生成设置）每变化一次加 1，与 attempt 独立，历史快照见 video_draft_revisions；scriptReviewAttempt 每提交一次脚本校验加 1，用于生成幂等 jobId 并识别过期的队列任务。
  */
 import {
   Column,
@@ -34,6 +34,7 @@ import type {
   VideoGenerationCharacter,
   VideoShot,
   VideoRevisionTarget,
+  VideoReviewSuggestionStates,
   VideoScriptSettings,
   VideoTradeOptions,
 } from '@knowframe/shared'
@@ -361,6 +362,14 @@ export class VideoGenerationEntity {
     comment: '最近一次提交脚本校验或生成前审核的时间，供页面计算审核耗时；未提交时为空',
   })
   scriptReviewStartedAt: Date | null
+
+  @Column({
+    type: 'jsonb',
+    nullable: true,
+    comment:
+      '当前一轮生成前审核建议的处理状态：审核完成时间与各条建议（问题序号）的已处理 / 忽略标记；为空表示未标记',
+  })
+  scriptReviewSuggestions: VideoReviewSuggestionStates | null
 
   @Index()
   @CreateDateColumn({ type: 'timestamptz', comment: '创建时间' })

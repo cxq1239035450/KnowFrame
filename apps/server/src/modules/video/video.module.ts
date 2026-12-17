@@ -1,6 +1,6 @@
 /**
  * @file 视频模块
- * @description 注册视频工作室脚本、草稿保存与历史版本（历史版本服务同时导出给 worker 中写草稿的任务）、创作助手草稿查询（导出给首页对话工具，只读，图片以别名出现）、参考图（可从素材库添加或存入素材库）、选用角色卡（写脚本时读取设定并自动绑定角色主图）、素材拓展（Agent 分析需求、确认后生成 AI 参考图）、素材核验、生成前审核、镜头、剪辑与发布服务，保留历史评分接口。视频分析与工作室共用接入层，后台任务由 worker 模块处理。
+ * @description 注册视频工作室脚本、草稿保存与历史版本（历史版本服务同时导出给 worker 中写草稿的任务）、创作助手草稿查询（导出给首页对话工具，只读，图片以别名出现）、参考图（可从素材库添加或存入素材库）、选用角色卡（写脚本时读取设定并自动绑定角色主图）、素材拓展（Agent 分析需求、确认后生成 AI 参考图）、素材核验、生成前审核、审核建议处理标记与审核经验整理、镜头、剪辑与发布服务，保留历史评分接口。视频分析与工作室共用接入层，后台任务由 worker 模块处理。
  */
 import { BullModule } from '@nestjs/bullmq'
 import { Module } from '@nestjs/common'
@@ -25,6 +25,9 @@ import { VideoPublicationSnapshotEntity } from './entities/video-publication-sna
 import { VideoPublicationEntity } from './entities/video-publication.entity'
 import { VideoRatingEntity } from './entities/video-rating.entity'
 import { VideoRenderEntity } from './entities/video-render.entity'
+import { VideoReviewLessonRunEntity } from './entities/video-review-lesson-run.entity'
+import { VideoReviewLessonService } from './review-lessons/video-review-lesson.service'
+import { VideoReviewLessonsController } from './review-lessons/video-review-lessons.controller'
 import { ClipComposeModule } from './compose/clip-compose.module'
 import { VideoOverviewService } from './overview/video-overview.service'
 import { VideoPublicationMetricsService } from './publish/video-publication-metrics.service'
@@ -47,6 +50,8 @@ import { VideoRatingsController } from './studio/video-ratings.controller'
 import { VideoRendersController } from './studio/video-renders.controller'
 import { VideoScriptReviewService } from './studio/video-script-review.service'
 import { VideoReviewAssetsService } from './studio/video-review-assets.service'
+import { VideoReviewSuggestionService } from './studio/video-review-suggestion.service'
+import { VideoReviewSuggestionsController } from './studio/video-review-suggestions.controller'
 import { VideoStudioController } from './studio/video-studio.controller'
 import { VideoClipService } from './clips/video-clip.service'
 import { VideoClipsController } from './clips/video-clips.controller'
@@ -80,6 +85,7 @@ import { ReferenceImagesController } from './references/reference-images.control
       VideoAnalysisEntity,
       VideoPublicationEntity,
       VideoPublicationSnapshotEntity,
+      VideoReviewLessonRunEntity,
     ]),
     BullModule.registerQueue(
       { name: QueueName.VIDEO_STUDIO },
@@ -114,6 +120,8 @@ import { ReferenceImagesController } from './references/reference-images.control
     VideoRatingsController,
     VideoAnalysesController,
     VideoPublicationsController,
+    VideoReviewSuggestionsController,
+    VideoReviewLessonsController,
   ],
   providers: [
     VideoStudioActivityService,
@@ -135,6 +143,8 @@ import { ReferenceImagesController } from './references/reference-images.control
     VideoRatingService,
     VideoScriptReviewService,
     VideoReviewAssetsService,
+    VideoReviewSuggestionService,
+    VideoReviewLessonService,
     VideoAnalysisService,
     VideoAnalysisReviewService,
     VideoPublicationService,

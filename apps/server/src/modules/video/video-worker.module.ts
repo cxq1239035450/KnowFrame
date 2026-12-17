@@ -1,6 +1,6 @@
 /**
  * @file 视频 worker 模块
- * @description 注册视频工作室、产品三视图、素材拓展（需求分析与素材图生成）、视频分析、bot 校验与成片发布及 ComfyUI 镜头生成队列的处理器；只被 worker 进程（或开启 API_RUN_WORKERS 的 API 进程）引入。工作室、视频分析与成片发布的执行服务、关键帧抽取器与镜头配图补边器只在这里提供（镜头合成器来自 ClipComposeModule），不从 VideoModule 导出；校验提交服务与发布数据同步服务在 API 与 worker 中各自提供实例。
+ * @description 注册视频工作室、产品三视图、素材拓展（需求分析与素材图生成）、视频分析、bot 校验、审核经验整理与成片发布及 ComfyUI 镜头生成队列的处理器；只被 worker 进程（或开启 API_RUN_WORKERS 的 API 进程）引入。工作室、视频分析与成片发布的执行服务、关键帧抽取器与镜头配图补边器只在这里提供（镜头合成器来自 ClipComposeModule），不从 VideoModule 导出；校验提交服务与发布数据同步服务在 API 与 worker 中各自提供实例。
  */
 import { BullModule } from '@nestjs/bullmq'
 import { Module } from '@nestjs/common'
@@ -27,6 +27,8 @@ import { VideoGenModule } from '@integrations/video-gen/video-gen.module'
 import { VideoPublicationSnapshotEntity } from './entities/video-publication-snapshot.entity'
 import { VideoPublicationEntity } from './entities/video-publication.entity'
 import { VideoRenderEntity } from './entities/video-render.entity'
+import { VideoReviewLessonRunEntity } from './entities/video-review-lesson-run.entity'
+import { VideoReviewLessonService } from './review-lessons/video-review-lesson.service'
 import { ClipComposeModule } from './compose/clip-compose.module'
 import { VideoPublicationJobService } from './publish/video-publication-job.service'
 import { VideoPublicationMetricsService } from './publish/video-publication-metrics.service'
@@ -75,6 +77,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
       VideoAnalysisEntity,
       VideoPublicationEntity,
       VideoPublicationSnapshotEntity,
+      VideoReviewLessonRunEntity,
     ]),
     BullModule.registerQueue(
       { name: QueueName.VIDEO_REVIEW },
@@ -117,6 +120,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
     VideoComposeProcessor,
     VideoScriptReviewService,
     VideoReviewAssetsService,
+    VideoReviewLessonService,
     VideoAnalysisReviewService,
     VideoAnalysisJobService,
     VideoAnalysisProcessor,

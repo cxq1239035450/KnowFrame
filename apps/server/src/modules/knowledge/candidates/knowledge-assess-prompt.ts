@@ -1,6 +1,6 @@
 /**
  * @file 入库评估提示词
- * @description 把入库候选（来源、标题、地址、正文与来源对象的 bot 评分表）组织为交给 Agent 的中文评估要求，分版位行业用户画像与爆款规律总结另附针对该来源的评估要点；纯函数，正文过长时截断。返回格式由 Agent 适配器约束，这里只描述评估对象与标准。
+ * @description 把入库候选（来源、标题、地址、正文与来源对象的 bot 评分表）组织为交给 Agent 的中文评估要求，分版位行业用户画像、爆款规律总结、企业画像与审核经验另附针对该来源的评估要点；纯函数，正文过长时截断。返回格式由 Agent 适配器约束，这里只描述评估对象与标准。
  */
 import {
   KnowledgeCandidateSource,
@@ -30,6 +30,8 @@ const SOURCE_LABELS: Record<KnowledgeCandidateSource, string> = {
     '爆款内容采集批次的爆款规律总结（Agent 根据所列视频归纳）',
   [KnowledgeCandidateSource.ENTERPRISE_PROFILE]:
     '企业画像（Agent 阅读企业官网生成，经人工确认或编辑）',
+  [KnowledgeCandidateSource.VIDEO_REVIEW]:
+    '审核经验（Agent 从同一企业近期视频脚本生成前审核的问题归纳）',
 }
 
 const SOURCE_GUIDANCE: Partial<Record<KnowledgeCandidateSource, readonly string[]>> = {
@@ -47,6 +49,11 @@ const SOURCE_GUIDANCE: Partial<Record<KnowledgeCandidateSource, readonly string[
     '- 这是企业自身的画像（产品、应用场景、目标客户、卖点、想要与不想要的内容），供策划短视频与筛选爆款内容使用。',
     '- 判断产品、场景与卖点是否具体到能指导选题与脚本；只有“品质可靠、服务优质”之类套话的画像不要入库。',
     '- 正文注明内容经过人工编辑时，以人工内容为准，不要因为与官网措辞不同而判为编造。',
+  ],
+  [KnowledgeCandidateSource.VIDEO_REVIEW]: [
+    '- 这是从多次生成前审核中反复出现的问题归纳的写稿经验，入库后会注入写脚本提示词，要求写稿时遵守。',
+    '- 判断规则是否具体、可在写稿时直接执行，并且确实由正文列出的问题支撑；只有“注意质量”“保持一致”之类套话的经验不要入库。',
+    '- 规则只能约束写法与素材要求，不能引入新的产品事实、参数或承诺；出现具体事实时视为不适合入库。',
   ],
 }
 

@@ -54,7 +54,7 @@ assessing ─┬─► pending ─┬─► approved（写入知识库，记录 
            └─► failed ─► assessing（重新评估，assessAttempt + 1）
 ```
 
-- 提交：情报（采集批次校验后的资料、推断完成的用户画像 `audience-persona:<画像 id>`、爆款规律总结 `intel-social-summary:<批次 id>-<轮次>`）、企业画像（每个内容版本一个候选 `enterprise-profile:<画像 id>-<版本>`，`kind = enterprise`，槽位键 `enterprise:<画像 id>` 让各版本写入同一条目）与视频分析调用 `KnowledgeCandidateService.submit`；当前企业内每个 `sourceKey` 只产生一个候选，已在本企业入库的内容不再提交。
+- 提交：情报（采集批次校验后的资料、推断完成的用户画像 `audience-persona:<画像 id>`、爆款规律总结 `intel-social-summary:<批次 id>-<轮次>`）、企业画像（每个内容版本一个候选 `enterprise-profile:<画像 id>-<版本>`，`kind = enterprise`，槽位键 `enterprise:<画像 id>` 让各版本写入同一条目）、视频分析与审核经验（视频模块从生成前审核问题中归纳的写稿经验，来源 `video-review`，类型 `review-lesson`，`video-review-lesson:<整理记录 id>-<序号>`）调用 `KnowledgeCandidateService.submit`；当前企业内每个 `sourceKey` 只产生一个候选，已在本企业入库的内容不再提交。
 - 评估：任务 `candidate-assess`，`jobId = <候选 id>-assess-<assessAttempt>`，Agent 幂等键与 jobId 相同，超时 `KNOWLEDGE_ASSESS_TIMEOUT_MS`。只处理状态为 `assessing` 且轮次一致的候选；失败交给队列重试，重试耗尽或不可重试时标记 `failed` 并记录 `assessError`。
 - 自动入库（默认关闭，需显式开启）：`KNOWLEDGE_AUTO_APPROVE_ENABLED` 默认 `false`，所有候选都等待人工审批；设为 `true` 后，评估进入 `pending` 且 Agent 评估分与 bot 校验评分表分**均严格大于** `KNOWLEDGE_AUTO_APPROVE_MIN_SCORE`（默认 `90`）时，自动调用审批入库（`decidedBy = 'auto-policy'`）；缺少 bot 评分表、未达阈值或自动入库异常时保留在 `pending` 等待人工审批。
 - 审批：只能审批 `pending` 候选，没有归属企业的候选不能通过（见“企业归属”）。通过时先在事务与行锁之外调用 `llm.embed` 生成向量（外部调用可能耗时较长，不能占用行锁），再在**同一个事务**内：对候选加行锁并复核状态 → 确认待写的标题与正文与生成向量时一致（不一致返回 409，需刷新重试）→ 按候选的 `sourceKey` 写入条目与版本（标题优先使用 Agent 建议的标题，元数据合并候选的溯源信息、`candidateId`、评估结果与评分表摘要；槽位候选在条目行锁内分配版本号）→ 记录审批结果。任一步失败整体回滚，候选保持 `pending`，不会出现已入库但未审批或已审批但未入库；驳回只记录结果。重复提交相同结论幂等返回，结论相反或候选不在 `pending` 时返回 409（`INVALID_STATE`）。

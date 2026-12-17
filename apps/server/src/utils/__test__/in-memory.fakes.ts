@@ -1,6 +1,6 @@
 /**
  * @file 内存仓储与队列测试替身
- * @description 供 Service 单元测试使用：内存仓储支持按字段相等与 In、IsNull、LessThan、LessThanOrEqual、ILike（%子串% 形式）、And 运算符过滤（条件数组按 OR 处理）、排序、分页、计数、条件更新（含 `"列" + n` 形式的自增表达式）、按条件删除、自增与带唯一键（可为组合键，含空值的组合不冲突）的忽略冲突插入，以及软删除（deletedAt 有值的行默认不参与查询，传 withDeleted 时包含）；队列替身记录投递的任务并可设置任务状态。不连接数据库与 Redis。
+ * @description 供 Service 单元测试使用：内存仓储支持按字段相等与 In、IsNull、MoreThan、LessThan、LessThanOrEqual、ILike（%子串% 形式）、And 运算符过滤（条件数组按 OR 处理）、排序、分页、计数、条件更新（含 `"列" + n` 形式的自增表达式）、按条件删除、自增与带唯一键（可为组合键，含空值的组合不冲突）的忽略冲突插入，以及软删除（deletedAt 有值的行默认不参与查询，传 withDeleted 时包含）；队列替身记录投递的任务并可设置任务状态。不连接数据库与 Redis。
  */
 import { randomUUID } from 'crypto'
 import { FindOperator } from 'typeorm'
@@ -39,15 +39,19 @@ function matchesValue(expected: unknown, actual: unknown): boolean {
       .replace(/\\([\\%_])/g, '$1')
     return typeof actual === 'string' && actual.toLowerCase().includes(substring.toLowerCase())
   }
-  if (expected.type === 'lessThan' || expected.type === 'lessThanOrEqual') {
+  if (
+    expected.type === 'lessThan' ||
+    expected.type === 'lessThanOrEqual' ||
+    expected.type === 'moreThan'
+  ) {
     const limit = expected.value as unknown
-    const inclusive = expected.type === 'lessThanOrEqual'
     const [left, right] =
       actual instanceof Date && limit instanceof Date
         ? [actual.getTime(), limit.getTime()]
         : [actual, limit]
     if (typeof left !== 'number' || typeof right !== 'number') return false
-    return inclusive ? left <= right : left < right
+    if (expected.type === 'moreThan') return left > right
+    return expected.type === 'lessThanOrEqual' ? left <= right : left < right
   }
   throw new Error(`内存仓储不支持运算符：${expected.type}`)
 }

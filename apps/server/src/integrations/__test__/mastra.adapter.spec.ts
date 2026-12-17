@@ -59,6 +59,7 @@ const AGY_ENGINES: MastraAgentAdapterOptions['engines'] = {
   'intel-social-summary': 'agy',
   'assistant-chat': 'agy',
   'enterprise-profile': 'agy',
+  'review-lessons': 'agy',
 }
 
 const createAdapter = (overrides: Partial<MastraAgentAdapterOptions> = {}) =>
@@ -765,6 +766,29 @@ describe('MastraAgentAdapter', () => {
       const start = calls.find(c => c.path.startsWith('/api/workflows/codex-task/start'))
       const inputData = (start?.body as { inputData: Record<string, unknown> }).inputData
       expect(inputData).toMatchObject({ mode: 'plan', jsonSchema: outputSchema, webSearch: true })
+    })
+
+    it('summarizeReviewLessons 使用 review-lessons 能力的引擎且不联网', async () => {
+      const output = { lessons: [] }
+      route({
+        get: runStates(
+          json({}, 404),
+          json({
+            status: 'success',
+            result: { output: JSON.stringify(output), engine: 'codex', durationMs: 5 },
+          }),
+        ),
+      })
+      const adapter = createAdapter({ engines: { ...AGY_ENGINES, 'review-lessons': 'codex' } })
+      const result = await adapter.summarizeReviewLessons({
+        ...taskInput,
+        idempotencyKey: 'run-1-review-lessons',
+      })
+      expect(result).toEqual({ output, engine: 'codex', durationMs: 5 })
+      const start = calls.find(c => c.path.startsWith('/api/workflows/codex-task/start'))
+      const inputData = (start?.body as { inputData: Record<string, unknown> }).inputData
+      expect(inputData).toMatchObject({ mode: 'plan', jsonSchema: outputSchema })
+      expect(inputData.webSearch).toBeFalsy()
     })
   })
 })

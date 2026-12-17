@@ -21,6 +21,7 @@ type EngineOverrideKey =
   | 'MASTRA_ASSISTANT_ENGINE'
   | 'MASTRA_ENTERPRISE_PROFILE_ENGINE'
   | 'MASTRA_PRODUCT_VIEW_ENGINE'
+  | 'MASTRA_REVIEW_LESSON_ENGINE'
 
 const ENGINE_OVERRIDES: Record<AgentCapability, EngineOverrideKey> = {
   [AgentCapability.VIDEO_SCRIPT]: 'MASTRA_VIDEO_SCRIPT_ENGINE',
@@ -34,6 +35,7 @@ const ENGINE_OVERRIDES: Record<AgentCapability, EngineOverrideKey> = {
   [AgentCapability.ASSISTANT_CHAT]: 'MASTRA_ASSISTANT_ENGINE',
   [AgentCapability.ENTERPRISE_PROFILE]: 'MASTRA_ENTERPRISE_PROFILE_ENGINE',
   [AgentCapability.PRODUCT_VIEWS]: 'MASTRA_PRODUCT_VIEW_ENGINE',
+  [AgentCapability.REVIEW_LESSONS]: 'MASTRA_REVIEW_LESSON_ENGINE',
 }
 
 /** 按能力解析 CLI：能力单独配置时优先，否则使用默认引擎 */

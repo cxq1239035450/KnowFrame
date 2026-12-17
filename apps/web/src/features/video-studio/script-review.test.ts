@@ -1,6 +1,6 @@
 /**
  * @file 视频审核建议整理测试
- * @description 验证问题分组、选取建议、镜头范围和时间定位，以及无分镜定位和旧版审核兼容。
+ * @description 验证问题分组、处理标记键（按评分表原始序号）、选取建议、镜头范围和时间定位，以及无分镜定位和旧版审核兼容。
  */
 import { type Scorecard, VIDEO_MAX_REVISION_NOTE } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
@@ -36,6 +36,8 @@ describe('视频生成前审核意见', () => {
       '【运镜 · 第 2 镜（2.5s–5s）】保持水平移动',
       '【素材 · K1】请补充出厂编号',
     ])
+    // 排序后仍按评分表中的原始序号标记
+    expect(suggestions.map(item => item.key)).toEqual(['issue-1', 'issue-0', 'issue-2'])
     expect(selectedSuggestions(suggestions, [])).toEqual([])
     expect(selectedSuggestions(suggestions, [0, 1], 'materials').map(suggestionText)).toEqual([
       '【素材 · K1】请补充出厂编号',
@@ -50,7 +52,10 @@ describe('视频生成前审核意见', () => {
   it('没有具体问题时允许用户从需修改的维度评论中选择，合格时不虚构建议', () => {
     const card = { ...review, issues: [] }
     expect(scriptSuggestions(card, [])).toEqual([
-      { label: '运镜', detail: '第二镜改为平移', group: 'camera', shotNumbers: [] },
+      { key: 'dim-camera', label: '运镜', detail: '第二镜改为平移', group: 'camera', shotNumbers: [] },
+    ])
+    expect(scriptSuggestions({ ...card, dimensions: [] }, []).map(item => item.key)).toEqual([
+      'summary',
     ])
     expect(scriptSuggestions({ ...card, verdict: 'pass' }, [])).toEqual([])
   })

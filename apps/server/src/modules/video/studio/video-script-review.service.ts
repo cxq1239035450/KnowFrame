@@ -1,6 +1,6 @@
 /**
  * @file 视频生成前审核服务
- * @description 生成前审核：保存草稿后提交 bot 校验，核对分镜资源、图片证据和实际配图编号（附写脚本时使用的企业画像，画像读取失败时不附），总分与结论由服务端按维度分与问题严重度计算；记录审核版本（productionHash）与用于说明失效原因的内容摘要（productionBasis），仅对当前轮次生效、只供用户决策，不自动改稿。脚本写好后不再自动审核；停用前已排队的脚本初审任务执行时只清空审核状态。
+ * @description 生成前审核：保存草稿后提交 bot 校验，核对分镜资源、图片证据和实际配图编号（附写脚本时使用的企业画像，画像读取失败时不附），总分与结论由服务端按维度分与问题严重度计算；记录审核版本（productionHash）与用于说明失效原因的内容摘要（productionBasis），仅对当前轮次生效、只供用户决策，不自动改稿。脚本写好后不再自动审核；停用前已排队的脚本初审任务执行时只清空审核状态。审核完成时间与评分规则版本由服务端写入评分表；审核结果成功回写后检查是否达到审核经验自动整理的阈值。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Inject, Injectable, Logger } from '@nestjs/common'
@@ -12,6 +12,7 @@ import {
   BotReviewStatus,
   type EnterpriseProfileContent,
   SCORECARD_DIMENSIONS,
+  SCRIPT_REVIEW_RUBRIC_VERSION,
   ScorecardSubject,
   VideoDraftSource,
 } from '@knowframe/shared'
@@ -24,6 +25,7 @@ import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/ente
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import { assertShotResources } from '../clips/shot-resources'
 import { ReferenceImageService } from '../references/reference-image.service'
+import { VideoReviewLessonService } from '../review-lessons/video-review-lesson.service'
 import { VideoReviewAssetsService } from './video-review-assets.service'
 import { productionBasisOf, productionHash } from './production-review'
 import type { ScriptEditPatch } from './script-normalize'
@@ -76,6 +78,7 @@ export class VideoScriptReviewService {
     private readonly reviewAssets: VideoReviewAssetsService,
     private readonly history: VideoDraftHistoryService,
     private readonly enterpriseProfiles: EnterpriseProfileQueryService,
+    private readonly reviewLessons: VideoReviewLessonService,
   ) {
     this.reviewTimeoutMs = config.get('RAKAZO_REVIEW_TIMEOUT_MS', { infer: true })
   }
@@ -230,7 +233,13 @@ export class VideoScriptReviewService {
         timeoutMs: this.reviewTimeoutMs,
       },
     )
-    const scorecard = scoreScriptReview(botScorecard)
+    const completedAt = new Date()
+    // 建议处理标记与审核经验统计都按审核完成时间区分轮次，不能依赖 bot 自报的时间
+    const scorecard = {
+      ...scoreScriptReview(botScorecard),
+      reviewedAt: completedAt.toISOString(),
+      rubricVersion: SCRIPT_REVIEW_RUBRIC_VERSION,
+    }
     const update = await this.generationRepository.update(
       {
         id: generationId,
@@ -245,9 +254,10 @@ export class VideoScriptReviewService {
           productionBasis: productionBasisOf(generation, assets),
         },
         scriptReviewError: null,
-        scriptReviewUpdatedAt: new Date(),
+        scriptReviewUpdatedAt: completedAt,
       },
     )
+    if (update.affected) await this.reviewLessons.triggerIfDue()
     this.logger.log({
       msg: '生成前审核完成',
       generationId,

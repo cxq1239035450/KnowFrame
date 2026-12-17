@@ -61,6 +61,7 @@ function createFakeAgent(
     summarizeSocialTrends: () => Promise.reject(new Error('not used')),
     answerAssistant: () => Promise.reject(new Error('not used')),
     profileEnterprise: () => Promise.reject(new Error('not used')),
+    summarizeReviewLessons: () => Promise.reject(new Error('not used')),
     generateProductViews: () => Promise.reject(new Error('not used')),
     generateCharacterSheet: () => Promise.reject(new Error('not used')),
     proposeMaterialNeeds: () => Promise.reject(new Error('not used')),

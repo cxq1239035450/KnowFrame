@@ -25,6 +25,7 @@ const shots = [
   { visual: '产品特写' },
 ]
 const item = (patch: Partial<ScriptSuggestion>): ScriptSuggestion => ({
+  key: 'issue-0',
   group: 'materials',
   label: '素材 · 第 1 镜（0s–3s）',
   detail: '补充夜景参考图',

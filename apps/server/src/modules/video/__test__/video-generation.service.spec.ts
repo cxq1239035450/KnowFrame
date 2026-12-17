@@ -208,6 +208,7 @@ describe('VideoGenerationService', () => {
       { describe: jest.fn(async () => '设定图可见耳机正面和背面') } as never,
       createDraftHistory(repository),
       { resolveContentOrNull: jest.fn(async () => null) } as never,
+      { triggerIfDue: jest.fn(async () => undefined) } as never,
     )
     service = createGenerationService({
       repository,

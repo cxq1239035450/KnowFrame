@@ -738,6 +738,11 @@ export class MastraAgentAdapter implements AgentPort {
     return this.runWebTask(this.options.engines['enterprise-profile'], input)
   }
 
+  /** 审核问题都在提示词中，不需要联网 */
+  async summarizeReviewLessons(input: StructuredTaskInput): Promise<StructuredOutputResult> {
+    return this.runStructuredTask(this.options.engines['review-lessons'], input, false)
+  }
+
   /**
    * 以可编辑模式运行 CLI 生成一张三视图设定图：CLI 只返回图片在本机的路径，适配器只从工作目录与允许的会话目录读回图片，
    * 按文件签名确认是图片后返回；读不到任何图片时视为不可重试的失败。

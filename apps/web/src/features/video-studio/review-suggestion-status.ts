@@ -1,16 +1,12 @@
 /**
  * @file 审核建议处理状态
- * @description 生成前审核建议的“待处理 / 已处理 / 忽略”状态：按建议分组、标题和正文生成稳定键，按任务与审核时间（每轮审核一份）序列化到浏览器本地存储，读取时校验并丢弃损坏内容，统计仍待处理与已忽略的建议。只在本机记录，不提交服务端，也不改变审核与生成的门槛。纯函数，存储读写由 hook 负责。
+ * @description 生成前审核建议的“待处理 / 已处理 / 忽略”状态：以建议自带的键（与服务端一致）读写状态，按审核完成时间区分轮次，统计仍待处理与已忽略的建议。状态保存在服务端，只记录用户判断，不改变审核与生成的门槛；忽略的问题在整理审核经验时视为误报。纯函数，读写由 hook 负责。
  */
-import { z } from 'zod'
+import { VideoReviewSuggestionStatus } from '@knowframe/shared'
 import type { ScriptSuggestion } from './script-review'
 
-export const SuggestionStatus = {
-  PENDING: 'pending',
-  DONE: 'done',
-  IGNORED: 'ignored',
-} as const
-export type SuggestionStatus = (typeof SuggestionStatus)[keyof typeof SuggestionStatus]
+export const SuggestionStatus = VideoReviewSuggestionStatus
+export type SuggestionStatus = VideoReviewSuggestionStatus
 
 export const SUGGESTION_STATUS_META: Record<SuggestionStatus, { label: string; color: string }> = {
   [SuggestionStatus.PENDING]: { label: '待处理', color: 'processing' },
@@ -19,43 +15,14 @@ export const SUGGESTION_STATUS_META: Record<SuggestionStatus, { label: string; c
 }
 
 /** 只保存非默认状态；未记录的建议视为待处理 */
-export type SuggestionStatusMap = Readonly<Record<string, SuggestionStatus>>
+export type SuggestionStatusMap = Readonly<
+  Record<string, typeof SuggestionStatus.DONE | typeof SuggestionStatus.IGNORED>
+>
 
-const StoredSchema = z.record(z.string(), z.enum([SuggestionStatus.DONE, SuggestionStatus.IGNORED]))
+export const EMPTY_SUGGESTION_STATUSES: SuggestionStatusMap = {}
 
-const STORAGE_PREFIX = 'knowframe.review-suggestions:'
-
-/** FNV-1a：只用于区分同一轮审核内的建议，不需要抗碰撞 */
-function hashText(text: string): string {
-  let hash = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return (hash >>> 0).toString(36)
-}
-
-export function suggestionKey(item: Pick<ScriptSuggestion, 'group' | 'label' | 'detail'>): string {
-  return `${item.group}:${hashText(`${item.label}\n${item.detail}`)}`
-}
-
-export function suggestionStoragePrefix(generationId: string): string {
-  return `${STORAGE_PREFIX}${generationId}:`
-}
-
-/** 每轮审核（审核完成时间）单独一份，重新审核后的新建议从待处理开始 */
-export function suggestionStorageKey(generationId: string, reviewedAt: string): string {
-  return `${suggestionStoragePrefix(generationId)}${reviewedAt}`
-}
-
-export function parseSuggestionStatuses(raw: string | null): SuggestionStatusMap {
-  if (!raw) return {}
-  try {
-    const parsed = StoredSchema.safeParse(JSON.parse(raw))
-    return parsed.success ? parsed.data : {}
-  } catch {
-    return {}
-  }
+export function suggestionKey(item: Pick<ScriptSuggestion, 'key'>): string {
+  return item.key
 }
 
 export function updateSuggestionStatuses(
@@ -63,7 +30,9 @@ export function updateSuggestionStatuses(
   keys: readonly string[],
   status: SuggestionStatus,
 ): SuggestionStatusMap {
-  const next: Record<string, SuggestionStatus> = { ...statuses }
+  const next: Record<string, typeof SuggestionStatus.DONE | typeof SuggestionStatus.IGNORED> = {
+    ...statuses,
+  }
   for (const key of keys) {
     if (status === SuggestionStatus.PENDING) delete next[key]
     else next[key] = status
@@ -73,7 +42,7 @@ export function updateSuggestionStatuses(
 
 export function suggestionStatusOf(
   statuses: SuggestionStatusMap,
-  item: Pick<ScriptSuggestion, 'group' | 'label' | 'detail'>,
+  item: Pick<ScriptSuggestion, 'key'>,
 ): SuggestionStatus {
   return statuses[suggestionKey(item)] ?? SuggestionStatus.PENDING
 }
