@@ -24,6 +24,8 @@
 
 ### Mastra（Agent）
 
+通过 `AGENT_PORT` 调用时，mock 与 Mastra 都由 [traceAgent](agent/trace-agent.ts) 统一记录。一次接口调用对应一次尝试，适配器内部轮询不额外计数。Mastra 查询已有运行后仅上报运行键摘要和复用标记，未确认时保留空值。脚本的 `trace` 字段只用于本地关联知识版本及业务对象。详见[调用记录与归因](../modules/agent-trace/README.md)。
+
 - 配置：`AGENT_PROVIDER=mastra`、`MASTRA_API_URL`（必填，`mastra dev` 默认 `http://localhost:4111`）、`MASTRA_API_KEY`（Mastra 开启鉴权时填写，作为 Bearer token 发送）、`MASTRA_AGY_WORKFLOW_ID`（默认 `agy-task`）、`MASTRA_CODEX_WORKFLOW_ID`（默认 `codex-task`）、`MASTRA_ENGINE`、各能力的 `MASTRA_*_ENGINE`、`MASTRA_REQUEST_TIMEOUT_MS`、`MASTRA_POLL_INTERVAL_MS`。
 - 引擎（CLI）按能力选择：`MASTRA_ENGINE=agy|codex`（默认 `agy`）为默认值，下列变量可单独覆盖，留空沿用默认值。`engineOf(能力)` 返回 `{ id: 'agy'|'codex', label: 'Mastra（<workflow> → <cli>）' }`；`engine` 为 `{ id: 'mastra' }`，label 展示默认引擎。
 
@@ -55,6 +57,7 @@
 - 幂等运行协议（runId 即调用方的幂等键；运行属于能力当前引擎对应的 workflow）：
   1. `GET /api/workflows/:id/runs/:runId?fields=result,error`：404 时 `POST /create-run?runId=` + `POST /start?runId=`（body `{ inputData }`）；`pending`（已创建未启动）时补发 start；`success` 直接复用结果；`running` 继续轮询。
   2. 每隔 `MASTRA_POLL_INTERVAL_MS` 轮询一次，直到终态。超过调用方超时 + 60 秒仍未结束时 `POST /runs/:runId/cancel`（尽力而为）并报超时。
+  3. 边做边交（`StructuredTaskInput.onPartialItems`，目前用于爆款内容采集，仅 codex）：以 `accept-edits`（workspace-write）在 `<tmp>/knowframe-agent-partial/<runId>` 里运行，提示词末尾追加说明，要求 codex 每确认一条就把它作为一行 JSON 追加到 `partial-items.jsonl`；每次轮询读取新增的完整行交给调用方，结束后读完剩余行并删除目录。目录按 runId 确定，worker 中途重启后重试仍读到同一个文件；agy 不启用，只返回最终结果。
 - 网络错误、请求超时、HTTP 408/429/5xx、轮询中运行记录消失（Mastra 内存存储重启）视为可重试；其他 4xx、运行终态不是 `success`、整体超时、返回格式不符视为不可重试。`create-run` 返回 404 说明 Mastra 中没有该 workflow，需检查 `MASTRA_AGY_WORKFLOW_ID` / `MASTRA_CODEX_WORKFLOW_ID`。
 
 ### OpenAI 兼容接口（大模型）
@@ -141,7 +144,8 @@
 ├── <能力>.module.ts      # 按 <能力>_PROVIDER 环境变量选择适配器
 └── adapters/
     ├── mock.adapter.ts
-    └── <服务名>.adapter.ts
+    ├── <服务名>.adapter.ts
+    └── <服务名>/         # 复杂适配器按协议客户端、输出解析与领域提示词拆分子模块（如 agent/adapters/mastra/）
 ```
 
 ## 新增适配器步骤

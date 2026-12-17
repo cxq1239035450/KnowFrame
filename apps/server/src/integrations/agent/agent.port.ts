@@ -8,6 +8,13 @@ import type { EngineInfo, ImageAsset } from '../integration.types'
 export const AGENT_PORT = Symbol('AGENT_PORT')
 
 export interface DraftVideoScriptInput {
+  /** 仅用于本地归因，适配器不得发送至外部服务。 */
+  trace?: {
+    subjectId: string
+    revision?: number
+    references?: Array<{ entryId: string; version: number }>
+    parentKey?: string
+  }
   /** 展开单章时使用相对时间轴。 */
   chapterDurationSec?: number
   /** 幂等键：相同键的重复调用复用同一次 Agent 运行的结果 */
@@ -109,6 +116,11 @@ export interface StructuredTaskInput {
   /** 返回结果必须符合的 JSON Schema（需满足 codex 的严格结构化输出规则） */
   outputSchema: Record<string, unknown>
   timeoutMs: number
+  /**
+   * 边做边交：Agent 每确认一条结果（结构同结果列表中的单个元素）就交给调用方，运行中断时已交出的条目不丢失。
+   * 同一条可能在重试或最终结果中再次出现，调用方需幂等处理；不支持的适配器不调用，只返回最终结果。
+   */
+  onPartialItems?: (items: Record<string, unknown>[]) => Promise<void>
 }
 
 export interface StructuredOutputResult {

@@ -1,8 +1,8 @@
 /**
  * @file Mastra Agent 适配器测试
- * @description 用替身 fetch 模拟 Mastra workflow HTTP API，验证幂等的创建/启动/轮询流程、运行复用、错误的可重试判定、超时取消、按能力选择 agy / codex 引擎，agy 超长提示词改由本机临时文件传递，以及脚本、画面代码、情报采集、视频分析、入库评估、产品三视图与角色设定图（提示词组装、限制仅读取本次工作目录与本次 agy 会话内的图片并校验签名、agy 回复不是 JSON 时从会话目录按修改时间取最新图片补回）各类调用的输入组装与结果解析。
+ * @description 用替身 fetch 模拟 Mastra workflow HTTP API，验证幂等的创建/启动/轮询流程、运行复用、错误的可重试判定、超时取消、按能力选择 agy / codex 引擎，agy 超长提示词改由本机临时文件传递，codex 边采边交（可写沙箱、专属目录、轮询交出新增条目，agy 不启用），以及脚本、画面代码、情报采集、视频分析、入库评估、产品三视图与角色设定图（提示词组装、限制仅读取本次工作目录与本次 agy 会话内的图片并校验签名、agy 回复不是 JSON 时从会话目录按修改时间取最新图片补回）各类调用的输入组装与结果解析。
  */
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
@@ -712,6 +712,61 @@ describe('MastraAgentAdapter', () => {
         mode: 'plan',
         jsonSchema: outputSchema,
       })
+    })
+
+    it('codex 边采边交：可写沙箱运行在专属目录，轮询时交出新增条目，结束后删除目录', async () => {
+      const item = { url: 'https://www.tiktok.com/@a/video/1' }
+      const output = { videos: [item, { url: 'https://www.tiktok.com/@a/video/2' }] }
+      let polls = 0
+      route({
+        get: () => {
+          polls += 1
+          if (polls === 1) return json({}, 404)
+          const start = calls.find(c => c.path.startsWith('/api/workflows/codex-task/start'))
+          const cwd = (start?.body as { inputData: { cwd: string } }).inputData.cwd
+          // 第一次轮询时条目还没写完整，之后补全换行
+          if (polls === 2) writeFileSync(join(cwd, 'partial-items.jsonl'), JSON.stringify(item))
+          if (polls === 3) {
+            writeFileSync(join(cwd, 'partial-items.jsonl'), `${JSON.stringify(item)}\nnot json\n`)
+            return json({ status: 'running' })
+          }
+          if (polls < 4) return json({ status: 'running' })
+          return json({
+            status: 'success',
+            result: { output: JSON.stringify(output), engine: 'codex', durationMs: 9 },
+          })
+        },
+      })
+      const delivered: Record<string, unknown>[][] = []
+      const adapter = createAdapter({ engines: { ...AGY_ENGINES, 'intel-social': 'codex' } })
+
+      const result = await adapter.collectSocialVideos({
+        ...taskInput,
+        onPartialItems: async items => {
+          delivered.push(items)
+        },
+      })
+
+      expect(result.output).toEqual(output)
+      expect(delivered).toEqual([[item]])
+      const start = calls.find(c => c.path.startsWith('/api/workflows/codex-task/start'))
+      const inputData = (start?.body as { inputData: Record<string, unknown> }).inputData
+      expect(inputData).toMatchObject({ mode: 'accept-edits', webSearch: true })
+      expect(inputData.task).toEqual(expect.stringContaining('partial-items.jsonl'))
+      expect(basename(String(inputData.cwd))).toBe('col-1-social')
+      expect(existsSync(String(inputData.cwd))).toBe(false)
+    })
+
+    it('agy 不支持边采边交：仍以只读模式运行，只返回最终结果', async () => {
+      const output = { videos: [] }
+      route({ get: runStates(json({}, 404), json(agyResult({ structured_output: output }))) })
+      const onPartialItems = jest.fn(async () => undefined)
+
+      await createAdapter().collectSocialVideos({ ...taskInput, onPartialItems })
+
+      expect(onPartialItems).not.toHaveBeenCalled()
+      expect(startBody().inputData).toMatchObject({ mode: 'plan', task: '采集热门视频' })
+      expect(startBody().inputData.cwd).toBeUndefined()
     })
 
     it('输出不是 JSON 时不可重试', async () => {
