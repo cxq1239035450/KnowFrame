@@ -9,6 +9,7 @@ import { parse } from 'dotenv'
 import { z } from 'zod'
 import { VIDEO_ANALYSIS_MAX_FRAMES } from '@knowframe/shared'
 import { WorkspaceKeysSchema } from '@common/workspace/workspace-access'
+import { WorkspaceMediaSecretSchema } from '@common/workspace/workspace-media'
 
 /** 尚未接入真实服务的能力共用；接入后为该能力单独声明可选值 */
 const providerSchema = z.enum(['mock']).default('mock')
@@ -40,6 +41,7 @@ export const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     WORKSPACE_ACCESS_KEYS: WorkspaceKeysSchema,
+    WORKSPACE_MEDIA_SECRET: WorkspaceMediaSecretSchema,
     SERVER_PORT: z.coerce.number().int().positive().default(3100),
     CORS_ORIGINS: z
       .string()

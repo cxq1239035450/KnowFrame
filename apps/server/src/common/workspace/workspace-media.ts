@@ -1,13 +1,39 @@
 /**
  * @file 企业工作空间媒体链接
- * @description 图片、视频标签无法附带工作空间头。只给当前空间的本地文件路径签发限时只读地址，不把访问密钥写入 URL。
+ * @description 图片、视频标签无法附带工作空间头。只给当前空间的本地文件路径签发限时只读地址，不把访问密钥写入 URL；支持配置持久化签名密钥供进程重启与多实例共享验签，未配置时回退进程内随机密钥。
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { WorkspaceIdSchema } from '@knowframe/shared'
+import { z } from 'zod'
 import { currentWorkspaceId } from './workspace-context'
 
-const signingKey = randomBytes(32)
+export const WORKSPACE_MEDIA_SECRET_MIN_LENGTH = 32
+
+export const WorkspaceMediaSecretSchema = z
+  .string()
+  .optional()
+  .transform((raw, ctx) => {
+    if (raw === undefined || raw === '') return undefined
+    const trimmed = raw.trim()
+    if (trimmed.length < WORKSPACE_MEDIA_SECRET_MIN_LENGTH || /\s/.test(trimmed)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `WORKSPACE_MEDIA_SECRET 至少需要 ${WORKSPACE_MEDIA_SECRET_MIN_LENGTH} 个不含空白的字符`,
+      })
+      return z.NEVER
+    }
+    return trimmed
+  })
+
+let signingKey: Buffer = randomBytes(32)
 const HOUR_MS = 60 * 60 * 1000
+
+/** 由基础设施模块在启动时注入配置；留空时重新生成进程内随机密钥 */
+export function configureWorkspaceMediaSecret(secret: string | undefined): void {
+  signingKey = secret
+    ? createHash('sha256').update(`knowframe-media-v1:${secret}`).digest()
+    : randomBytes(32)
+}
 
 function signature(path: string, workspace: string, expires: string): string {
   return createHmac('sha256', signingKey)

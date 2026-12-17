@@ -15,7 +15,12 @@ import {
   runCreatingWorkspace,
   runInWorkspace,
 } from '../workspace-context'
-import { mediaWorkspace, workspaceMediaUrl } from '../workspace-media'
+import {
+  configureWorkspaceMediaSecret,
+  mediaWorkspace,
+  workspaceMediaUrl,
+  WorkspaceMediaSecretSchema,
+} from '../workspace-media'
 
 const A = '878a06ae-b004-447d-9987-2efc6f8b770a'
 const B = '3ab8ab23-8782-49e1-9b85-e49b1a51d3a1'
@@ -91,6 +96,7 @@ describe('企业访问范围', () => {
 
 describe('媒体预览', () => {
   afterEach(() => {
+    configureWorkspaceMediaSecret(undefined)
     jest.useRealTimers()
   })
   it('只允许原企业、资源路径和有效时间，轮询可复用链接', () => {
@@ -107,6 +113,33 @@ describe('媒体预览', () => {
     expect(mediaWorkspace(path, { ...query, expires: '2000000000000' })).toBeUndefined()
     expect(mediaWorkspace('/api/v1/workspaces', query)).toBeUndefined()
     jest.setSystemTime(Number(query.expires))
+    expect(mediaWorkspace(path, query)).toBeUndefined()
+  })
+
+  it('配置持久化媒体签名密钥后跨重启或多实例共享验签，切换密钥后旧链接失效', () => {
+    expect(WorkspaceMediaSecretSchema.parse('')).toBeUndefined()
+    expect(WorkspaceMediaSecretSchema.safeParse('short-secret').success).toBe(false)
+    expect(
+      WorkspaceMediaSecretSchema.safeParse('secret with spaces 12345678901234567890').success,
+    ).toBe(false)
+
+    const secretA = WorkspaceMediaSecretSchema.parse('kf_media_secret_instance_shared_key_01')
+    const secretB = WorkspaceMediaSecretSchema.parse('kf_media_secret_instance_shared_key_02')
+    const path = '/api/v1/video-renders/' + A + '/media'
+    jest.useFakeTimers({ now: new Date('2026-01-01T10:01:00Z') })
+
+    configureWorkspaceMediaSecret(secretA)
+    const signedOnNode1 = runInWorkspace(A, () => workspaceMediaUrl(path))
+    const query = Object.fromEntries(new URL(signedOnNode1, 'http://localhost').searchParams)
+
+    // 模拟另一实例或重启后重新加载同一密钥
+    configureWorkspaceMediaSecret(undefined)
+    expect(mediaWorkspace(path, query)).toBeUndefined()
+    configureWorkspaceMediaSecret(secretA)
+    expect(mediaWorkspace(path, query)).toBe(A)
+
+    // 轮换为新密钥后旧签名立即失效
+    configureWorkspaceMediaSecret(secretB)
     expect(mediaWorkspace(path, query)).toBeUndefined()
   })
 })
