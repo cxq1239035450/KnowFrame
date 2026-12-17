@@ -1,6 +1,6 @@
 /**
  * @file 视频生成前审核服务
- * @description 生成前审核：保存草稿后提交 bot 校验，核对分镜资源、图片证据和实际配图编号并记录审核版本（productionHash）与用于说明失效原因的内容摘要（productionBasis），仅对当前轮次生效、只供用户决策，不自动改稿。脚本写好后不再自动审核；停用前已排队的脚本初审任务执行时只清空审核状态。
+ * @description 生成前审核：保存草稿后提交 bot 校验，核对分镜资源、图片证据和实际配图编号（附写脚本时使用的企业画像，画像读取失败时不附），总分与结论由服务端按维度分与问题严重度计算；记录审核版本（productionHash）与用于说明失效原因的内容摘要（productionBasis），仅对当前轮次生效、只供用户决策，不自动改稿。脚本写好后不再自动审核；停用前已排队的脚本初审任务执行时只清空审核状态。
  */
 import { InjectQueue } from '@nestjs/bullmq'
 import { Inject, Injectable, Logger } from '@nestjs/common'
@@ -10,6 +10,7 @@ import type { Queue } from 'bullmq'
 import { In, Repository } from 'typeorm'
 import {
   BotReviewStatus,
+  type EnterpriseProfileContent,
   SCORECARD_DIMENSIONS,
   ScorecardSubject,
   VideoDraftSource,
@@ -19,6 +20,7 @@ import type { Env } from '@configs/env.config'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
 import { REVIEWER_PORT, type ReviewerPort } from '@integrations/reviewer/reviewer.port'
+import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
 import { VideoGenerationEntity } from '../entities/video-generation.entity'
 import { assertShotResources } from '../clips/shot-resources'
 import { ReferenceImageService } from '../references/reference-image.service'
@@ -36,6 +38,7 @@ import {
 } from '../review/video-review.jobs'
 import { reviewStoryboard } from './storyboard-review'
 import { buildScriptReviewGuidance } from './script-review-material'
+import { scoreScriptReview } from './script-review-verdict'
 import { LIVE_JOB_STATES, toErrorMessage } from './video-studio.jobs'
 
 const ACTIVE_REVIEWS = [BotReviewStatus.PENDING, BotReviewStatus.RUNNING]
@@ -72,6 +75,7 @@ export class VideoScriptReviewService {
     private readonly referenceImages: ReferenceImageService,
     private readonly reviewAssets: VideoReviewAssetsService,
     private readonly history: VideoDraftHistoryService,
+    private readonly enterpriseProfiles: EnterpriseProfileQueryService,
   ) {
     this.reviewTimeoutMs = config.get('RAKAZO_REVIEW_TIMEOUT_MS', { infer: true })
   }
@@ -210,17 +214,23 @@ export class VideoScriptReviewService {
       creativeBasis: generation.creativeBasis,
       captionsEnabled: generation.captionsEnabled ?? true,
       trade: generation.tradeOptions ?? null,
+      enterpriseProfile: await this.loadEnterpriseProfile(generation),
     }
-    const { scorecard, durationMs } = await reviewStoryboard(this.reviewer, material, {
-      idempotencyKey: reviewKey,
-      subject: ScorecardSubject.VIDEO_SCRIPT,
-      guidance: buildScriptReviewGuidance({
-        trade: generation.tradeOptions,
-        captionsEnabled: generation.captionsEnabled,
-      }),
-      dimensions: SCORECARD_DIMENSIONS[ScorecardSubject.VIDEO_SCRIPT],
-      timeoutMs: this.reviewTimeoutMs,
-    })
+    const { scorecard: botScorecard, durationMs } = await reviewStoryboard(
+      this.reviewer,
+      material,
+      {
+        idempotencyKey: reviewKey,
+        subject: ScorecardSubject.VIDEO_SCRIPT,
+        guidance: buildScriptReviewGuidance({
+          trade: generation.tradeOptions,
+          captionsEnabled: generation.captionsEnabled,
+        }),
+        dimensions: SCORECARD_DIMENSIONS[ScorecardSubject.VIDEO_SCRIPT],
+        timeoutMs: this.reviewTimeoutMs,
+      },
+    )
+    const scorecard = scoreScriptReview(botScorecard)
     const update = await this.generationRepository.update(
       {
         id: generationId,
@@ -248,6 +258,25 @@ export class VideoScriptReviewService {
       applied: Boolean(update.affected),
     })
     return { id: generationId, skipped: false }
+  }
+
+  /** 与写脚本时同一份企业画像；读不到时审核照常进行，只是少了这份事实来源 */
+  private async loadEnterpriseProfile(
+    generation: VideoGenerationEntity,
+  ): Promise<EnterpriseProfileContent | null> {
+    if (!generation.tradeOptions && !generation.enterpriseProfileId) return null
+    try {
+      return await this.enterpriseProfiles.resolveContentOrNull(
+        generation.enterpriseProfileId ?? null,
+      )
+    } catch (error) {
+      this.logger.warn({
+        msg: '生成前审核读取企业画像失败，本次不附画像',
+        generationId: generation.id,
+        reason: toErrorMessage(error),
+      })
+      return null
+    }
   }
 
   /** 停用脚本初审前已排队的初审任务：不再执行，把审核状态还原为未提交 */

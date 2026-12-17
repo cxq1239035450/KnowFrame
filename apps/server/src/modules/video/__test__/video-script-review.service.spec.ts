@@ -1,6 +1,6 @@
 /**
  * @file 视频生成前审核测试
- * @description 验证生成前审核使用当前视觉证据评分并记录审核版本、仅供用户决策不自动改稿、不发布脚本落定事件，失败重试时不误用旧结果，以及停用前排队的脚本初审任务被跳过并还原审核状态。
+ * @description 验证生成前审核使用当前视觉证据评分并记录审核版本、附上企业画像（读取失败时不附）、总分与结论由服务端计算、仅供用户决策不自动改稿、不发布脚本落定事件，失败重试时不误用旧结果，以及停用前排队的脚本初审任务被跳过并还原审核状态。
  */
 import { Logger } from '@nestjs/common'
 import { UnrecoverableError } from 'bullmq'
@@ -68,7 +68,11 @@ const lowScorecard = (overrides: Partial<Scorecard> = {}): Scorecard => ({
   subject: ScorecardSubject.VIDEO_SCRIPT,
   verdict: ScorecardVerdict.REVISE,
   score: 68,
-  dimensions: [{ key: 'hook', label: '开场钩子', score: 65, comment: '不够抓人' }],
+  dimensions: [
+    { key: 'materials', label: '素材', score: 6, comment: '缺少侧面' },
+    { key: 'script', label: '剧本', score: 7, comment: '钩子不够抓人' },
+    { key: 'camera', label: '运镜', score: 7, comment: '可执行' },
+  ],
   issues: [
     {
       type: '钩子偏弱',
@@ -90,6 +94,7 @@ describe('VideoScriptReviewService', () => {
   let service: VideoScriptReviewService
   let processor: VideoReviewProcessor
   let describeAssets: jest.Mock
+  let resolveProfile: jest.Mock
 
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
@@ -99,6 +104,7 @@ describe('VideoScriptReviewService', () => {
     reviewQueue = new FakeQueue()
     reviewer = new MockReviewerAdapter()
     describeAssets = jest.fn(async () => '首帧只有正面，缺少耳机侧面细节')
+    resolveProfile = jest.fn(async () => null)
     service = new VideoScriptReviewService(
       generations as never,
       reviewQueue as never,
@@ -110,6 +116,7 @@ describe('VideoScriptReviewService', () => {
       } as never,
       { describe: describeAssets } as never,
       createDraftHistory(generations),
+      { resolveContentOrNull: resolveProfile } as never,
     )
     processor = new VideoReviewProcessor(service, {} as never)
   })
@@ -120,7 +127,9 @@ describe('VideoScriptReviewService', () => {
     const row = generations.seed(
       scripted({ scriptReviewStatus: null, scriptReviewAttempt: 0, draftRevision: 3 }),
     )
-    await expect(service.submit(row as VideoGenerationEntity, { script: '新脚本' })).resolves.toBe(1)
+    await expect(service.submit(row as VideoGenerationEntity, { script: '新脚本' })).resolves.toBe(
+      1,
+    )
     expect(row).toMatchObject({
       script: '新脚本',
       attempt: 2,
@@ -323,11 +332,65 @@ describe('VideoScriptReviewService', () => {
     expect(material).toContain('整段一次生成')
     expect(review.mock.calls[0]![0].guidance).toContain('素材、剧本和运镜')
     expect(row.scriptReviewScorecard?.issues).toEqual(scorecard.issues)
+    expect(row.scriptReviewScorecard).toMatchObject({ score: 67, verdict: ScorecardVerdict.REVISE })
     expect(row).toMatchObject({
       status: VideoGenerationStatus.SCRIPTED,
       scriptReviewStatus: BotReviewStatus.COMPLETED,
       attempt: 1,
     })
     expect(reviewQueue.jobs).toHaveLength(0)
+  })
+
+  it('按维度分重算总分与结论：维度达标且无高严重度问题时合格，不沿用 bot 的低分结论', async () => {
+    const scorecard = lowScorecard({
+      verdict: ScorecardVerdict.FAIL,
+      score: 39,
+      dimensions: [
+        { key: 'materials', label: '素材', score: 7, comment: '' },
+        { key: 'script', label: '剧本', score: 8, comment: '' },
+        { key: 'camera', label: '运镜', score: 8, comment: '' },
+      ],
+      issues: [
+        { type: '运镜', severity: ScorecardIssueSeverity.LOW, description: '可放慢', ref: 'S1' },
+      ],
+    })
+    jest.spyOn(reviewer, 'review').mockResolvedValue({ scorecard, durationMs: 50 })
+    const row = generations.seed(scripted())
+    await processor.process(reviewJob({ generationId: row.id, reviewAttempt: 1 }))
+    expect(row.scriptReviewScorecard).toMatchObject({ score: 77, verdict: ScorecardVerdict.PASS })
+  })
+
+  it('把写脚本时使用的企业画像交给 Bot；读取失败时照常审核且不附画像', async () => {
+    const review = jest.spyOn(reviewer, 'review')
+    resolveProfile.mockResolvedValueOnce({
+      name: 'DQSV',
+      industry: '工业阀门',
+      summary: '始创于 2010 年',
+      products: [],
+      applications: [],
+      targetCustomers: [],
+      sellingPoints: [],
+      keywords: [],
+      hashtags: [],
+      wantedContent: [],
+      excludedContent: [],
+    })
+    const profileId = '00000000-0000-4000-8000-000000000001'
+    const row = generations.seed(scripted({ enterpriseProfileId: profileId }))
+    await processor.process(reviewJob({ generationId: row.id, reviewAttempt: 1 }))
+    expect(resolveProfile).toHaveBeenCalledWith(profileId)
+    expect(review.mock.calls[0]![0].material).toContain('简介：始创于 2010 年')
+
+    resolveProfile.mockRejectedValueOnce(new Error('画像读取失败'))
+    const other = generations.seed(scripted({ enterpriseProfileId: profileId }))
+    await processor.process(reviewJob({ generationId: other.id, reviewAttempt: 1 }))
+    expect(review.mock.calls.at(-1)![0].material).not.toContain('企业画像（由企业官网整理）')
+    expect(other.scriptReviewStatus).toBe(BotReviewStatus.COMPLETED)
+  })
+
+  it('没有关联企业画像的自由创作不读取画像', async () => {
+    const row = generations.seed(scripted({ enterpriseProfileId: null, tradeOptions: null }))
+    await processor.process(reviewJob({ generationId: row.id, reviewAttempt: 1 }))
+    expect(resolveProfile).not.toHaveBeenCalled()
   })
 })

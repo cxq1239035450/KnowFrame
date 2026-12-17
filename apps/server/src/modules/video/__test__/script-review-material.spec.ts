@@ -2,7 +2,11 @@
  * @file 视频脚本校验材料测试
  * @description 验证审核材料中的制作要求、素材、创作与引用依据、外贸预设和发布文案。核对实际分组的段内时间、衔接与模型图号。
  */
-import { VideoTradePresetId } from '@knowframe/shared'
+import {
+  type EnterpriseProfileContent,
+  PersonaConfidence,
+  VideoTradePresetId,
+} from '@knowframe/shared'
 import {
   buildScriptReviewGuidance,
   buildScriptReviewMaterial,
@@ -54,6 +58,23 @@ const input: ScriptReviewMaterialInput = {
     rationale: '借鉴 T1 的前 2 秒对比',
     refs: ['T1', 'K1'],
   },
+}
+
+const profileContent: EnterpriseProfileContent = {
+  name: 'DQSV',
+  summary: '始创于 2010 年的工业阀门制造商，出厂测试可达 ANSI Class VI。',
+  industry: '工业阀门制造',
+  products: [{ name: '控制阀', category: '阀门', description: '高压差工况调节' }],
+  applications: ['油气'],
+  targetCustomers: ['EPC 采购经理'],
+  sellingPoints: ['出厂测试'],
+  markets: ['中东'],
+  keywords: ['control valve'],
+  hashtags: ['#controlvalve'],
+  wantedContent: ['阀门剖面演示'],
+  excludedContent: ['家装水管维修'],
+  confidence: PersonaConfidence.MEDIUM,
+  evidence: [{ url: 'https://dqsvalve.com/about', note: '公司简介' }],
 }
 
 describe('buildScriptReviewMaterial', () => {
@@ -149,6 +170,28 @@ describe('buildScriptReviewMaterial', () => {
     expect(material).toContain('- 参考资料：T1、K1')
     expect(buildScriptReviewGuidance(input)).toContain('P1、T1、K1')
     expect(material).not.toContain('## 校验要求')
+  })
+
+  it('附上写脚本时使用的企业画像要点，没有画像时不出现该段', () => {
+    const material = buildScriptReviewMaterial({
+      ...input,
+      enterpriseProfile: profileContent,
+    })
+    expect(material).toContain('## 写脚本时使用的企业画像（由企业官网整理）')
+    expect(material).toContain('简介：始创于 2010 年的工业阀门制造商，出厂测试可达 ANSI Class VI。')
+    expect(buildScriptReviewMaterial(input)).not.toContain('企业画像（由企业官网整理）')
+  })
+
+  it('审核要求把企业画像列为事实来源，说明制作约定、评分标准与严重度，结论由系统计算', () => {
+    const guidance = buildScriptReviewGuidance(input)
+    expect(guidance).toContain('写脚本时使用的企业画像')
+    expect(guidance).toContain('负面提示词排除 on-screen text、subtitles、captions 是正确设置')
+    expect(guidance).toContain('各段单独编号')
+    expect(guidance).toContain('不因此扣分或要求补拍')
+    expect(guidance).toContain('9–10 可以直接生成')
+    expect(guidance).toContain('0–2 无法生成')
+    expect(guidance).toContain('同一根因只列一条')
+    expect(guidance).toContain('总分与结论由系统按维度分和问题严重度计算')
   })
 
   it('制作要求中包含内容风格与画面风格，未指定时标注未指定', () => {

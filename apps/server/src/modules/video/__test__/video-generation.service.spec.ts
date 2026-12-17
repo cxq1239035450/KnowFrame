@@ -207,6 +207,7 @@ describe('VideoGenerationService', () => {
       referenceImages as never,
       { describe: jest.fn(async () => '设定图可见耳机正面和背面') } as never,
       createDraftHistory(repository),
+      { resolveContentOrNull: jest.fn(async () => null) } as never,
     )
     service = createGenerationService({
       repository,
@@ -1180,6 +1181,7 @@ describe('VideoGenerationService', () => {
 
     const row = repository.seed({ ...scripted, clipAudio: false })
     await reviewDraft(row, { clipAudio: true })
+    row.scriptReviewScorecard = { ...row.scriptReviewScorecard!, verdict: 'pass' }
     expect(await service.render(row.id, { clipAudio: true })).toMatchObject({ clipAudio: true })
     expect(clips.validateRender).toHaveBeenLastCalledWith(
       expect.objectContaining({ clipAudio: true }),

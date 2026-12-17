@@ -1,9 +1,11 @@
 /**
  * @file 视频脚本校验材料
- * @description 依据真实片段边界组织素材证据、时间线、衔接状态和分镜配图编号，引导 Bot 核查剧本、素材与运镜。图片 ID 和文件名不进入审核文本。
+ * @description 依据真实片段边界组织素材证据、时间线、衔接状态和分镜配图编号，并附上写脚本时使用的企业画像要点，引导 Bot 核查剧本、素材与运镜。审核要求单独给出评分标准、严重度定义与不应判为问题的制作约定（字幕后期烧录、模型图按段编号）。图片 ID 和文件名不进入审核文本。
  */
 import {
+  buildEnterpriseProfileDigest,
   type Citation,
+  type EnterpriseProfileContent,
   findPublishMarket,
   type OutputLanguage,
   type PublishMarket,
@@ -62,6 +64,8 @@ export interface ScriptReviewMaterialInput {
   captionsEnabled?: boolean
   /** 外贸预设配置；自由创作为空 */
   trade?: VideoTradeOptions | null
+  /** 写脚本时使用的企业画像；脚本可引用其中的企业信息 */
+  enterpriseProfile?: EnterpriseProfileContent | null
 }
 
 const formatSec = (value: number): string => `${Math.round(value * 10) / 10}`
@@ -224,6 +228,13 @@ export function buildScriptReviewMaterial(
         ]
       : []),
     '',
+    ...(input.enterpriseProfile
+      ? [
+          '## 写脚本时使用的企业画像（由企业官网整理）',
+          buildEnterpriseProfileDigest(input.enterpriseProfile),
+          '',
+        ]
+      : []),
     '## 写脚本时参考的行业版位画像与爆款规律',
     ...intelCitations(input),
     '',
@@ -262,11 +273,15 @@ export function buildScriptReviewGuidance(
 ): string {
   return [
     '## 校验要求',
-    '- 分别分析素材、剧本和运镜。逐段对照现有素材、镜头时长、提示词和负面限制，指出冲突。不得把 AI 设定图当作实拍证明。',
-    '- 每个具体缺口单列为 issue，type 使用“素材”“剧本”或“运镜”，description 写明缺什么、影响哪一段、用户如何补充或改写。需要补拍时说明主体、角度和动作；能通过改稿解决时给出可执行的替换建议。无缺口时不要凑数。',
-    '- 区分用户必须提供的事实或素材与可由脚本改写解决的问题。不得擅自补造证明、数据和客户案例。',
+    '- 这是生成前审核：画面由 AI 视频模型按参考图生成。分别分析素材、剧本和运镜，逐段对照现有素材、镜头时长、提示词和负面限制，指出冲突。',
+    '- 事实来源包括用户素材、写脚本时使用的企业画像和引用的知识库资料。与其中任一来源一致的企业信息、产品、参数、认证和能力不算编造；三者都找不到依据或与依据冲突的才算编造。不得擅自补造证明、数据和客户案例。',
+    '- 素材：场景、人物、道具使用 AI 参考图是正常的制作方式，不因此扣分或要求补拍。AI 设定图不能当作实拍证明，只有画面把 AI 内容呈现为真实检测读数、工厂实景、出货或客户现场时才提出。',
+    '- 以下是本系统的制作约定，不是问题：字幕（开启时）由后期烧录，视频模型不生成文字，所以负面提示词排除 on-screen text、subtitles、captions 是正确设置；“模型图 N”是该段实际提交给视频模型的图片序号，各段单独编号，与图库的“参考图 N”不同。',
+    '- 每个维度按以下标准打 0–10 的整数分：9–10 可以直接生成；7–8 只有小问题，按建议改稿即可；5–6 有会明显影响成片的问题；3–4 多处需要重写或补素材；0–2 无法生成。',
+    '- 严重度：high 表示会导致成片事实错误、违规或无法生成；medium 表示明显影响理解、观感或转化；low 表示优化建议，包括“补拍会更好”的素材。',
+    '- 每个具体缺口单列为 issue，type 使用“素材”“剧本”或“运镜”，description 写明缺什么、影响哪一段、用户如何补充或改写。需要补拍时说明主体、角度和动作；能通过改稿解决时给出可执行的替换建议。同一根因只列一条（例如同一处无依据的表述同时出现在字幕和发布文案中），按严重度从高到低排列，最多列 10 条，无缺口时不要凑数。',
+    '- 区分用户必须提供的事实或素材与可由脚本改写解决的问题。',
     '- summary 用简短中文概括优先要补充的内容或已满足的条件，最多 100 字。不要重复列出各项分数。',
-    '- 按给定的评分维度逐项评分，并检查脚本与发布文案中的事实是否都能在用户素材或引用资料中找到依据。',
     '- 检查受众定位、开场钩子与节奏是否符合行业版位画像与爆款规律（有的话），Hashtag 是否与内容相关。',
     ...tradeChecks(input.trade),
     ...(input.captionsEnabled === false
@@ -275,5 +290,6 @@ export function buildScriptReviewGuidance(
         ]
       : []),
     '- 问题的 ref 使用分段编号（如 S1）或资料编号（如 P1、T1、K1）；整体性问题 ref 填 null。',
+    '- 总分与结论由系统按维度分和问题严重度计算，score 与 verdict 照常填写即可。',
   ].join('\n')
 }
