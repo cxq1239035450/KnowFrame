@@ -1,9 +1,10 @@
 /**
  * @file 采集执行服务测试
- * @description 验证 Agent 与爬虫两种采集方式：新资料带批次 id 保存、批次在提交后才下发校验、没有新资料时直接完成、不直接写入知识库、重试时不重复采集；爆款内容批次交给爆款内容采集服务，有内容时同时下发校验与爆款规律总结，没有内容时直接完成。
+ * @description 验证 Agent 与爬虫两种采集方式：新资料带批次 id 保存、批次在提交后才下发校验、没有新资料时直接完成、不直接写入知识库、重试时不重复采集；爆款内容批次交给爆款内容采集服务，有内容时同时下发校验与爆款规律总结，没有内容时直接完成，最终失败时已边采边写入内容的按已有内容结束。区分 Agent 产出和爬虫批次，重试不重复反馈。
  */
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import {
+  AgentFeedbackKind,
   BotReviewStatus,
   IntelCollectionStatus,
   IntelCollector,
@@ -69,6 +70,7 @@ describe('IntelCollectService', () => {
   let agent: MockAgentAdapter
   let crawler: MockCrawlerAdapter
   let service: IntelCollectService
+  const feedback = jest.fn()
 
   const jobOf = (collection: IntelCollectionEntity): IntelCollectJobData => ({
     collectionId: collection.id,
@@ -77,6 +79,7 @@ describe('IntelCollectService', () => {
   })
 
   beforeEach(() => {
+    feedback.mockClear()
     enterpriseProfiles.resolveContentForPrompt.mockReset().mockResolvedValue(null)
     enterpriseProfiles.resolveContentOrNull.mockReset().mockResolvedValue(null)
     collections = new InMemoryRepository<IntelCollectionEntity>()
@@ -102,6 +105,7 @@ describe('IntelCollectService', () => {
       ),
       trendSummaryServiceOf({ collections, queue, videos, topics, agent }),
       enterpriseProfiles as never,
+      { feedback } as never,
     )
   })
 
@@ -156,6 +160,14 @@ describe('IntelCollectService', () => {
 
     expect(collect).toHaveBeenCalledWith(
       expect.objectContaining({ idempotencyKey: `${collection.id}-collect`, maxItems: 10 }),
+    )
+    expect(feedback).toHaveBeenCalledWith(
+      { operation: 'collectIntel', key: `${collection.id}-collect` },
+      {
+        kind: AgentFeedbackKind.OUTPUT,
+        eventKey: `output-${collection.id}`,
+        metrics: { itemCount: 1, newItemCount: 1, partial: 0 },
+      },
     )
     expect(result).toEqual({
       collectionId: collection.id,
@@ -214,6 +226,7 @@ describe('IntelCollectService', () => {
     // 行业动态 3 条，其中最后一条与第一条重复
     expect(result.itemCount).toBe(2)
     expect(agentCollect).not.toHaveBeenCalled()
+    expect(feedback).not.toHaveBeenCalled()
     expect(collections.rows.get(collection.id)).toMatchObject({
       engine: 'firecrawl',
       newItemCount: 2,
@@ -251,6 +264,7 @@ describe('IntelCollectService', () => {
     const again = await service.collect(jobOf(collection))
 
     expect(again.skipped).toBe(true)
+    expect(feedback).toHaveBeenCalledTimes(1)
     expect(collect).not.toHaveBeenCalled()
     expect(queue.add).toHaveBeenCalledTimes(2)
     expect(queue.jobs).toHaveLength(1)
@@ -284,5 +298,23 @@ describe('IntelCollectService', () => {
       error: 'timeout',
     })
     expect(collections.rows.get(reviewing.id)!.status).toBe(IntelCollectionStatus.REVIEWING)
+  })
+
+  it('爆款内容批次最终失败时已边采边写入内容：按已有内容结束并下发校验与总结', async () => {
+    const collection = collections.seed(socialCollectionRow(null))
+    jest.spyOn(agent, 'collectSocialVideos').mockImplementation(async input => {
+      const { output } = await new MockAgentAdapter().collectSocialVideos(input)
+      await input.onPartialItems?.(output.videos as Record<string, unknown>[])
+      throw new Error('job stalled more than allowable limit')
+    })
+    await expect(service.collect(jobOf(collection))).rejects.toThrow('stalled')
+
+    await service.markFailed(jobOf(collection), new Error('job stalled more than allowable limit'))
+
+    expect(collections.rows.get(collection.id)).toMatchObject({
+      status: IntelCollectionStatus.REVIEWING,
+      itemCount: 2,
+    })
+    expect(queue.jobs.map(job => job.name)).toEqual(['intel-review', 'intel-summary'])
   })
 })

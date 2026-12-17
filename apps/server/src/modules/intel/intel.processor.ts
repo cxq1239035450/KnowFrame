@@ -1,6 +1,6 @@
 /**
  * @file 情报队列处理器
- * @description 消费 intel 队列，按任务名分派采集、bot 校验、用户画像推断、爆款规律总结与定时采集检查（到期判断取计划触发时刻，而不是延迟任务的创建时间）；不可重试的外部错误直接判定失败。最终失败时：采集任务把批次标记为 failed；校验任务记录校验失败；画像任务把画像标记为 failed；总结任务把批次的总结标记为 failed；定时采集检查只记录日志（已创建的批次不受影响，下一分钟的检查在补跑窗口内重新派发）。只在 worker 中注册。
+ * @description 消费 intel 队列，按任务名分派采集、bot 校验、用户画像推断、爆款规律总结与定时采集检查（到期判断取计划触发时刻，而不是延迟任务的创建时间）；不可重试的外部错误直接判定失败。采集一次耗时较长，worker 重启导致的 stalled 多容忍几次（Agent 运行按幂等键复用）。最终失败时：采集任务把批次标记为 failed（爆款内容批次已边采边写入内容时按已有内容结束采集）；校验任务记录校验失败；画像任务把画像标记为 failed；总结任务把批次的总结标记为 failed；定时采集检查只记录日志（已创建的批次不受影响，下一分钟的检查在补跑窗口内重新派发）。只在 worker 中注册。
  */
 import { Processor } from '@nestjs/bullmq'
 import { Logger } from '@nestjs/common'
@@ -25,6 +25,8 @@ import { AudiencePersonaService } from './personas/audience-persona.service'
 import { IntelReviewService } from './review/intel-review.service'
 import { IntelScheduleService } from './schedule/intel-schedule.service'
 import { TrendSummaryService } from './summaries/trend-summary.service'
+
+export const INTEL_MAX_STALLED_COUNT = 5
 
 type IntelJob = Job<
   | IntelCollectJobData
@@ -65,7 +67,9 @@ export function scheduledFireTime(job: Pick<Job, 'timestamp' | 'opts'>): Date {
   return new Date(job.timestamp + (job.opts.delay ?? 0))
 }
 
-@Processor(QueueName.INTEL)
+// 采集一次要跑十几分钟，开发时 worker 热重载或进程被杀都会让任务 stalled；Agent 运行按幂等键复用，
+// 多容忍几次 stalled 让任务回到队列继续等同一次运行的结果，而不是直接判定失败
+@Processor(QueueName.INTEL, { maxStalledCount: INTEL_MAX_STALLED_COUNT })
 export class IntelProcessor extends WorkspaceWorkerHost<IntelJob, IntelJobResult> {
   private readonly logger = new Logger(IntelProcessor.name)
 

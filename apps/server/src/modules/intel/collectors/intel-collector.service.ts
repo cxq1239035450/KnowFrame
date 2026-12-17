@@ -8,6 +8,7 @@ import { IntelCollector, type IntelSourceType } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
 import { CRAWLER_PORT, type CrawlerPort } from '@integrations/crawler/crawler.port'
+import { collectJobId } from '../intel.types'
 import type { CollectedDocument } from '../pipeline/intel-pipeline'
 import { buildIntelCollectPrompt } from './intel-collect-prompt'
 
@@ -56,7 +57,7 @@ export class IntelCollectorService {
 
   private async collectByAgent(request: CollectRequest): Promise<CollectOutcome> {
     const result = await this.agent.collectIntel({
-      idempotencyKey: `${request.collectionId}-collect`,
+      idempotencyKey: collectJobId({ id: request.collectionId }),
       prompt: buildIntelCollectPrompt({
         keywords: request.keywords,
         sourceTypes: request.sourceTypes,

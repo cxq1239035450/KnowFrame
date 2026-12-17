@@ -15,6 +15,12 @@
 
 创建批次省略 `profileId` 时使用当前企业。显式传入时必须与当前企业一致且画像已生成完成，否则返回 409。采集时只读取本企业画像。画像暂不可用时，仍可按批次条件采集。画像要点（企业、产品、目标客户、想要 / 不想要的内容等）进入采集提示词，让 Agent 优先采集与企业相关的内容；爆款内容采集后还会用画像“不想要的内容”做确定性的关键词过滤，命中的内容直接丢弃（记录日志）。定时器逐个进入企业工作空间，仅读取该企业启用的配置。每个批次及后续任务都保留原企业，单个企业的派发失败不影响其他企业。
 
+## Agent 调用反馈
+
+只有成功更新批次状态的执行才向对应的 Agent 调用写入一条 `output`。热点资讯和爆款内容分别关联 `collectIntel` 与 `collectSocialVideos`，爬虫批次不参与。指标 `itemCount` 为本批有效条数，`newItemCount` 为首次采到的条数。完整结束时 `partial=0`，爆款采集中断后保留已落库的部分结果时 `partial=1`。中途进度不重复计数，完整空批次也记录零条。
+
+评分表保存成功后按校验轮次记录 `review` 与分数。重试复用已保存评分表时不重复记分。热点资讯候选保留原批次 ID 和采集方式，以便审批完成后追溯采集调用。批次评分和单条候选审批分开统计。
+
 ## 爆款内容检索策略
 
 爆款内容采集有三项**检索策略**（`searchStrategies`，枚举 `SocialSearchStrategy`），用来减少与以往批次重复、扩大召回。行业采集配置保存默认取值（新建默认全部启用），手动采集可以改选，不传时取配置的取值，没有配置时全部启用；定时批次沿用配置的取值，批次记录本次实际使用的策略：
@@ -42,7 +48,7 @@
 | `social/social-url.ts`                                                | 纯函数：链接归一化（去跟踪参数）、去重键 `url_key`、YouTube 链接改写为 Shorts 链接                                                                                                                                                                                                                                                                                                                                                |
 | `social/social-profile-filter.ts`                                     | 纯函数：企业画像“不想要的内容”关键词过滤（标题、描述、内容标签、Hashtag 的不区分大小写子串匹配），返回命中的关键词                                                                                                                                                                                                                                                                                                                |
 | `social/social-labels.ts`                                             | 版位链接形态、搜索站内限定与数据依据的中文说明                                                                                                                                                                                                                                                                                                                                                                                    |
-| `social/social-collect.service.ts`                                    | 爆款内容采集：Agent 联网采集（提示词可带企业画像要点，按批次检索策略查询近期已采集链接、轮换搜索角度、扩充搜索词）→ 规范化 → 画像“不想要的内容”过滤（命中的丢弃并记日志）→ 按 `url_key` 写入新内容、合并已有内容（只用非空新数据覆盖）→ 批次记录 `videoIds` → 有首次采集到的内容时发布 `intel.social.collected`                                                                                                                   |
+| `social/social-collect.service.ts`                                    | 爆款内容采集：Agent 联网采集（提示词可带企业画像要点，按批次检索策略查询近期已采集链接、轮换搜索角度、扩充搜索词）→ 规范化 → 画像“不想要的内容”过滤（命中的丢弃并记日志）→ 按 `url_key` 写入新内容、合并已有内容（只用非空新数据覆盖）→ 批次记录 `videoIds` → 有首次采集到的内容时发布 `intel.social.collected`；Agent 边采边交的内容随时写入并记到采集中的批次上（页面采集中即可看到），重试耗尽或 worker 反复中断时按已写入内容结束采集（`completeWithPartial`，原因记在 `error`）                                                                                                                   |
 | `social/social-video.service.ts`                                      | 爆款内容查询（版位、平台、行业采集配置、标签、市场、语言、批次、时间过滤，最近 / 播放量排序）                                                                                                                                                                                                                                                                                                                                     |
 | `personas/audience-persona-prompt.ts`                                 | 纯函数：挑选依据内容（播放量优先）、画像推断提示词与输出 JSON Schema（依据链接限定为提供的内容链接）                                                                                                                                                                                                                                                                                                                              |
 | `personas/audience-persona-normalize.ts`                              | 纯函数：规整 Agent 返回的画像，依据只保留提供的内容链接                                                                                                                                                                                                                                                                                                                                                                           |
@@ -100,7 +106,7 @@
 ```text
 collecting ─┬─► reviewing ─► completed
             ├─► completed（没有新资料 / 没有采集到内容，跳过校验）
-            └─► failed（采集重试耗尽或下发失败）
+            └─► failed（采集重试耗尽或下发失败；爆款内容批次已边采边写入内容时改为按已有内容进入 reviewing）
 
 completed（校验失败 / 提交候选或生成画像失败）─► reviewing（重新校验，reviewAttempt + 1）
 ```

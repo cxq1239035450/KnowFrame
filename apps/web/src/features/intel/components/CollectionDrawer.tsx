@@ -1,9 +1,9 @@
 /**
  * @file 采集批次详情抽屉
- * @description 展示采集批次的参数、状态、bot 评分表（失败可重新校验；采集成功但没有内容时不展示评分表）、爆款内容批次的爆款规律总结，以及该批次采集到的内容。顶部只显示一条优先级最高的提示（刷新或重新校验失败、采集失败、没有内容），采集失败或没有内容时提供“重新采集”（按原参数打开新建采集）；批次完成后主按钮进入本批结果列表，有入库候选时可去审批。采集、校验或总结进行中由 hook 自动轮询。
+ * @description 展示采集批次的参数、状态、bot 评分表（失败可重新校验；采集成功但没有内容时不展示评分表）、爆款内容批次的爆款规律总结，以及该批次采集到的内容（采集中边采边存的内容随轮询陆续出现）。顶部只显示一条优先级最高的提示（刷新或重新校验失败、采集失败、没有内容），采集失败或没有内容时提供“重新采集”（按原参数打开新建采集）；批次完成后主按钮进入本批结果列表，有入库候选时可去审批。采集、校验或总结进行中由 hook 自动轮询。
  */
 import { ArrowRightOutlined, AuditOutlined, RedoOutlined } from '@ant-design/icons'
-import type { IntelCollection } from '@knowframe/shared'
+import { type IntelCollection, IntelCollectionStatus } from '@knowframe/shared'
 import { Button, Drawer, Flex, Result, Spin, Typography } from 'antd'
 import { Link } from 'react-router'
 import { NoticeAlert } from '@/components/NoticeAlert'
@@ -86,11 +86,10 @@ export function CollectionDrawer({
               kind: 'error',
               title: `重新校验失败：${getErrorMessage(retry.error)}`,
             },
-            collection.error && {
-              kind: 'failure',
-              title: `采集失败：${collection.error}`,
-              action: recollect,
-            },
+            collection.error &&
+              (collection.status === IntelCollectionStatus.FAILED
+                ? { kind: 'failure', title: `采集失败：${collection.error}`, action: recollect }
+                : { kind: 'notice', title: collection.error }),
             empty && { kind: 'notice', title: empty.reason, help: empty.advice, action: recollect },
           ]}
         />
@@ -113,7 +112,12 @@ export function CollectionDrawer({
             onOpen={onOpenVideo}
             size="small"
             pageSize={10}
-            emptyText="这个批次没有采集到爆款内容"
+            emptyText={
+              collection.status === IntelCollectionStatus.COLLECTING
+                ? '正在采集，找到的内容会陆续出现在这里'
+                : '这个批次没有采集到爆款内容'
+            }
+            poll={collection.status === IntelCollectionStatus.COLLECTING}
           />
         ) : (
           <CollectionItemsTable key={collection.id} collectionId={collection.id} />

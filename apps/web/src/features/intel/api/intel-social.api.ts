@@ -1,6 +1,6 @@
 /**
  * @file 行业采集配置、爆款内容与用户画像接口及 Query hooks
- * @description 封装行业采集配置的列表、新增、修改（含启停；名称重复时服务端返回 409）、关联历史数据数量与删除（软删除，删除后刷新配置、定时状态、企业画像与带配置名称的批次、资讯、内容、画像列表），爆款内容的列表与详情，用户画像的列表（默认每个行业采集配置 × 版位 × 市场 × 语言的最新版本）与重新生成，以及定时采集状态；有画像在推断中时轮询画像列表。
+ * @description 封装行业采集配置的列表、新增、修改（含启停；名称重复时服务端返回 409）、关联历史数据数量与删除（软删除，删除后刷新配置、定时状态、企业画像与带配置名称的批次、资讯、内容、画像列表），爆款内容的列表（批次采集中边采边存时可轮询）与详情，用户画像的列表（默认每个行业采集配置 × 版位 × 市场 × 语言的最新版本）与重新生成，以及定时采集状态；有画像在推断中时轮询画像列表。
  */
 import {
   AudiencePersonaSchema,
@@ -119,7 +119,7 @@ export function useUpdateIntelTopic() {
 
 export function useSocialVideos(
   query: Partial<SocialVideoListQuery>,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; poll?: boolean } = {},
 ) {
   return useQuery({
     queryKey: socialKeys.videoList(query),
@@ -127,6 +127,7 @@ export function useSocialVideos(
       request('/social-videos', { query: { ...query }, schema: SocialVideoPageSchema, signal }),
     placeholderData: keepPreviousData,
     enabled: options.enabled ?? true,
+    refetchInterval: options.poll ? POLL_INTERVAL_MS : false,
   })
 }
 

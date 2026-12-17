@@ -1,21 +1,25 @@
 /**
  * @file 爆款内容采集服务
- * @description 执行爆款内容采集批次（由 IntelCollectService 按批次类型调用）：按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）组织提示词交给 Agent 联网采集（幂等键 <批次 id>-social；结合批次所属工作空间已完成的企业画像优化结果，命中画像“不想要的内容”的条目再确定性丢弃；按批次的检索策略附上近期已采集链接、轮换搜索角度与关键词顺序、画像扩充搜索词，均只依赖批次创建前的数据与批次 id，重试时提示词不变）→ 规范化（丢弃编造、跨版位的链接与标签不足的内容）→ 按 url_key 写入新内容（记录批次的配置、市场与语言）、合并已有内容（只用非空的新数据覆盖）→ 条件更新批次（有内容进入 bot 校验并开始生成爆款规律总结，否则直接完成）→ 有首次采集到的内容时发布 intel.social.collected 事件（由首页 worker 发起自动拆解）。不提交入库审批；内容只作为用户画像与爆款规律总结的依据。重试时上一次已写入的内容仍计入本批次。
+ * @description 执行爆款内容采集批次（由 IntelCollectService 按批次类型调用）：按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）组织提示词交给 Agent 联网采集（幂等键 <批次 id>-social；结合批次所属工作空间已完成的企业画像优化结果，命中画像“不想要的内容”的条目再确定性丢弃；按批次的检索策略附上近期已采集链接、轮换搜索角度与关键词顺序、画像扩充搜索词，均只依赖批次创建前的数据与批次 id，重试时提示词不变）；Agent 边采边交的条目随时规范化写入并记到采集中的批次上，中途失败时按已写入的内容结束采集（completeWithPartial）→ 规范化（丢弃编造、跨版位的链接与标签不足的内容）→ 按 url_key 写入新内容（记录批次的配置、市场与语言）、合并已有内容（只用非空的新数据覆盖）→ 条件更新批次（有内容进入 bot 校验并开始生成爆款规律总结，否则直接完成）→ 有首次采集到的内容时发布 intel.social.collected 事件（由首页 worker 发起自动拆解）。不提交入库审批；内容只作为用户画像与爆款规律总结的依据。重试时上一次已写入的内容仍计入本批次。完整和中断批次分别记录 Agent 的产出反馈。
  */
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectRepository } from '@nestjs/typeorm'
 import { UnrecoverableError } from 'bullmq'
 import { In, LessThan, Repository } from 'typeorm'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   BotReviewStatus,
   buildEnterpriseProfileDigest,
   IntelCollectionStatus,
+  IntelCollector,
   SocialSearchStrategy,
   SocialVideoSource,
   TrendSummaryStatus,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import type { Env } from '@configs/env.config'
 import { AGENT_PORT, type AgentPort } from '@integrations/agent/agent.port'
 import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
@@ -23,6 +27,7 @@ import { IntelCollectionEntity } from '../entities/intel-collection.entity'
 import { IntelSocialVideoEntity } from '../entities/intel-social-video.entity'
 import { IntelTopicEntity } from '../entities/intel-topic.entity'
 import { IntelEvent, type IntelSocialCollectedEvent } from '../intel.events'
+import { socialCollectKey } from '../intel.types'
 import { buildSocialCollectPrompt, socialVideosJsonSchema } from './social-collect-prompt'
 import {
   type NormalizedSocialVideo,
@@ -36,8 +41,6 @@ import {
   rotateTerms,
   SOCIAL_EXCLUDE_SEEN_MAX_URLS,
 } from './social-search-strategy'
-
-export const socialCollectKey = (collectionId: string): string => `${collectionId}-social`
 
 /** 已有内容再次采集到时的更新内容：空的新值不覆盖已有数据；所属配置、市场与语言保持首次采集时的取值 */
 export function socialVideoMergePatch(
@@ -85,6 +88,7 @@ export class SocialCollectService {
     private readonly events: EventEmitter2,
     config: ConfigService<Env, true>,
     private readonly enterpriseProfiles: EnterpriseProfileQueryService,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {
     this.maxVideos = config.get('INTEL_SOCIAL_MAX_VIDEOS', { infer: true })
     this.timeoutMs = config.get('INTEL_SOCIAL_TIMEOUT_MS', { infer: true })
@@ -116,6 +120,15 @@ export class SocialCollectService {
       ? await this.recentSeenUrls(collection)
       : []
 
+    // 从批次已记录的内容开始累计：重试时上一次中途写入的内容仍属于本批次
+    const savedIds = new Set(collection.videoIds)
+    const onPartialItems = async (items: Record<string, unknown>[]): Promise<void> => {
+      const rows = await this.savePartial(collection, items, profile?.excludedContent)
+      const before = savedIds.size
+      this.addCapped(savedIds, rows)
+      if (savedIds.size > before) await this.recordProgress(collection.id, [...savedIds])
+    }
+
     const result = await this.agent.collectSocialVideos({
       idempotencyKey: socialCollectKey(collection.id),
       prompt: buildSocialCollectPrompt({
@@ -135,18 +148,57 @@ export class SocialCollectService {
       }),
       outputSchema: socialVideosJsonSchema(collection.placements, this.maxVideos),
       timeoutMs: this.timeoutMs,
+      onPartialItems,
     })
     const normalized = this.normalize(result.output, collection)
     const videos = this.filterByProfile(normalized.videos, profile?.excludedContent, collection.id)
     const rows = await this.upsert(collection, videos, new Date())
-    // 按首次采集批次计数而不是用本次插入数：重试时上一次已写入的视频仍属于本批次
-    const newVideoIds = rows
-      .filter(row => row.firstCollectionId === collection.id)
-      .map(row => row.id)
-    const newItemCount = newVideoIds.length
+    this.addCapped(savedIds, rows)
+    this.logger.log({
+      msg: '爆款内容采集完成',
+      collectionId: collection.id,
+      engine: result.engine,
+      received: normalized.received,
+      dropped: normalized.problems.length,
+      itemCount: savedIds.size,
+      strategies: collection.searchStrategies,
+      excludedUrlCount: excludedUrls.length,
+      profileTermCount: profileTerms.length,
+    })
+    return this.complete(collection, [...savedIds], { engine: result.engine, error: null })
+  }
 
+  /**
+   * 采集中途失败（重试耗尽、worker 反复中断）但已边采边写入了内容时，按已写入的内容结束采集，
+   * 照常进入校验与总结，失败原因记在批次上；没有内容时返回 null，由调用方标记失败。
+   */
+  async completeWithPartial(
+    collection: IntelCollectionEntity,
+    reason: string,
+  ): Promise<IntelCollectionEntity | null> {
+    if (collection.status !== IntelCollectionStatus.COLLECTING) return null
+    if (collection.videoIds.length === 0) return null
+    this.logger.warn({
+      msg: '爆款内容采集中断，保留已写入的内容',
+      collectionId: collection.id,
+      itemCount: collection.videoIds.length,
+      reason,
+    })
+    return this.complete(collection, collection.videoIds, {
+      error: `采集未正常结束，已保留中途采到的 ${collection.videoIds.length} 条内容：${reason}`,
+    })
+  }
+
+  /** 条件更新批次（有内容进入校验与总结，否则直接完成），只有推进了状态的这一次发布采集完成事件 */
+  private async complete(
+    collection: IntelCollectionEntity,
+    videoIds: string[],
+    extra: { engine?: string; error: string | null },
+  ): Promise<IntelCollectionEntity> {
+    const newVideoIds = await this.firstCollectedIds(collection.id, videoIds)
+    const newItemCount = newVideoIds.length
     const changes: Partial<IntelCollectionEntity> =
-      rows.length > 0
+      videoIds.length > 0
         ? {
             status: IntelCollectionStatus.REVIEWING,
             reviewStatus: BotReviewStatus.PENDING,
@@ -160,24 +212,18 @@ export class SocialCollectService {
       { id: collection.id, status: IntelCollectionStatus.COLLECTING },
       {
         ...changes,
-        engine: result.engine,
-        itemCount: rows.length,
+        ...(extra.engine && { engine: extra.engine }),
+        itemCount: videoIds.length,
         newItemCount,
-        videoIds: rows.map(row => row.id),
-        error: null,
+        videoIds,
+        error: extra.error,
       },
     )
     this.logger.log({
-      msg: '爆款内容采集完成',
+      msg: '爆款内容采集批次结束',
       collectionId: collection.id,
-      engine: result.engine,
-      received: normalized.received,
-      dropped: normalized.problems.length,
-      itemCount: rows.length,
+      itemCount: videoIds.length,
       newItemCount,
-      strategies: collection.searchStrategies,
-      excludedUrlCount: excludedUrls.length,
-      profileTermCount: profileTerms.length,
       applied: Boolean(update.affected),
     })
     // 只有推进了批次状态的这一次执行发布，重复执行的过期任务不再触发自动拆解
@@ -189,7 +235,80 @@ export class SocialCollectService {
       }
       this.events.emit(IntelEvent.SOCIAL_COLLECTED, event)
     }
+    if (update.affected && collection.collector === IntelCollector.AGENT) {
+      await this.trace?.feedback(
+        { operation: AgentOperation.COLLECT_SOCIAL_VIDEOS, key: socialCollectKey(collection.id) },
+        {
+          kind: AgentFeedbackKind.OUTPUT,
+          eventKey: `output-${collection.id}`,
+          metrics: {
+            itemCount: videoIds.length,
+            newItemCount,
+            partial: Number(extra.error !== null),
+          },
+        },
+      )
+    }
     return (await this.collectionRepository.findOne({ where: { id: collection.id } })) ?? collection
+  }
+
+  /** 按首次采集批次计数而不是用本次插入数：重试时上一次已写入的内容仍属于本批次；保持 videoIds 的顺序 */
+  private async firstCollectedIds(collectionId: string, videoIds: string[]): Promise<string[]> {
+    if (videoIds.length === 0) return []
+    const rows = await this.videoRepository.find({
+      where: { id: In(videoIds), firstCollectionId: collectionId },
+      select: { id: true },
+    })
+    const ids = new Set(rows.map(row => row.id))
+    return videoIds.filter(id => ids.has(id))
+  }
+
+  /** 中途结果与最终结果分批交付，合计可能超过单批上限；超出的内容已写入内容库但不记到本批次 */
+  private addCapped(savedIds: Set<string>, rows: readonly IntelSocialVideoEntity[]): void {
+    for (const row of rows) {
+      if (savedIds.size >= this.maxVideos) return
+      savedIds.add(row.id)
+    }
+  }
+
+  /** 中途写入的内容立即记到采集中的批次上，页面在采集过程中就能看到 */
+  private async recordProgress(collectionId: string, videoIds: string[]): Promise<void> {
+    const newVideoIds = await this.firstCollectedIds(collectionId, videoIds)
+    await this.collectionRepository.update(
+      { id: collectionId, status: IntelCollectionStatus.COLLECTING },
+      { videoIds, itemCount: videoIds.length, newItemCount: newVideoIds.length },
+    )
+    this.logger.log({
+      msg: '爆款内容边采边存',
+      collectionId,
+      itemCount: videoIds.length,
+      newItemCount: newVideoIds.length,
+    })
+  }
+
+  /** Agent 中途交出的条目：与最终结果走同样的规范化与画像过滤；整批不合格时只记录日志 */
+  private async savePartial(
+    collection: IntelCollectionEntity,
+    items: Record<string, unknown>[],
+    excludedContent: readonly string[] | undefined,
+  ): Promise<IntelSocialVideoEntity[]> {
+    let videos: NormalizedSocialVideo[]
+    try {
+      videos = normalizeSocialVideos(
+        { videos: items },
+        { placements: collection.placements, maxVideos: this.maxVideos },
+      ).videos
+    } catch (error) {
+      if (!(error instanceof SocialVideosError)) throw error
+      this.logger.warn({
+        msg: '丢弃不合格的中途结果',
+        collectionId: collection.id,
+        reason: error.message,
+      })
+      return []
+    }
+    const kept = this.filterByProfile(videos, excludedContent, collection.id)
+    return this.upsert(collection, kept, new Date())
   }
 
   /**

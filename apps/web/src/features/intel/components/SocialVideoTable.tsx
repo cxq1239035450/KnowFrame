@@ -1,6 +1,6 @@
 /**
  * @file 爆款内容列表
- * @description 按传入的筛选条件分页展示爆款内容：版位、标题（按钮打开详情，键盘可操作，悬停显示完整标题）与发布账号（图标打开原内容）、发布时间（相对时间，悬停显示具体时间，拿不到显示“未知”）与时长、播放 / 点赞 / 评论（拿不到的显示“—”）、内容标签（一行最多 2 个，其余折叠为 +N 并悬停显示）、数据依据与视频拆解状态（拆解进行中时自动刷新）；点击行或标题打开详情。列宽按 1280 宽屏不出现横向滚动设计。筛选条件变化时由上层用 key 重置分页。
+ * @description 按传入的筛选条件分页展示爆款内容：版位、标题（按钮打开详情，键盘可操作，悬停显示完整标题）与发布账号（图标打开原内容）、发布时间（相对时间，悬停显示具体时间，拿不到显示“未知”）与时长、播放 / 点赞 / 评论（拿不到的显示“—”）、内容标签（一行最多 2 个，其余折叠为 +N 并悬停显示）、数据依据与视频拆解状态（拆解进行中时自动刷新；批次采集中可轮询列表，显示边采边存的内容）；点击行或标题打开详情。列宽按 1280 宽屏不出现横向滚动设计。筛选条件变化时由上层用 key 重置分页。
  */
 import { ExportOutlined } from '@ant-design/icons'
 import type { SocialVideo, SocialVideoMetrics, VideoAnalysis } from '@knowframe/shared'
@@ -180,6 +180,8 @@ interface SocialVideoTableProps {
   size?: 'small' | 'middle'
   pageSize?: number
   emptyText: React.ReactNode
+  /** 批次仍在采集中、内容边采边存时轮询列表 */
+  poll?: boolean
 }
 
 export function SocialVideoTable({
@@ -189,9 +191,10 @@ export function SocialVideoTable({
   size = 'middle',
   pageSize = 20,
   emptyText,
+  poll = false,
 }: SocialVideoTableProps): React.JSX.Element {
   const [page, setPage] = useState(1)
-  const { data, isFetching, error } = useSocialVideos({ ...query, page, pageSize })
+  const { data, isFetching, error } = useSocialVideos({ ...query, page, pageSize }, { poll })
   const ids = useMemo(() => data?.items.map(video => video.id) ?? [], [data])
   const breakdowns = useSocialBreakdowns(ids)
   const columns = useMemo(

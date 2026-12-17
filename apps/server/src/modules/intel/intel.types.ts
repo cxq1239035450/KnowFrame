@@ -35,6 +35,8 @@ export function collectJobId(collection: { id: string }): string {
   return `${collection.id}-collect`
 }
 
+export const socialCollectKey = (collectionId: string): string => `${collectionId}-social`
+
 export function reviewJobId(collectionId: string, attempt: number): string {
   return `${collectionId}-review-${attempt}`
 }

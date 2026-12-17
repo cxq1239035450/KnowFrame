@@ -1,19 +1,23 @@
 /**
  * @file 采集执行服务
- * @description 执行 intel 队列中的采集任务：热点资讯批次走 采集（结合批次所属工作空间已完成的企业画像优化 Agent 结果）→ 管线处理 → 保存新资料（记录批次 id、关联的行业采集配置、市场与语言）→ 条件更新批次（有新资料进入 bot 校验，没有新资料直接完成）；爆款内容批次交给 SocialCollectService。随后下发校验任务（爆款内容批次同时下发爆款规律总结任务）。不直接写入知识库，资料经校验与人工审批后才入库。整个过程幂等，可被队列安全重试：已离开采集中的批次不再重新采集，只补发校验任务。
+ * @description 执行 intel 队列中的采集任务：热点资讯批次走 采集（结合批次所属工作空间已完成的企业画像优化 Agent 结果）→ 管线处理 → 保存新资料（记录批次 id、关联的行业采集配置、市场与语言）→ 条件更新批次（有新资料进入 bot 校验，没有新资料直接完成）；爆款内容批次交给 SocialCollectService（重试耗尽时已边采边写入内容的批次按已有内容结束，不标记失败）。随后下发校验任务（爆款内容批次同时下发爆款规律总结任务）。不直接写入知识库，资料经校验与人工审批后才入库。整个过程幂等，可被队列安全重试：已离开采集中的批次不再重新采集，只补发校验任务。采集完成后记录 Agent 的批次产出。
  */
 import { InjectQueue } from '@nestjs/bullmq'
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
 import { In, Repository } from 'typeorm'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   BotReviewStatus,
   buildEnterpriseProfileDigest,
   IntelCollectionKind,
   IntelCollectionStatus,
+  IntelCollector,
   TrendSummaryStatus,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { workspaceJob } from '@common/workspace/workspace-job'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
@@ -22,6 +26,7 @@ import { IntelCollectorService } from './collectors/intel-collector.service'
 import { IntelCollectionEntity } from './entities/intel-collection.entity'
 import { IntelItemEntity } from './entities/intel-item.entity'
 import {
+  collectJobId,
   type IntelCollectJobData,
   type IntelCollectJobResult,
   type IntelReviewJobData,
@@ -46,6 +51,7 @@ export class IntelCollectService {
     private readonly socialCollect: SocialCollectService,
     private readonly trendSummary: TrendSummaryService,
     private readonly enterpriseProfiles: EnterpriseProfileQueryService,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {}
 
   async collect(job: IntelCollectJobData): Promise<IntelCollectJobResult> {
@@ -65,8 +71,40 @@ export class IntelCollectService {
           ? await this.socialCollect.run(collection)
           : await this.runCollect(collection)
     }
+    await this.dispatchFollowUps(collection)
 
-    // 状态已提交，再下发校验；重试时按 jobId 去重
+    return {
+      collectionId: collection.id,
+      itemCount: collection.itemCount,
+      newItemCount: collection.newItemCount,
+      skipped,
+    }
+  }
+
+  /** 只标记仍在采集中的批次；爆款内容批次已边采边写入内容时按已有内容结束采集，不标记失败 */
+  async markFailed(job: IntelCollectJobData, error: unknown): Promise<void> {
+    const message = toErrorMessage(error)
+    const collection = await this.collectionRepository.findOne({ where: { id: job.collectionId } })
+    if (collection?.kind === IntelCollectionKind.SOCIAL) {
+      const completed = await this.socialCollect.completeWithPartial(collection, message)
+      if (completed) {
+        await this.dispatchFollowUps(completed)
+        return
+      }
+    }
+    this.logger.error({
+      msg: '采集失败',
+      collectionId: job.collectionId,
+      reason: message,
+    })
+    await this.collectionRepository.update(
+      { id: job.collectionId, status: IntelCollectionStatus.COLLECTING },
+      { status: IntelCollectionStatus.FAILED, error: message },
+    )
+  }
+
+  /** 状态已提交，再下发校验；重试时按 jobId 去重 */
+  private async dispatchFollowUps(collection: IntelCollectionEntity): Promise<void> {
     if (
       collection.status === IntelCollectionStatus.REVIEWING &&
       (collection.reviewStatus === BotReviewStatus.PENDING ||
@@ -85,27 +123,6 @@ export class IntelCollectService {
     ) {
       await this.trendSummary.enqueue(collection.id, collection.summaryAttempt)
     }
-
-    return {
-      collectionId: collection.id,
-      itemCount: collection.itemCount,
-      newItemCount: collection.newItemCount,
-      skipped,
-    }
-  }
-
-  /** 只标记仍在采集中的批次 */
-  async markFailed(job: IntelCollectJobData, error: unknown): Promise<void> {
-    const message = toErrorMessage(error)
-    this.logger.error({
-      msg: '采集失败',
-      collectionId: job.collectionId,
-      reason: message,
-    })
-    await this.collectionRepository.update(
-      { id: job.collectionId, status: IntelCollectionStatus.COLLECTING },
-      { status: IntelCollectionStatus.FAILED, error: message },
-    )
   }
 
   private async runCollect(collection: IntelCollectionEntity): Promise<IntelCollectionEntity> {
@@ -138,6 +155,16 @@ export class IntelCollectService {
       { id: collection.id, status: IntelCollectionStatus.COLLECTING },
       { ...changes, engine, itemCount: items.length, newItemCount, error: null },
     )
+    if (update.affected && collection.collector === IntelCollector.AGENT) {
+      await this.trace?.feedback(
+        { operation: AgentOperation.COLLECT_INTEL, key: collectJobId(collection) },
+        {
+          kind: AgentFeedbackKind.OUTPUT,
+          eventKey: `output-${collection.id}`,
+          metrics: { itemCount: items.length, newItemCount, partial: 0 },
+        },
+      )
+    }
     this.logger.log({
       msg: '采集完成',
       collectionId: collection.id,

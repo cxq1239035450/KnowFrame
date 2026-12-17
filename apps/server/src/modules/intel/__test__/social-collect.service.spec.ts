@@ -1,10 +1,11 @@
 /**
  * @file 爆款内容采集服务测试
- * @description 验证按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）调用 Agent（幂等键 <批次 id>-social；配置在批次执行前被删除时仍使用原名称），写入新内容（记录配置、版位、市场与语言）并记录批次的内容 id，已采集过的内容只合并非空的新数据（页面核对的数据依据不被搜索摘录降级），重试时上一次写入的内容仍计入本批次，按检索策略在提示词中附上同一配置这些版位上批次创建前首次采集的链接、轮换的搜索角度与画像扩充搜索词（全部关闭时不附），推进了批次状态且有首次采集到的内容时发布 intel.social.collected 事件（带新内容 id 与补充维度），没有内容时直接完成，以及结果不合格、没有版位或没有关键词时判定为不可重试。
+ * @description 验证按批次的关键词、Hashtag、版位、市场与语言（及关联的行业采集配置名称）调用 Agent（幂等键 <批次 id>-social；配置在批次执行前被删除时仍使用原名称），写入新内容（记录配置、版位、市场与语言）并记录批次的内容 id，已采集过的内容只合并非空的新数据（页面核对的数据依据不被搜索摘录降级），重试时上一次写入的内容仍计入本批次，按检索策略在提示词中附上同一配置这些版位上批次创建前首次采集的链接、轮换的搜索角度与画像扩充搜索词（全部关闭时不附），Agent 边采边交的内容立即写入并记到采集中的批次上（中途与最终结果合计不超过单批上限）、中途失败时按已写入内容结束采集，推进了批次状态且有首次采集到的内容时发布 intel.social.collected 事件（带新内容 id 与补充维度），没有内容时直接完成，以及结果不合格、没有版位或没有关键词时判定为不可重试。验证完整与中断采集的产出反馈。
  */
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { UnrecoverableError } from 'bullmq'
 import {
+  AgentFeedbackKind,
   BotReviewStatus,
   IntelCollectionStatus,
   PublishMarket,
@@ -58,9 +59,11 @@ describe('SocialCollectService', () => {
   let videos: InMemoryRepository<IntelSocialVideoEntity>
   let collections: InMemoryRepository<IntelCollectionEntity>
   let service: SocialCollectService
+  const feedback = jest.fn()
   let collected: IntelSocialCollectedEvent[]
 
   beforeEach(() => {
+    feedback.mockClear()
     enterpriseProfiles.resolveContentForPrompt.mockReset().mockResolvedValue(null)
     enterpriseProfiles.resolveContentOrNull.mockReset().mockResolvedValue(null)
     collected = []
@@ -80,6 +83,7 @@ describe('SocialCollectService', () => {
       events,
       socialConfig({ INTEL_SOCIAL_MAX_VIDEOS: 5 }) as never,
       enterpriseProfiles as never,
+      { feedback } as never,
     )
   })
 
@@ -251,6 +255,7 @@ describe('SocialCollectService', () => {
     collections.rows.get(collection.id)!.status = IntelCollectionStatus.FAILED
     await service.run(collection)
     expect(collected).toEqual([])
+    expect(feedback).not.toHaveBeenCalled()
   })
 
   it('Agent 没有返回内容时直接完成批次', async () => {
@@ -263,6 +268,97 @@ describe('SocialCollectService', () => {
     expect(saved).toMatchObject({ status: IntelCollectionStatus.COMPLETED, itemCount: 0 })
     expect(saved.reviewAttempt).toBe(0)
     expect(collected).toEqual([])
+  })
+
+  it('边采边存：Agent 中途交出的内容立即写入并记到采集中的批次上，最终结果合并去重', async () => {
+    const collection = collections.seed(socialCollectionRow(null))
+    let progress: IntelCollectionEntity | undefined
+    jest.spyOn(agent, 'collectSocialVideos').mockImplementation(async input => {
+      const { output } = await new MockAgentAdapter().collectSocialVideos(input)
+      const [first, second] = output.videos as Record<string, unknown>[]
+      await input.onPartialItems?.([first!, { placement: 'tiktok-feed', url: 'https://fake' }])
+      progress = { ...collections.rows.get(collection.id)! }
+      return { output: { videos: [first, second] }, engine: 'codex', durationMs: 1 }
+    })
+
+    const saved = await service.run(collection)
+
+    expect(progress).toMatchObject({
+      status: IntelCollectionStatus.COLLECTING,
+      itemCount: 1,
+      newItemCount: 1,
+    })
+    expect(progress!.videoIds).toHaveLength(1)
+    expect(videos.all()).toHaveLength(2)
+    expect(saved).toMatchObject({ status: IntelCollectionStatus.REVIEWING, itemCount: 2 })
+    expect(saved.videoIds[0]).toBe(progress!.videoIds[0])
+    expect(feedback).toHaveBeenCalledTimes(1)
+    expect(feedback).toHaveBeenCalledWith(
+      { operation: 'collectSocialVideos', key: `${collection.id}-social` },
+      {
+        kind: AgentFeedbackKind.OUTPUT,
+        eventKey: `output-${collection.id}`,
+        metrics: { itemCount: 2, newItemCount: 2, partial: 0 },
+      },
+    )
+  })
+
+  it('中途结果与最终结果合计超过单批上限时，批次只记录前 maxVideos 条', async () => {
+    const collection = collections.seed(socialCollectionRow(null))
+    jest.spyOn(agent, 'collectSocialVideos').mockImplementation(async input => {
+      const { output } = await new MockAgentAdapter().collectSocialVideos(input)
+      const tiktok = (output.videos as Record<string, unknown>[]).find(
+        video => video.placement === 'tiktok-feed',
+      )!
+      const clone = (n: number) => ({
+        ...tiktok,
+        url: `https://www.tiktok.com/@mock/video/${9000 + n}`,
+      })
+      await input.onPartialItems?.([1, 2, 3].map(clone))
+      return { output: { videos: [4, 5, 6].map(clone) }, engine: 'codex', durationMs: 1 }
+    })
+
+    const saved = await service.run(collection)
+
+    expect(videos.all()).toHaveLength(6)
+    expect(saved).toMatchObject({ status: IntelCollectionStatus.REVIEWING, itemCount: 5 })
+    expect(saved.videoIds).toHaveLength(5)
+  })
+
+  it('中途失败但已写入内容时按已有内容结束采集并记录原因；没有内容或已离开采集中时不处理', async () => {
+    const collection = collections.seed(socialCollectionRow(null))
+    jest.spyOn(agent, 'collectSocialVideos').mockImplementation(async input => {
+      const { output } = await new MockAgentAdapter().collectSocialVideos(input)
+      await input.onPartialItems?.([(output.videos as Record<string, unknown>[])[0]!])
+      throw new Error('job stalled more than allowable limit')
+    })
+    await expect(service.run(collection)).rejects.toThrow('stalled')
+    expect(feedback).not.toHaveBeenCalled()
+
+    const completed = await service.completeWithPartial(
+      collections.rows.get(collection.id)!,
+      'job stalled more than allowable limit',
+    )
+    expect(completed).toMatchObject({
+      status: IntelCollectionStatus.REVIEWING,
+      itemCount: 1,
+      newItemCount: 1,
+      error: expect.stringContaining('已保留中途采到的 1 条内容'),
+    })
+    expect(collected.map(event => event.collectionId)).toEqual([collection.id])
+    expect(await service.completeWithPartial(completed!, 'again')).toBeNull()
+
+    const empty = collections.seed(socialCollectionRow(null))
+    expect(await service.completeWithPartial(empty, 'timeout')).toBeNull()
+    expect(feedback).toHaveBeenCalledTimes(1)
+    expect(feedback).toHaveBeenCalledWith(
+      { operation: 'collectSocialVideos', key: `${collection.id}-social` },
+      {
+        kind: AgentFeedbackKind.OUTPUT,
+        eventKey: `output-${collection.id}`,
+        metrics: { itemCount: 1, newItemCount: 1, partial: 1 },
+      },
+    )
   })
 
   it('结果全部不合格、没有版位或没有关键词时抛出不可重试错误', async () => {
