@@ -1,20 +1,22 @@
 /**
  * @file 生成计划详情区
- * @description 汇总待生成、重做、复用和费用。在工作台标明视频参考的范围，包装调整只在独立生产页展示。
+ * @description 以四宫格语义指标卡（通道规格、原声与引导、已保存复用、本次提交生成）、卡片化分段清单与底部紧凑调度开关区展示生成计划详情；不含单价估算输入与计费免责声明文案。
  */
 import {
   type RenderVideoRequest,
   type VideoClipPlan,
   VideoClipGuideMode,
+  VideoClipPlanAction,
   type VideoFinish,
   type VideoGeneration,
 } from '@knowframe/shared'
-import { Alert, Checkbox, Flex, InputNumber, Segmented, Typography } from 'antd'
+import { Alert, Checkbox, Flex, Segmented, Typography } from 'antd'
 import type React from 'react'
+import { useCanvasSurface } from '../canvas/canvas-surface'
 import type { clipPlanSummary } from '../clip-plan'
 import { firstFrameNotice } from '../clip-segments'
+import { CLIP_GUIDE_MODE_META, CLIP_SPLIT_MODE_META, formatClipSpec } from '../video-clips'
 import { ClipPlanList } from './ClipPlanList'
-import { useCanvasSurface } from '../canvas/canvas-surface'
 import { FinishOptions } from './FinishOptions'
 
 interface Props {
@@ -29,13 +31,11 @@ interface Props {
   overBudget: boolean
   auto: boolean
   finish: VideoFinish
-  rate: number | null
   selected: string[]
   pending: boolean
   onParallelismChange: (lanes: number) => void
   onAutoChange: (auto: boolean) => void
   onFinishChange: (finish: VideoFinish) => void
-  onRateChange: (rate: number | null) => void
   onToggleClip: (id: string, checked: boolean) => void
 }
 
@@ -51,106 +51,84 @@ export function ClipPlanBody({
   overBudget,
   auto,
   finish,
-  rate,
   selected,
   pending,
   onParallelismChange,
   onAutoChange,
   onFinishChange,
-  onRateChange,
   onToggleClip,
 }: Props): React.JSX.Element {
   const canvas = useCanvasSurface()
   const shots = body.shots ?? generation.shots
+  const paidCount = summary.approvedNewShotIndices.length
+  const reusedSeconds = data.items
+    .filter(
+      item =>
+        item.action === VideoClipPlanAction.REUSE &&
+        !(item.clipId && selected.includes(item.clipId)),
+    )
+    .reduce((sum, item) => sum + item.durationSec, 0)
+  const inFlightCount = summary.pending + summary.unknown
+
   return (
-    <>
-      {canvas && (
-        <div className="kf-plan-stats">
-          {[
-            ['新生成', summary.create + ' 段'],
-            ['重做', summary.regenerateClipIds.length + ' 段'],
-            ['复用', summary.reuse + ' 段'],
-            ['待核对', summary.pending + summary.unknown + ' 段'],
-            ['新增时长', seconds + ' 秒'],
-          ].map(([label, value]) => (
-            <div key={label}>
-              {label}
-              <strong>{value}</strong>
-            </div>
-          ))}
+    <Flex vertical gap={12}>
+      <div className="video-plan-kpis" aria-live="polite">
+        <div className="video-plan-kpi">
+          <span className="video-plan-kpi__label">生成通道与规格</span>
+          <strong className="video-plan-kpi__value">
+            {formatClipSpec({ resolution: body.clipResolution, model: body.clipModel })}
+          </strong>
+          <span className="video-plan-kpi__sub">
+            {body.clipSplitMode ? CLIP_SPLIT_MODE_META[body.clipSplitMode].label : '默认分段'}
+          </span>
         </div>
-      )}
-      {!canvas && (
-        <Typography.Text strong aria-live="polite">
-          新生成 {summary.create} 段 · 重做 {summary.regenerateClipIds.length} 段 · 复用{' '}
-          {summary.reuse} 段
-          {summary.pending + summary.unknown > 0
-            ? ' · 继续核对或处理 ' + (summary.pending + summary.unknown) + ' 段'
-            : ''}
-        </Typography.Text>
-      )}
-      <div>
-        <strong>
-          {shots.length} 个分镜 → {data.items.length} 段素材
-        </strong>{' '}
-        · 目标成片 {generation.durationSec} 秒 · 素材共 {summary.sourceSeconds} 秒
-        {body.clipGuideMode === VideoClipGuideMode.FIRST_FRAME && data.items[0] && (
-          <div>
-            <Typography.Text type="warning">{firstFrameNotice(data.items[0])}</Typography.Text>
-          </div>
-        )}
-        {data.items.some(item => item.shotEndIndex !== undefined) && (
-          <div>勾选重做或重试时，同一段内的镜头会一起重新生成。</div>
-        )}
-        {summary.sourceSeconds > generation.durationSec && (
-          <div>
-            <Typography.Text type="secondary">
-              每段素材向上取整到秒，最短 2 秒。合成时会按分镜时长裁剪。
-            </Typography.Text>
-          </div>
-        )}
+
+        <div className={'video-plan-kpi' + (body.clipAudio ? ' video-plan-kpi--teal' : '')}>
+          <span className="video-plan-kpi__label">原生声音</span>
+          <strong className="video-plan-kpi__value">
+            {body.clipAudio ? '开启原生环境音' : '静音画面素材'}
+          </strong>
+          <span className="video-plan-kpi__sub">
+            {body.clipGuideMode ? CLIP_GUIDE_MODE_META[body.clipGuideMode].label : '参考图优先'}
+          </span>
+        </div>
+
+        <div className={'video-plan-kpi' + (summary.reuse > 0 ? ' video-plan-kpi--green' : '')}>
+          <span className="video-plan-kpi__label">已保存素材复用</span>
+          <strong className="video-plan-kpi__value">
+            {summary.reuse} 段{reusedSeconds > 0 ? `（省 ${reusedSeconds}s）` : ''}
+          </strong>
+          <span className="video-plan-kpi__sub">
+            {inFlightCount > 0
+              ? `在途/待核对 ${inFlightCount} 段`
+              : `${shots.length} 镜 → ${data.items.length} 段素材`}
+          </span>
+        </div>
+
+        <div className="video-plan-kpi video-plan-kpi--blue">
+          <span className="video-plan-kpi__label">本次提交生成</span>
+          <strong className="video-plan-kpi__value">
+            {paidCount} 段 · 共 {seconds} 秒
+          </strong>
+          <span className="video-plan-kpi__sub">
+            {summary.regenerateClipIds.length > 0
+              ? `新生成 ${summary.create} 段 · 重做 ${summary.regenerateClipIds.length} 段`
+              : `目标成片 ${generation.durationSec} 秒`}
+          </span>
+        </div>
       </div>
-      {shots.some(s => s.entryGuide) && (
-        <Typography.Text type="secondary">
-          更改上游素材会重新计算依赖末帧的片段。请核对下方新增范围。
-        </Typography.Text>
+
+      {body.clipGuideMode === VideoClipGuideMode.FIRST_FRAME && data.items[0] && (
+        <Alert type="warning" showIcon title={firstFrameNotice(data.items[0])} />
       )}
       {canvas && canvas.bindings.size > 0 && (
         <Alert
           type="info"
           showIcon
-          title="参考视频仅使用已有分析结果，原片输入 0 秒。只有已应用到当前分镜的内容会参与生成。"
+          title="参考视频仅使用已有分析结果，只有已应用到当前分镜的内容会参与生成。"
         />
       )}
-      {maxLanes > 1 && (
-        <Flex vertical gap={6}>
-          <Flex align="center" wrap gap={10}>
-            <Typography.Text strong>独立片段调度</Typography.Text>
-            <Segmented
-              value={lanes}
-              disabled={pending}
-              onChange={onParallelismChange}
-              options={[
-                { value: 1, label: '串行' },
-                { value: 2, label: '并发 2' },
-                { value: 3, label: '并发 3', disabled: maxLanes < 3 },
-              ]}
-            />
-          </Flex>
-          <Typography.Text type="secondary">
-            {roots}{' '}
-            个独立起点。先查单再提交，依赖段等待上游。并发会同时占用服务商额度，遇错将等在途任务收尾。
-          </Typography.Text>
-        </Flex>
-      )}
-      <Checkbox checked={auto} disabled={pending} onChange={e => onAutoChange(e.target.checked)}>
-        {canvas
-          ? '生成完成后按本次计划自动合成，沿用现有包装设置'
-          : '生成完成后自动合成，沿用已保存的字幕和原声设置'}
-      </Checkbox>
-      {auto && !canvas && (
-        <FinishOptions value={finish} disabled={pending} onChange={onFinishChange} />
-      )}
+
       <ClipPlanList
         items={data.items}
         shots={shots}
@@ -158,15 +136,16 @@ export function ClipPlanBody({
         disabled={pending}
         onToggle={onToggleClip}
       />
+
       {!!summary.failed && (
-        <Alert type="warning" showIcon title="部分片段上次生成失败。勾选重试后可能再次计费。" />
-      )}
-      {!!summary.unknown && (
         <Alert
           type="warning"
           showIcon
-          title="已有提交结果待核对，系统会先核对任务，不会自动重复付费。"
+          title="部分片段上次生成失败，请勾选需要重试的片段后再提交。"
         />
+      )}
+      {!!summary.unknown && (
+        <Alert type="warning" showIcon title="已有提交结果待核对，系统会先核对在途任务状态。" />
       )}
       {data.maxNewSeconds !== undefined && (
         <Alert
@@ -180,28 +159,52 @@ export function ClipPlanBody({
           }
         />
       )}
-      <Flex gap={8} align="center" wrap>
-        {!!seconds && <Typography.Text>估算费用（可选）</Typography.Text>}
-        {!!seconds && (
-          <InputNumber
-            aria-label="每秒单价"
-            placeholder="每秒单价"
-            min={0}
-            precision={4}
-            value={rate}
-            onChange={onRateChange}
-            style={{ width: 120 }}
-          />
+
+      <div className="video-plan-controls">
+        <Flex align="center" justify="space-between" wrap gap={10}>
+          {maxLanes > 1 ? (
+            <Flex align="center" wrap gap={8}>
+              <Typography.Text strong style={{ fontSize: 13 }}>
+                独立片段并发度（{roots} 路起点）
+              </Typography.Text>
+              <Segmented
+                size="small"
+                value={lanes}
+                disabled={pending}
+                onChange={onParallelismChange}
+                options={[
+                  { value: 1, label: '串行' },
+                  { value: 2, label: '并发 2' },
+                  { value: 3, label: '并发 3', disabled: maxLanes < 3 },
+                ]}
+              />
+            </Flex>
+          ) : null}
+          <Checkbox
+            checked={auto}
+            disabled={pending}
+            onChange={e => onAutoChange(e.target.checked)}
+          >
+            {canvas
+              ? '镜头齐备后自动触发 FFmpeg 合成（沿用现有包装设置）'
+              : '镜头齐备后自动触发成片合成（沿用字幕与原声设置）'}
+          </Checkbox>
+        </Flex>
+        {(shots.some(s => s.entryGuide) || summary.sourceSeconds > generation.durationSec) && (
+          <div className="video-plan-controls__hint">
+            {[
+              shots.some(s => s.entryGuide) && '更改上游素材时将自动同步更新依赖末帧的连续运镜片段',
+              summary.sourceSeconds > generation.durationSec &&
+                '单段最短生成 2 秒，合成成片时自动按分镜时长精准裁剪',
+            ]
+              .filter(Boolean)
+              .join('；')}
+          </div>
         )}
-        {!!seconds && rate !== null && (
-          <Typography.Text>
-            预计 {Number((seconds * rate).toFixed(4))}（按输入单价）
-          </Typography.Text>
+        {auto && !canvas && (
+          <FinishOptions value={finish} disabled={pending} onChange={onFinishChange} />
         )}
-      </Flex>
-      <Typography.Text type="secondary">
-        新生成、重试和重做可能产生费用，实际计费以服务商为准。确认后才会提交。
-      </Typography.Text>
-    </>
+      </div>
+    </Flex>
   )
 }
