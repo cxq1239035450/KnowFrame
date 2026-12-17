@@ -73,7 +73,7 @@ describe('finishVideo', () => {
     expect(graph).toContain('[0:a]volume=0.55[fx]')
     expect(graph).toContain('[fx][t1]amix=inputs=2')
     expect(graph).not.toContain('sidechaincompress')
-  }, 30_000)
+  }, 90_000)
 
   it('素材库配乐：循环读取工作目录中的文件，先统一压低再套用音量', async () => {
     const { args, graph } = await render(

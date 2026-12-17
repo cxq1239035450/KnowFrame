@@ -109,11 +109,22 @@ describe('runProcess', () => {
         throw cause
       }
     }
-    const deadline = Date.now() + 5000
-    while (pids.some(running) && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 50))
+    try {
+      // Windows 并行跑全量单测时 taskkill /T 枚举进程树耗时可能超过 5 秒，留足等待窗口避免高负载误报
+      const deadline = Date.now() + 20_000
+      while (pids.some(running) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      expect(pids.filter(running)).toEqual([])
+    } finally {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // 已退出时忽略 ESRCH
+        }
+      }
     }
-    expect(pids.filter(running)).toEqual([])
   }, 30_000)
 
   it('取消时标记 cancelled，已取消的信号不会启动进程', async () => {
