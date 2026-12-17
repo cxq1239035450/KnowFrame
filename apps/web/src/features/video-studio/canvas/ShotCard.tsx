@@ -1,30 +1,24 @@
 /**
  * @file 画布视觉故事板单镜卡片
- * @description 显示镜头时间、运镜摘要、原始画面、字幕与参考图。选中镜头联动预览，素材拖入和手工分段沿用草稿规则。
+ * @description 显示镜头时间、手工拆段开关、审核图钉及单镜内容摘要（ShotCardSummary）；支持拖入参考图选择资源角色绑定。
  */
 import { ScissorOutlined } from '@ant-design/icons'
 import {
   isLiveFootageShot,
-  VideoResourceKind,
-  type VideoGeneration,
   VideoClipSplitMode,
+  type VideoGeneration,
+  VideoResourceKind,
 } from '@knowframe/shared'
 import { App, Button, Flex, Popover, Tooltip, Typography } from 'antd'
 import { useId, useState } from 'react'
 import { RESOURCE_LABELS } from '../shot-resources'
 import { DRAG_REFERENCE_MIME } from './AssetReferenceCard'
 import { canvasBindBlock, canvasEditBlock } from './canvas-draft'
-import { useCanvasEdit, type DraggedReferencePayload } from './canvas-edit'
-import {
-  isAssetUsedByShot,
-  shotBoundAssets,
-  summarizeShotCopy,
-  type CanvasAssetRef,
-  type ShotPinSummary,
-} from './canvas-lineage'
+import { type DraggedReferencePayload, useCanvasEdit } from './canvas-edit'
+import { isAssetUsedByShot, type CanvasAssetRef, type ShotPinSummary } from './canvas-lineage'
 import type { CanvasShot } from './canvas-segments'
+import { ShotCardSummary } from './ShotCardSummary'
 import { ShotPinBadges } from './ShotPinBadges'
-import { shotMovementTitle } from './shot-movement'
 import { useCanvasDraftSave } from './useCanvasDraftSave'
 
 const RESOURCE_KINDS: readonly VideoResourceKind[] = [
@@ -165,7 +159,7 @@ export function ShotCard({
         onClick={() => onSelectShot(shot.index)}
         onDoubleClick={onDoubleClick}
       >
-        <ShotSummary shot={shot} assetLookup={assetLookup} />
+        <ShotCardSummary shot={shot} assetLookup={assetLookup} />
       </button>
     </div>
   )
@@ -202,64 +196,5 @@ export function ShotCard({
     >
       {cardNode}
     </Popover>
-  )
-}
-
-function ShotSummary({
-  shot,
-  assetLookup,
-}: Pick<ShotCardProps, 'shot' | 'assetLookup'>): React.JSX.Element {
-  const { setHoveredAssetId } = useCanvasEdit()
-  const bound = shotBoundAssets(shot.shot, assetLookup)
-  const copy = summarizeShotCopy(shot.shot)
-  const heading = shotMovementTitle(shot.visual) ?? copy.subline ?? copy.headline
-  const hover = (imageId: string) => ({
-    onMouseEnter: () => setHoveredAssetId?.(imageId),
-    onMouseLeave: () => setHoveredAssetId?.(undefined),
-  })
-  return (
-    <>
-      {bound.length > 0 && (
-        <span className="kf-segment-shot__thumbs">
-          {bound.map(asset => (
-            <span
-              key={asset.id}
-              className="kf-segment-shot__thumb"
-              title={`${asset.code} · ${asset.label}`}
-              {...hover(asset.id)}
-            >
-              <img src={asset.imageUrl} alt={asset.label} draggable={false} />
-              <span>{asset.code}</span>
-            </span>
-          ))}
-        </span>
-      )}
-      <strong className="kf-segment-shot__visual" title={shot.visual}>
-        {heading}
-      </strong>
-      {copy.hasCaption && copy.headline !== heading && (
-        <span className="kf-segment-shot__caption" title={copy.headline}>
-          {copy.headline}
-        </span>
-      )}
-      {!!shot.shot.resources?.length && (
-        <span className="kf-segment-shot__chips">
-          {shot.shot.resources.map(resource => {
-            const ref = assetLookup.get(resource.imageId)
-            return (
-              <span
-                key={`${resource.kind}-${resource.name}`}
-                title={`${RESOURCE_LABELS[resource.kind]}：${resource.name}`}
-                className="kf-resource-chip"
-                {...hover(resource.imageId)}
-              >
-                {ref && <span className="kf-resource-chip__code">{ref.code}</span>}
-                <span className="kf-resource-chip__name">{resource.name}</span>
-              </span>
-            )
-          })}
-        </span>
-      )}
-    </>
   )
 }

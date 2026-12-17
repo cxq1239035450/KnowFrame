@@ -1,11 +1,11 @@
 /**
  * @file 画布悬浮上下文检视器
- * @description 将「节点属性」与「创作助手」合二为一悬浮在无限画布上方（不挤压画布视口宽度、不改变画布缩放比例）：配有独立无障碍手柄按钮（单击一键切换左右悬浮侧、方向键 15px 微调、按住可自由拖动），同时统一承载创作助手提案的差异审阅弹窗与撤销横幅。
+ * @description 将「节点属性」与「创作助手」合二为一悬浮在无限画布上方（不挤压画布视口宽度、不改变画布缩放比例）：拖拽与停靠交互委托 useFloatingInspector，同时统一承载创作助手提案的差异审阅弹窗与撤销横幅。
  */
 import { CloseOutlined, ControlOutlined, HolderOutlined, RobotOutlined } from '@ant-design/icons'
 import type { VideoGeneration } from '@knowframe/shared'
 import { Button, Flex, Modal, Segmented, Tag, Tooltip } from 'antd'
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import type { CopilotSeed } from '../components/DraftCopilotDrawer'
 import { ProposalAppliedNotice } from '../components/ProposalAppliedNotice'
 import { ProposalReview } from '../components/ProposalReview'
@@ -14,27 +14,12 @@ import { canvasEditBlock } from './canvas-draft'
 import { InspectorCopilotTab } from './InspectorCopilotTab'
 import { InspectorNodeTab, type InspectorTarget } from './InspectorNodeTab'
 import { useCanvasDraftSave } from './useCanvasDraftSave'
+import { useFloatingInspector } from './useFloatingInspector'
 
 export type InspectorTabKey = 'node' | 'copilot'
 
 const noop = (): void => undefined
 const DRAFT = { reset: noop, follow: noop }
-const HEADER_CONTROLS = 'button:not(.kf-canvas-inspector__grip), .ant-segmented, .ant-tag'
-const DRAG_THRESHOLD_PX = 4
-const KEYBOARD_STEP_PX = 15
-
-interface DragBounds {
-  pointerId: number
-  startX: number
-  startY: number
-  originX: number
-  originY: number
-  minX: number
-  maxX: number
-  minY: number
-  maxY: number
-  moved: boolean
-}
 
 interface Props {
   generation: VideoGeneration
@@ -63,13 +48,19 @@ export function CanvasInspector({
 }: Props): React.JSX.Element {
   const { reportError } = useCanvasDraftSave(g)
   const blocked = canvasEditBlock(g)
-  const [side, setSide] = useState<'right' | 'left'>('right')
-  const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const [dragging, setDragging] = useState(false)
-  const [liveAnnouncement, setLiveAnnouncement] = useState('')
-  const dragRef = useRef<DragBounds | null>(null)
-  const suppressGripClick = useRef(false)
   const asideRef = useRef<HTMLElement>(null)
+  const {
+    side,
+    offset,
+    dragging,
+    liveAnnouncement,
+    onHeaderPointerDown,
+    onHeaderPointerMove,
+    clearDrag,
+    onHeaderDoubleClick,
+    flipSide,
+    onGripKeyDown,
+  } = useFloatingInspector(asideRef)
 
   const proposals = useDraftProposals({
     generation: g,
@@ -79,95 +70,6 @@ export function CanvasInspector({
     draft: DRAFT,
     reportError,
   })
-
-  const measureBounds = (currentOffset: { x: number; y: number }): Omit<
-    DragBounds,
-    'pointerId' | 'startX' | 'startY' | 'originX' | 'originY' | 'moved'
-  > | null => {
-    const panel = asideRef.current
-    const host = panel?.parentElement
-    if (!panel || !host) return null
-    const panelRect = panel.getBoundingClientRect()
-    const hostRect = host.getBoundingClientRect()
-    const margin = 8
-    return {
-      minX: currentOffset.x - Math.max(0, panelRect.left - hostRect.left - margin),
-      maxX: currentOffset.x + Math.max(0, hostRect.right - margin - panelRect.right),
-      minY: currentOffset.y - Math.max(0, panelRect.top - hostRect.top - margin),
-      maxY: currentOffset.y + Math.max(0, hostRect.bottom - margin - panelRect.bottom),
-    }
-  }
-
-  const onHeaderPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return
-    const targetEl = event.target as HTMLElement | null
-    if (targetEl?.closest(HEADER_CONTROLS)) return
-    const bounds = measureBounds(offset)
-    if (!bounds) return
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: offset.x,
-      originY: offset.y,
-      moved: false,
-      ...bounds,
-    }
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  const onHeaderPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
-    const drag = dragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
-    const dx = event.clientX - drag.startX
-    const dy = event.clientY - drag.startY
-    if (!drag.moved) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
-      drag.moved = true
-      suppressGripClick.current = true
-      setDragging(true)
-    }
-    setOffset({
-      x: Math.round(Math.min(drag.maxX, Math.max(drag.minX, drag.originX + dx))),
-      y: Math.round(Math.min(drag.maxY, Math.max(drag.minY, drag.originY + dy))),
-    })
-  }
-
-  const clearDrag = (): void => {
-    if (dragRef.current?.moved) setLiveAnnouncement('检视器悬浮位置已更新')
-    dragRef.current = null
-    setDragging(false)
-  }
-
-  const flipSide = (): void => {
-    if (suppressGripClick.current) {
-      suppressGripClick.current = false
-      return
-    }
-    const nextSide = side === 'right' ? 'left' : 'right'
-    setSide(nextSide)
-    setOffset({ x: 0, y: 0 })
-    setLiveAnnouncement(nextSide === 'left' ? '检视器已停靠到左侧' : '检视器已停靠到右侧')
-  }
-
-  const onGripKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
-    const deltas: Record<string, [number, number]> = {
-      ArrowLeft: [-KEYBOARD_STEP_PX, 0],
-      ArrowRight: [KEYBOARD_STEP_PX, 0],
-      ArrowUp: [0, -KEYBOARD_STEP_PX],
-      ArrowDown: [0, KEYBOARD_STEP_PX],
-    }
-    const delta = deltas[event.key]
-    if (!delta) return
-    event.preventDefault()
-    const bounds = measureBounds(offset)
-    if (!bounds) return
-    setOffset({
-      x: Math.round(Math.min(bounds.maxX, Math.max(bounds.minX, offset.x + delta[0]))),
-      y: Math.round(Math.min(bounds.maxY, Math.max(bounds.minY, offset.y + delta[1]))),
-    })
-    setLiveAnnouncement('检视器位置已微调')
-  }
 
   return (
     <>
@@ -206,11 +108,7 @@ export function CanvasInspector({
             onPointerDown={onHeaderPointerDown}
             onPointerMove={onHeaderPointerMove}
             onLostPointerCapture={clearDrag}
-            onDoubleClick={event => {
-              const targetEl = event.target as HTMLElement | null
-              if (targetEl?.closest(HEADER_CONTROLS)) return
-              setOffset({ x: 0, y: 0 })
-            }}
+            onDoubleClick={onHeaderDoubleClick}
           >
             <Flex align="center" gap={4}>
               <Tooltip title="点击切换左右侧悬浮，按住拖动或用方向键微调位置">
