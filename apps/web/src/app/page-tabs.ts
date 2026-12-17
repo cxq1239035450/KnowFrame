@@ -8,6 +8,33 @@ import { findPage, HOME_PATH } from './navigation'
 /** 同时缓存的页面数上限（含首页） */
 export const PAGE_TABS_MAX = 10
 
+/** 同时在内存中保持 DOM 挂载的已激活页签上限（含当前激活页签） */
+export const PAGE_CACHE_MAX_ALIVE = 6
+
+/** 按当前激活态与 lastActiveAt 选出允许常驻 DOM 的页签路径集合（LRU 回收超出上限的后台实例） */
+export function selectKeepAlivePaths(
+  tabs: readonly PageTab[],
+  activePath: string | undefined,
+  activatedPaths: ReadonlySet<string>,
+  maxAlive = PAGE_CACHE_MAX_ALIVE,
+): Set<string> {
+  const limit = Math.max(1, maxAlive)
+  const keep = new Set<string>()
+  if (activePath && tabs.some(tab => tab.path === activePath)) {
+    keep.add(activePath)
+  }
+  const candidates = tabs
+    .map((tab, index) => ({ tab, index }))
+    .filter(({ tab }) => tab.path !== activePath && activatedPaths.has(tab.path))
+    .sort((a, b) => b.tab.lastActiveAt - a.tab.lastActiveAt || b.index - a.index)
+
+  for (const { tab } of candidates) {
+    if (keep.size >= limit) break
+    keep.add(tab.path)
+  }
+  return keep
+}
+
 export interface PageTab {
   /** 页面路径，页签的唯一标识 */
   path: string

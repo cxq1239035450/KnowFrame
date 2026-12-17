@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOME_PATH, INTEL_PATH } from './navigation'
-import type { PageTab } from './page-tabs'
+import { type PageTab, selectKeepAlivePaths } from './page-tabs'
 
 interface FakeStyle {
   display: string
@@ -473,5 +473,98 @@ describe('PageCache', () => {
     expect(mocks.stats.homeLoadCalls).toBe(0)
     expect(mocks.stats.notFoundLoadCalls).toBe(1)
     expect(findByAttr(container, 'data-page', 'not-found')?.textContent).toBe('404')
+  })
+
+  it('超出 maxAlive 保活上限时按 LRU 自动卸载最久未访问的后台页签 DOM，再次切回时按保存地址重新挂载', async () => {
+    const enterprisePath = '/enterprise'
+    const IntelComp = makeIntelComponent()
+    function MockEnterprisePage(): React.JSX.Element {
+      const [instanceId] = useState(() => ++mocks.stats.nextInstanceId)
+      return (
+        <section data-page="enterprise" data-instance={String(instanceId)}>
+          enterprise:{instanceId}
+        </section>
+      )
+    }
+    mocks.registry[INTEL_PATH] = IntelComp
+    mocks.registry[enterprisePath] = MockEnterprisePage
+
+    const tabsStep1: PageTab[] = [
+      { path: HOME_PATH, url: HOME_PATH, version: 0, lastActiveAt: 10 },
+      { path: INTEL_PATH, url: `${INTEL_PATH}?tab=news`, version: 0, lastActiveAt: 20 },
+      { path: enterprisePath, url: enterprisePath, version: 0, lastActiveAt: 5 },
+    ]
+
+    // 1. 先访问首页，再切到情报页（maxAlive=2，两个已激活页签均保活）
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[HOME_PATH]}>
+          <PageCache tabs={tabsStep1} activePath={HOME_PATH} maxAlive={2} />
+        </MemoryRouter>,
+      )
+      await flushMicrotasks()
+    })
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[`${INTEL_PATH}?tab=news`]}>
+          <PageCache tabs={tabsStep1} activePath={INTEL_PATH} maxAlive={2} />
+        </MemoryRouter>,
+      )
+      await flushMicrotasks()
+    })
+
+    expect(findByAttr(container, 'data-page', 'home')?.getAttribute?.('data-instance')).toBe('1')
+    expect(findByAttr(container, 'data-page', 'intel')?.getAttribute?.('data-instance')).toBe('2')
+
+    // 2. 切到第 3 个页签 /enterprise（maxAlive=2）：保留当前激活页 /enterprise 与最近访问的 /intel(t=20)，自动卸载最久未访问的首页(t=10) DOM
+    const tabsStep2: PageTab[] = [
+      { path: HOME_PATH, url: HOME_PATH, version: 0, lastActiveAt: 10 },
+      { path: INTEL_PATH, url: `${INTEL_PATH}?tab=news`, version: 0, lastActiveAt: 20 },
+      { path: enterprisePath, url: enterprisePath, version: 0, lastActiveAt: 30 },
+    ]
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[enterprisePath]}>
+          <PageCache tabs={tabsStep2} activePath={enterprisePath} maxAlive={2} />
+        </MemoryRouter>,
+      )
+      await flushMicrotasks()
+    })
+
+    expect(findByAttr(container, 'data-page', 'home')).toBeUndefined()
+    expect(findByAttr(container, 'data-page', 'intel')?.getAttribute?.('data-instance')).toBe('2')
+    expect(findByAttr(container, 'data-page', 'enterprise')?.getAttribute?.('data-instance')).toBe(
+      '3',
+    )
+
+    // 3. 再次切回首页：首页按原 URL 重新挂载新实例（instance 4），同时最久未访问的 /intel(t=20) 被 LRU 卸载，/enterprise(t=30) 保持挂载
+    const tabsStep3: PageTab[] = [
+      { path: HOME_PATH, url: HOME_PATH, version: 0, lastActiveAt: 40 },
+      { path: INTEL_PATH, url: `${INTEL_PATH}?tab=news`, version: 0, lastActiveAt: 20 },
+      { path: enterprisePath, url: enterprisePath, version: 0, lastActiveAt: 30 },
+    ]
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[HOME_PATH]}>
+          <PageCache tabs={tabsStep3} activePath={HOME_PATH} maxAlive={2} />
+        </MemoryRouter>,
+      )
+      await flushMicrotasks()
+    })
+
+    expect(findByAttr(container, 'data-page', 'home')?.getAttribute?.('data-instance')).toBe('4')
+    expect(findByAttr(container, 'data-page', 'intel')).toBeUndefined()
+    expect(findByAttr(container, 'data-page', 'enterprise')?.getAttribute?.('data-instance')).toBe(
+      '3',
+    )
+
+    expect(
+      selectKeepAlivePaths(
+        tabsStep3,
+        HOME_PATH,
+        new Set([HOME_PATH, INTEL_PATH, enterprisePath]),
+        2,
+      ),
+    ).toEqual(new Set([HOME_PATH, enterprisePath]))
   })
 })
