@@ -389,7 +389,7 @@ describe('VideoStudioProcessor', () => {
       const prompt = draft.mock.calls[0]?.[0].prompt ?? ''
       expect(prompt).toContain('<知识库资料>')
       expect(prompt).toContain('[K1] 降噪耳机卖点（https://example.com/a）：主动降噪 续航 30 小时')
-      expect(prompt).toContain('不要编造')
+      expect(prompt).toContain('与素材冲突时以素材为准')
       expect(generations.rows.get(row.id)).toMatchObject({
         citations: [knowledgeHit.citation],
         personaCitation: null,

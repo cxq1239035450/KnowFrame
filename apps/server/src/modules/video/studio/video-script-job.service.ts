@@ -1,6 +1,6 @@
 /**
  * @file 视频脚本任务执行服务
- * @description 执行 video-studio 队列中的脚本步骤：由参考资料服务读取行业版位画像、爆款规律、知识库资料与企业画像，并读取选用角色卡的最新设定后，连同镜头生成设置（生成方式、引导方式、单段时长上限、是否已有首帧图与已有参考图名称）交 Agent 写脚本（长片按章节展开），或按审核意见定向优化选定分镜；条件回写结果并记录本次写脚本采用的设置（scriptSettings），再按角色名称自动绑定角色参考图（首帧起拍的第 1 段不绑定）、启动三视图，并发布脚本落定事件（脚本写好后不再自动审核，审核放在生成前）。
+ * @description 执行 video-studio 队列中的脚本步骤：由参考资料服务读取行业版位画像、爆款规律、知识库资料与企业画像，并读取选用角色卡的最新设定后，连同镜头生成设置（生成方式、引导方式、单段时长上限、是否已有首帧图与已有参考图名称）交 Agent 写脚本（长片按章节展开，日志记录提示词总字数与各动态段字数），或按审核意见定向优化选定分镜；条件回写结果并记录本次写脚本采用的设置（scriptSettings），再按角色名称自动绑定角色参考图（首帧起拍的第 1 段不绑定）、启动三视图，并发布脚本落定事件（脚本写好后不再自动审核，审核放在生成前）。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
@@ -35,7 +35,12 @@ import { sniffImage } from './media.util'
 import { requireRevisionReview } from './production-review'
 import { availableCreativeRefs } from './script-knowledge'
 import { hasScriptChanges, normalizeScriptDraft, ScriptDraftError } from './script-normalize'
-import { buildScriptPrompt, SCRIPT_JSON_SCHEMA, type ScriptClipPlan } from './script-prompt'
+import {
+  buildScriptPrompt,
+  SCRIPT_JSON_SCHEMA,
+  type ScriptClipPlan,
+  scriptPromptStats,
+} from './script-prompt'
 import { applyTargetedRevision, buildTargetedRevision } from './targeted-revision'
 import { draftRevisionBump } from './video-draft'
 import { VideoDraftHistoryService } from './video-draft-history.service'
@@ -133,6 +138,11 @@ export class VideoScriptJobService {
         image,
         timeoutMs: this.scriptTimeoutMs,
       }
+      this.logger.log({
+        msg: '写脚本提示词体积',
+        generationId: generation.id,
+        ...scriptPromptStats(context, scriptInput.prompt),
+      })
       const result = await this.agent.draftVideoScript(scriptInput)
       const draft = normalizeScriptDraft(result.draft, generation.durationSec, {
         availableRefs: availableCreativeRefs({

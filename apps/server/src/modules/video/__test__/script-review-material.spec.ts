@@ -234,7 +234,7 @@ describe('buildScriptReviewMaterial', () => {
     expect(material).toContain('- 本条核心信息：每台阀门出厂前压力测试')
     expect(material).toContain('【需实拍素材】')
     const guidance = buildScriptReviewGuidance({ trade })
-    expect(guidance).toContain('只有这一个询盘动作')
+    expect(guidance).toContain('表达了指定的询盘动作')
     expect(guidance).toContain('[待补充：')
     expect(guidance).not.toContain('每台阀门出厂前压力测试')
     expect(buildScriptReviewGuidance(input)).not.toContain('询盘动作')

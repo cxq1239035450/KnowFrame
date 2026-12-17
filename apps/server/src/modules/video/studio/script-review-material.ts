@@ -118,7 +118,7 @@ function tradeLines(trade: VideoTradeOptions | null | undefined): string[] {
 function tradeChecks(trade: VideoTradeOptions | null | undefined): string[] {
   if (!trade) return []
   return [
-    '- 检查分段是否按外贸预设的固定内容结构顺序展开，最后一个分段字幕与发布文案结尾是否表达了指定的询盘动作且只有这一个询盘动作，整条视频是否只传达一个核心信息。',
+    '- 检查分段是否按外贸预设的固定内容结构顺序展开，最后一个分段字幕与发布文案结尾是否表达了指定的询盘动作。',
     `- 检查产能、交期、认证、寿命、检测结果、客户、出口市场等事实是否有依据；缺失的内容应写成“${MISSING_MARK}…]”而不是编造，出现“${MISSING_MARK}”占位时在问题中提示需要补充的素材。`,
   ]
 }

@@ -8,7 +8,7 @@ describe('scriptSelfCheckLines', () => {
   it('每条规则按顺序编号并带标题', () => {
     const lines = scriptSelfCheckLines()
     expect(lines).toHaveLength(SCRIPT_SELF_CHECKS.length)
-    expect(lines[0]).toMatch(/^1\. 动作密度：每 3 秒最多安排 2 个动作/)
+    expect(lines[0]).toMatch(/^1\. 动作密度：每 3 秒最多 2 个动作/)
     expect(lines.at(-1)).toMatch(new RegExp(`^${SCRIPT_SELF_CHECKS.length}\\. 只讲一件事：`))
   })
 
