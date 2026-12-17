@@ -1,6 +1,6 @@
 /**
  * @file 首页常量
- * @description 定义功能页名称、看板趋势天数、最近动态条数，首页 Agent 对话的消息长度、会话标题长度、建议操作数量与风险分级映射，以及对话工具的步数与数量上限、风险分级、只能点击卡片确认的工具、所属功能页与中文名称、每种会话作用范围可用的工具，系统直接写入的回答的来源名称。
+ * @description 定义功能页名称、看板趋势天数、最近动态条数，首页 Agent 对话的消息长度、会话标题长度、建议操作数量与风险分级映射，以及对话工具的步数与数量上限、风险分级、只能点击卡片确认的工具、所属功能页与中文名称、视频草稿与新建脚本专用工具、每种会话作用范围可用的工具，系统直接写入的回答的来源名称。
  */
 import {
   AssistantActionTier,
@@ -112,6 +112,9 @@ export const ASSISTANT_TOOL_TIERS: Record<AssistantToolName, AssistantToolTier> 
   [AssistantToolName.GET_PRODUCT_VIEWS]: AssistantToolTier.READ,
   [AssistantToolName.PREVIEW_CLIP_PLAN]: AssistantToolTier.READ,
   [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: AssistantToolTier.PROPOSAL,
+  [AssistantToolName.GET_VIDEO_BRIEF_OPTIONS]: AssistantToolTier.READ,
+  [AssistantToolName.PROPOSE_VIDEO_BRIEF]: AssistantToolTier.PROPOSAL,
+  [AssistantToolName.PROPOSE_CREATIVE_DIRECTIONS]: AssistantToolTier.PROPOSAL,
 }
 
 /** 只能点击卡片确认、不接受文字回复确认的 L2 工具（对外公开且不可撤回） */
@@ -152,6 +155,9 @@ export const ASSISTANT_TOOL_SECTIONS: Record<AssistantToolName, AppSection> = {
   [AssistantToolName.GET_PRODUCT_VIEWS]: AppSection.VIDEO_STUDIO,
   [AssistantToolName.PREVIEW_CLIP_PLAN]: AppSection.VIDEO_STUDIO,
   [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.GET_VIDEO_BRIEF_OPTIONS]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.PROPOSE_VIDEO_BRIEF]: AppSection.VIDEO_STUDIO,
+  [AssistantToolName.PROPOSE_CREATIVE_DIRECTIONS]: AppSection.VIDEO_STUDIO,
 }
 
 /** 系统直接写入的回答在消息下方展示的来源名称 */
@@ -193,6 +199,9 @@ export const ASSISTANT_TOOL_LABELS: Record<AssistantToolName, string> = {
   [AssistantToolName.GET_PRODUCT_VIEWS]: '查看三视图状态',
   [AssistantToolName.PREVIEW_CLIP_PLAN]: '预估镜头生成',
   [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: '提出草稿修改',
+  [AssistantToolName.GET_VIDEO_BRIEF_OPTIONS]: '查看创建选项',
+  [AssistantToolName.PROPOSE_VIDEO_BRIEF]: '整理脚本要点',
+  [AssistantToolName.PROPOSE_CREATIVE_DIRECTIONS]: '提出创意方向',
 }
 
 /** 只在视频生成任务的创作助手会话中提供的工具：任务由会话决定，首页会话不提供 */
@@ -206,16 +215,30 @@ export const ASSISTANT_VIDEO_DRAFT_TOOLS: readonly AssistantToolName[] = [
   AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH,
 ]
 
+/** 只在新建脚本会话中提供的工具：查看可选项、整理脚本要点与提出创意方向，都不创建任务 */
+export const ASSISTANT_VIDEO_BRIEF_TOOLS: readonly AssistantToolName[] = [
+  AssistantToolName.GET_VIDEO_BRIEF_OPTIONS,
+  AssistantToolName.PROPOSE_VIDEO_BRIEF,
+  AssistantToolName.PROPOSE_CREATIVE_DIRECTIONS,
+]
+
 /** 每种会话作用范围可用的工具，顺序即提供给模型的顺序 */
 export const ASSISTANT_SCOPE_TOOLS: Record<
   AssistantConversationScope,
   readonly AssistantToolName[]
 > = {
   [AssistantConversationScope.GLOBAL]: Object.values(AssistantToolName).filter(
-    name => !ASSISTANT_VIDEO_DRAFT_TOOLS.includes(name),
+    name =>
+      !ASSISTANT_VIDEO_DRAFT_TOOLS.includes(name) && !ASSISTANT_VIDEO_BRIEF_TOOLS.includes(name),
   ),
   [AssistantConversationScope.VIDEO_GENERATION]: [
     ...ASSISTANT_VIDEO_DRAFT_TOOLS,
     AssistantToolName.SEARCH_KNOWLEDGE,
+  ],
+  [AssistantConversationScope.VIDEO_BRIEF]: [
+    ...ASSISTANT_VIDEO_BRIEF_TOOLS,
+    AssistantToolName.SEARCH_KNOWLEDGE,
+    AssistantToolName.LIST_AUDIENCE_PERSONAS,
+    AssistantToolName.LIST_SOCIAL_VIDEOS,
   ],
 }

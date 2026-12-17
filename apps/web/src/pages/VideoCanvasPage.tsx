@@ -1,17 +1,19 @@
 /**
  * @file 视频生成工作台页
- * @description 以全屏四列无限画布（资产 → 分段 → 审核与镜头 → 合成预览）集中展示地址中任务的生成全貌；聚焦分镜生成、版本选择与简单合成，剪辑和发布留在独立页面。没有任务时直接在本页新建脚本，创建后进入该任务的工作台；加载或出错时也保留退出入口。
+ * @description 以全屏四列无限画布（资产 → 分段 → 审核与镜头 → 合成预览）集中展示地址中任务的生成全貌；聚焦分镜生成、版本选择与简单合成，剪辑和发布留在独立页面。没有任务时直接在本页新建脚本（表单填写或对话创建），创建后进入该任务的工作台；加载或出错时也保留退出入口。
  */
 import { Button, Flex, Result, Skeleton } from 'antd'
+import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useWorkspace } from '@/lib/workspace-context'
 import { ApiError, getErrorMessage } from '@/lib/request'
 import { useVideoGeneration } from '@/features/video-studio/api/video-studio.api'
 import { CanvasExitButton } from '@/features/video-studio/canvas/CanvasExitButton'
 import { CanvasWorkbench } from '@/features/video-studio/canvas/CanvasWorkbench'
-import { GenerationForm } from '@/features/video-studio/components/GenerationForm'
+import { ScriptCreateSwitch } from '@/features/video-studio/components/ScriptCreateSwitch'
 import { useProductionParams } from '@/features/video-studio/hooks/useProductionParams'
 import { TASK_PICKER_URL } from '@/features/video-studio/video-workflow'
+import { loadCreateMode, saveCreateMode } from '@/features/video-studio/video-brief-view'
 import { VIDEO_CANVAS_PATH } from '@/app/navigation'
 
 export function VideoCanvasPage(): React.JSX.Element {
@@ -19,6 +21,7 @@ export function VideoCanvasPage(): React.JSX.Element {
   const { generationId } = useProductionParams()
   const navigate = useNavigate()
   const { data: generation, isLoading, error, refetch } = useVideoGeneration(generationId)
+  const [createMode, setCreateMode] = useState(loadCreateMode)
 
   if (generationId && generation)
     return <CanvasWorkbench key={current.id + generation.id} generation={generation} />
@@ -26,7 +29,12 @@ export function VideoCanvasPage(): React.JSX.Element {
   const fallback = (): React.ReactNode => {
     if (!generationId)
       return (
-        <GenerationForm
+        <ScriptCreateSwitch
+          mode={createMode}
+          onModeChange={mode => {
+            setCreateMode(mode)
+            saveCreateMode(mode)
+          }}
           onCreated={created => void navigate(`${VIDEO_CANVAS_PATH}?generation=${created.id}`)}
         />
       )

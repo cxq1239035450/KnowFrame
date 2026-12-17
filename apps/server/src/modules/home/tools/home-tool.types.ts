@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具类型
- * @description 定义首页 Agent 对话工具的执行定义：工具说明（提供给模型）、执行函数（按会话作用范围拿到当前视频生成任务，调用各业务模块导出的服务，返回给模型的结果、结果的裁剪上限、给用户看的摘要，以及提案工具登记的草稿修改提案）以及 L2 工具登记待确认单前的预检（读取目标对象、给出风险提示）。风险分级、所属功能页与中文名称统一取自 shared 常量。
+ * @description 定义首页 Agent 对话工具的执行定义：工具说明（提供给模型）、执行函数（按会话作用范围拿到当前视频生成任务或新建脚本会话，调用各业务模块导出的服务，返回给模型的结果、结果的裁剪上限、给用户看的摘要，以及提案工具登记的草稿修改提案）以及 L2 工具登记待确认单前的预检（读取目标对象、给出风险提示）。风险分级、所属功能页与中文名称统一取自 shared 常量。
  */
 import type { AssistantToolArgs, AssistantToolName, VideoDraftProposal } from '@knowframe/shared'
 
@@ -13,7 +13,7 @@ export interface HomeToolOutcome {
   targetRefId?: string | null
   /** 结果写入模型上下文时的裁剪上限，不提供时使用默认上限 */
   budget?: ToolResultBudget
-  /** proposal 分级工具登记的草稿修改提案，记录在工具调用上供页面审阅与应用 */
+  /** proposal 分级工具登记的草稿修改提案，记录在工具调用上供页面审阅与应用；不带提案的 proposal 工具（脚本要点）直接生效，记录为 executed */
   proposal?: VideoDraftProposal
 }
 
@@ -23,9 +23,10 @@ export interface ToolResultBudget {
   maxArrayItems?: number
 }
 
-/** 工具执行时所在会话的作用范围；视频草稿工具只能在视频生成任务的会话中执行 */
+/** 工具执行时所在会话的作用范围；视频草稿工具只能在视频生成任务的会话中执行，脚本要点工具只能在新建脚本会话中执行 */
 export interface HomeToolContext {
   generationId?: string
+  conversationId?: string
 }
 
 export interface HomeToolPreview {

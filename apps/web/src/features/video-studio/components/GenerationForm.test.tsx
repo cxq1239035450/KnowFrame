@@ -1,6 +1,6 @@
 /**
  * @file 脚本创作入口测试
- * @description 使用服务端静态渲染和模拟接口检查默认输入方式（含出镜角色选择与视频生成方式）、企业限制与草稿恢复时的图片提示。
+ * @description 使用服务端静态渲染和模拟接口检查默认输入方式（含出镜角色选择与视频生成方式）、企业限制、草稿恢复时的图片提示，以及对话创建带入设置时取代并暂存草稿。
  */
 import { EnterpriseProfileStatus } from '@knowframe/shared'
 import { App } from 'antd'
@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceContext } from '@/lib/workspace-context'
-import { saveGenerationDraft } from '../generation-draft'
+import { type GenerationDraft, loadGenerationDraft, saveGenerationDraft } from '../generation-draft'
 import { INITIAL_GENERATION_VALUES } from '../generation-form'
 import { briefInitialValues } from '../hooks/useGenerationBrief'
 import { GenerationForm } from './GenerationForm'
@@ -23,7 +23,10 @@ vi.mock('../api/characters.api', () => ({
 }))
 
 const enterprise = '00000000-0000-4000-8000-000000000001'
-function render(status: EnterpriseProfileStatus = EnterpriseProfileStatus.COMPLETED): string {
+function render(
+  status: EnterpriseProfileStatus = EnterpriseProfileStatus.COMPLETED,
+  prefill?: GenerationDraft,
+): string {
   const current = { id: enterprise, name: '示例企业', status }
   return renderToStaticMarkup(
     <MemoryRouter>
@@ -31,7 +34,7 @@ function render(status: EnterpriseProfileStatus = EnterpriseProfileStatus.COMPLE
         <WorkspaceContext.Provider
           value={{ current, directory: { items: [current], canCreate: true } }}
         >
-          <GenerationForm onCreated={vi.fn()} />
+          <GenerationForm onCreated={vi.fn()} prefill={prefill} />
         </WorkspaceContext.Provider>
       </App>
     </MemoryRouter>,
@@ -97,4 +100,39 @@ it('从自由创作草稿恢复文案，缺少图片时明确提示并阻止静�
   expect(html).toContain('不使用图片')
   expect(html).not.toContain('内容预设')
   expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('disabled')
+})
+
+it('对话创建带入的设置取代已暂存的草稿，显示创意要点并立即暂存', () => {
+  let draft = ''
+  vi.stubGlobal('sessionStorage', {
+    getItem: () => draft,
+    setItem: (_key: string, value: string) => {
+      draft = value
+    },
+  })
+  saveGenerationDraft(enterprise, {
+    values: { ...INITIAL_GENERATION_VALUES, inputText: '旧草稿' },
+    manual: [],
+    hadImage: false,
+  })
+  const html = render(EnterpriseProfileStatus.COMPLETED, {
+    values: {
+      ...INITIAL_GENERATION_VALUES,
+      inputText: '对话中的文案',
+      creativeBrief: '创意方向：开箱对比',
+      captionsEnabled: false,
+    },
+    manual: ['market'],
+    hadImage: true,
+  })
+  expect(html).toContain('已带入对话要点')
+  expect(html).toContain('对话中的文案')
+  expect(html).toContain('创意方向：开箱对比')
+  expect(html).toContain('请重新选择产品原图')
+  expect(html).not.toContain('旧草稿')
+  expect(loadGenerationDraft(enterprise)?.values).toMatchObject({
+    inputText: '对话中的文案',
+    creativeBrief: '创意方向：开箱对比',
+    captionsEnabled: false,
+  })
 })

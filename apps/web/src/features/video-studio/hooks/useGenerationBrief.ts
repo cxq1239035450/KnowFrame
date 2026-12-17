@@ -1,6 +1,6 @@
 /**
  * @file 脚本创作表单控制器
- * @description 维护推荐设置、手动覆盖和当前空间的会话草稿。产品原图与首帧图分别管理，文件需重新选择；首帧起拍必须选好首帧图，校验通过后才提交，防止重复创建。
+ * @description 维护推荐设置、手动覆盖和当前空间的会话草稿（可由对话创建带入的设置取代）。产品原图与首帧图分别管理，文件需重新选择；首帧起拍必须选好首帧图，校验通过后才提交，防止重复创建。
  */
 import type { VideoGeneration } from '@knowframe/shared'
 import { App, Form, type FormInstance } from 'antd'
@@ -8,7 +8,12 @@ import { useRef, useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { useWorkspace, useWorkspaceReady } from '@/lib/workspace-context'
 import { useCreateVideoGeneration, useIndustryTopics } from '../api/video-studio.api'
-import { clearGenerationDraft, loadGenerationDraft, saveGenerationDraft } from '../generation-draft'
+import {
+  clearGenerationDraft,
+  type GenerationDraft,
+  loadGenerationDraft,
+  saveGenerationDraft,
+} from '../generation-draft'
 import {
   getGenerationChange,
   getRecommendedValues,
@@ -51,15 +56,23 @@ export function briefInitialValues(
   return initial
 }
 
+/** prefill 为对话创建带入的设置，取代已暂存的草稿并立即暂存 */
 export function useGenerationBrief(
   onCreated: (generation: VideoGeneration) => void,
+  prefill?: GenerationDraft,
 ): GenerationBriefState {
   const { current } = useWorkspace()
   const ready = useWorkspaceReady()
   const { message } = App.useApp()
   const [form] = Form.useForm<GenerationFormValues>()
-  const [draft] = useState(() => loadGenerationDraft(current.id))
-  const [storageStatus, setStorageStatus] = useState(draft ? '已恢复草稿' : '')
+  const [draft] = useState(() => {
+    if (!prefill) return loadGenerationDraft(current.id)
+    saveGenerationDraft(current.id, prefill)
+    return prefill
+  })
+  const [storageStatus, setStorageStatus] = useState(
+    prefill ? '已带入对话要点' : draft ? '已恢复草稿' : '',
+  )
   const [expectsImage, setExpectsImage] = useState(Boolean(draft?.hadImage))
   const [manual, setManual] = useState(draft?.manual ?? [])
   const [error, setError] = useState('')
@@ -126,6 +139,8 @@ export function useGenerationBrief(
       targetBuyer: '',
       topicId: undefined,
       characterIds: [],
+      captionsEnabled: undefined,
+      creativeBrief: '',
     })
     image.clear()
     firstFrame.clear()

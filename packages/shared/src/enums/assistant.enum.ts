@@ -139,10 +139,14 @@ export const AssistantSystemEngine = {
 export type AssistantSystemEngine =
   (typeof AssistantSystemEngine)[keyof typeof AssistantSystemEngine]
 
-/** 会话作用范围：global 为首页会话；video_generation 为某个视频生成任务的创作助手会话，只能使用该任务的视频工具 */
+/**
+ * 会话作用范围：global 为首页会话；video_generation 为某个视频生成任务的创作助手会话，只能使用该任务的视频工具；
+ * video_brief 为新建脚本时的对话，只整理脚本要点与创意方向，任务创建后转为该任务的 video_generation 会话
+ */
 export const AssistantConversationScope = {
   GLOBAL: 'global',
   VIDEO_GENERATION: 'video_generation',
+  VIDEO_BRIEF: 'video_brief',
 } as const
 export type AssistantConversationScope =
   (typeof AssistantConversationScope)[keyof typeof AssistantConversationScope]
@@ -180,6 +184,9 @@ export const AssistantToolName = {
   GET_PRODUCT_VIEWS: 'get_product_views',
   PREVIEW_CLIP_PLAN: 'preview_clip_plan',
   PROPOSE_VIDEO_DRAFT_PATCH: 'propose_video_draft_patch',
+  GET_VIDEO_BRIEF_OPTIONS: 'get_video_brief_options',
+  PROPOSE_VIDEO_BRIEF: 'propose_video_brief',
+  PROPOSE_CREATIVE_DIRECTIONS: 'propose_creative_directions',
 } as const
 export type AssistantToolName = (typeof AssistantToolName)[keyof typeof AssistantToolName]
 

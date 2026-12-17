@@ -1,31 +1,22 @@
 /**
  * @file 视频脚本创作表单
- * @description 使用当前企业的文案或产品原图创建任务，提供分场景示例、草稿恢复和可覆盖的推荐值，提交前确定视频生成方式（首帧起拍时另传首帧图）；可由父级传入一次性的预填文案（如视频分析摘要）。提交成功后由父级打开脚本详情。
+ * @description 使用当前企业的文案或产品原图创建任务，提供分场景示例、草稿恢复和可覆盖的推荐值，提交前确定视频生成方式（首帧起拍时另传首帧图）；可由父级传入一次性的预填文案或对话创建带入的全部设置。
  */
-import { ArrowRightOutlined, DeleteOutlined, FormOutlined } from '@ant-design/icons'
+import { FormOutlined } from '@ant-design/icons'
 import {
+  VIDEO_MAX_CREATIVE_BRIEF,
   VIDEO_MAX_INPUT_TEXT,
   VideoContentDirection,
   type VideoGeneration,
 } from '@knowframe/shared'
-import {
-  Alert,
-  Button,
-  Card,
-  Flex,
-  Form,
-  Input,
-  Popconfirm,
-  Select,
-  Tooltip,
-  Typography,
-} from 'antd'
-import { useEffect, useRef } from 'react'
+import { Alert, Button, Card, Form, Input, Select, Typography } from 'antd'
+import { useEffect, useRef, useState } from 'react'
 import { WorkspaceProfileField } from '@/components/WorkspaceProfileField'
+import type { GenerationDraft } from '../generation-draft'
 import { useGenerationBrief } from '../hooks/useGenerationBrief'
 import { BriefSettings } from './BriefSettings'
 import { ClipStartFields } from './ClipStartFields'
-import { EngineHint } from './EngineHint'
+import { GenerationSubmitBar } from './GenerationSubmitBar'
 import { ImagePicker } from './ImagePicker'
 import '../video-brief.css'
 
@@ -37,19 +28,27 @@ function exampleFor(free: boolean, company: boolean): string {
   return '向海外采购商介绍不锈钢球阀。先展示整体外观，用近景突出手柄和连接处，再演示开关动作，最后邀请客户索取规格表。'
 }
 
+/** 只登记取值、不展示控件的字段，提交时随表单值一起传出 */
+function HiddenValue(_props: { value?: unknown }): null {
+  return null
+}
+
 interface GenerationFormProps {
   onCreated: (generation: VideoGeneration) => void
   /** 预填到创作文案的内容，同一段文字只填一次，填入后调用 onSeeded */
   seedText?: string
   onSeeded?: () => void
+  /** 对话创建带入的设置，只在挂载时读取；需要重新带入时由父级更换 key */
+  prefill?: GenerationDraft
 }
 
 export function GenerationForm({
   onCreated,
   seedText,
   onSeeded,
+  prefill,
 }: GenerationFormProps): React.JSX.Element {
-  const brief = useGenerationBrief(onCreated)
+  const brief = useGenerationBrief(onCreated, prefill)
   const { form, mode, topics, image, pending } = brief
   const seeded = useRef<string>(undefined)
   useEffect(() => {
@@ -62,6 +61,7 @@ export function GenerationForm({
   const inputText = Form.useWatch<string>('inputText', form)
   const direction = Form.useWatch<VideoContentDirection>('contentDirection', form)
   const topicId = Form.useWatch<string>('topicId', form)
+  const [showCreativeBrief] = useState(() => Boolean(brief.initialValues.creativeBrief?.trim()))
   const staleTopic =
     topicId && topics.data && !topics.data.items.some(topic => topic.id === topicId)
   const topicOptions = (topics.data?.items ?? []).map(topic => ({
@@ -124,6 +124,22 @@ export function GenerationForm({
               />
             </Form.Item>
           </div>
+          {showCreativeBrief && (
+            <Form.Item
+              name="creativeBrief"
+              label="创意要点"
+              tooltip="对话中选定的创意方向与补充要求，会写进脚本提示词。"
+            >
+              <Input.TextArea
+                autoSize={{ minRows: 3, maxRows: 8 }}
+                showCount
+                maxLength={VIDEO_MAX_CREATIVE_BRIEF}
+              />
+            </Form.Item>
+          )}
+          <Form.Item name="captionsEnabled" hidden>
+            <HiddenValue />
+          </Form.Item>
           <ImagePicker state={image} missing={brief.missingImage} disabled={pending} />
           <div className="video-brief-pair">
             <WorkspaceProfileField name="enterpriseProfileId" />
@@ -164,71 +180,7 @@ export function GenerationForm({
         missingFirstFrame={brief.missingFirstFrame}
         disabled={pending}
       />
-      <div className="video-submit-bar">
-        {brief.error && <Alert type="error" showIcon title={brief.error} />}
-        <Flex justify="space-between" align="center" gap={10} wrap>
-          <Flex align="center" gap={10} wrap>
-            <Flex vertical gap={2}>
-              <Typography.Text strong>
-                {image.preparing || brief.firstFrame.preparing
-                  ? '正在处理图片…'
-                  : brief.missingImage
-                    ? '请重新选择产品原图，或选择不使用图片'
-                    : !inputText?.trim() && !image.image
-                      ? '先填写创作文案，或上传产品原图'
-                      : brief.missingFirstFrame
-                        ? '首帧起拍需要上传首帧图'
-                        : '本步生成脚本和分镜，视频稍后单独确认。'}
-              </Typography.Text>
-              <EngineHint />
-            </Flex>
-            {brief.storageStatus && (
-              <Tooltip title="仅在当前标签页暂存文字和设置。刷新后需要重新选择图片。">
-                <Typography.Text className="video-brief-note" type="secondary">
-                  {brief.storageStatus}
-                </Typography.Text>
-              </Tooltip>
-            )}
-          </Flex>
-          <Flex gap={8} wrap align="center" className="video-brief-actions">
-            {brief.storageStatus && (
-              <Popconfirm
-                title="清空本次创作并恢复初始设置？"
-                okText="清空"
-                onConfirm={brief.reset}
-              >
-                <Button
-                  icon={<DeleteOutlined />}
-                  aria-label="清空草稿"
-                  disabled={pending || image.preparing}
-                />
-              </Popconfirm>
-            )}
-            {brief.manual.length > 0 && (
-              <Button onClick={brief.restoreRecommended}>恢复推荐</Button>
-            )}
-            <Button
-              type="primary"
-              size="large"
-              htmlType="submit"
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-              title="在文案框按 Ctrl / ⌘ + Enter 可快速提交"
-              icon={<ArrowRightOutlined />}
-              iconPlacement="end"
-              loading={pending}
-              disabled={
-                image.preparing ||
-                brief.firstFrame.preparing ||
-                !brief.ready ||
-                brief.missingImage ||
-                Boolean(image.error)
-              }
-            >
-              {pending ? '正在提交脚本任务' : '生成脚本'}
-            </Button>
-          </Flex>
-        </Flex>
-      </div>
+      <GenerationSubmitBar brief={brief} inputText={inputText} />
     </Form>
   )
 }

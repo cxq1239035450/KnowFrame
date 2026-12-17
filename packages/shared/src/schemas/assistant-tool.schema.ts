@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具参数 schema
- * @description 定义 Agent 可调用的 31 个对话工具（其中 6 个视频草稿只读工具与草稿修改提案工具只在视频生成任务的创作助手会话中提供，任务由会话决定、参数不带任务 id，图片用别名指代；提案工具的入参定义在 video-draft-patch.schema）的入参结构（只用可转换为 JSON Schema 的基础类型，供大模型 Function Calling 使用），以及工具名到入参 schema 的映射。后端先用这里的 schema 校验模型给出的参数，再按各业务接口自己的请求 schema 二次校验后调用对应服务。
+ * @description 定义 Agent 可调用的 34 个对话工具（其中 6 个视频草稿只读工具与草稿修改提案工具只在视频生成任务的创作助手会话中提供，任务由会话决定、参数不带任务 id，图片用别名指代；提案工具的入参定义在 video-draft-patch.schema；查看创建选项、整理脚本要点与提出创意方向 3 个工具只在新建脚本会话中提供，入参定义在 video-brief.schema）的入参结构（只用可转换为 JSON Schema 的基础类型，供大模型 Function Calling 使用），以及工具名到入参 schema 的映射。后端先用这里的 schema 校验模型给出的参数，再按各业务接口自己的请求 schema 二次校验后调用对应服务。
  */
 import { z } from 'zod'
 import {
@@ -48,6 +48,11 @@ import {
   VideoAspectRatio,
 } from '../enums/video-studio.enum'
 import { VideoImageAliasSchema } from '../video-image-alias'
+import {
+  GetVideoBriefOptionsToolArgsSchema,
+  ProposeCreativeDirectionsToolArgsSchema,
+  ProposeVideoBriefToolArgsSchema,
+} from './video-brief.schema'
 import { ProposeVideoDraftPatchToolArgsSchema } from './video-draft-patch.schema'
 
 const pageField = () => z.number().int().min(1).default(1).describe('页码，从 1 开始')
@@ -288,6 +293,9 @@ export const ASSISTANT_TOOL_ARGS_SCHEMAS = {
   [AssistantToolName.GET_PRODUCT_VIEWS]: GetProductViewsToolArgsSchema,
   [AssistantToolName.PREVIEW_CLIP_PLAN]: PreviewClipPlanToolArgsSchema,
   [AssistantToolName.PROPOSE_VIDEO_DRAFT_PATCH]: ProposeVideoDraftPatchToolArgsSchema,
+  [AssistantToolName.GET_VIDEO_BRIEF_OPTIONS]: GetVideoBriefOptionsToolArgsSchema,
+  [AssistantToolName.PROPOSE_VIDEO_BRIEF]: ProposeVideoBriefToolArgsSchema,
+  [AssistantToolName.PROPOSE_CREATIVE_DIRECTIONS]: ProposeCreativeDirectionsToolArgsSchema,
 } as const satisfies Record<AssistantToolName, z.ZodType>
 
 export type AssistantToolArgs<N extends AssistantToolName> = z.output<

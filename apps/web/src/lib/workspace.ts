@@ -104,6 +104,7 @@ export function clearWorkspaceAccess(): void {
         [
           'knowframe.page-tabs:',
           'knowframe.video-brief:',
+          'knowframe.video-brief-chat:',
           'knowframe.video-edit:',
           'knowframe.video-production:',
         ].some(prefix => key.startsWith(prefix))

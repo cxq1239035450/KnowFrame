@@ -1,6 +1,6 @@
 /**
  * @file 首页助手 mock 工具规划
- * @description 供 agent 与 llm 的 mock 适配器共用的确定性工具选择（纯函数）：第一步按问题中的关键词选择只读查询（创作助手会话中按镜头、图片、审核、生成预估等关键词选择视频草稿只读工具，“第 N 镜”作为镜头编号），之后按明确的动作词选择写操作（涉及具体对象时取问题中的第一个 uuid；创作助手会话中“第 N 镜字幕改成…”“标题改成…”“第 N 镜配图 R2”“把第 N 镜移到第 M 镜”“删除第 N 镜”合成一份草稿修改提案）；只选择本轮提供且之前没有调用过的工具。同一输入得到同一输出，用于本地开发与测试。
+ * @description 供 agent 与 llm 的 mock 适配器共用的确定性工具选择（纯函数）：第一步按问题中的关键词选择只读查询（创作助手会话中按镜头、图片、审核、生成预估等关键词选择视频草稿只读工具，“第 N 镜”作为镜头编号），之后按明确的动作词选择写操作（涉及具体对象时取问题中的第一个 uuid；创作助手会话中“第 N 镜字幕改成…”“标题改成…”“第 N 镜配图 R2”“把第 N 镜移到第 M 镜”“删除第 N 镜”合成一份草稿修改提案；新建脚本会话中提到“方向”“创意”时提出两个固定的创意方向，否则把整句问题写为文案并按“N 秒”与平台关键词填写时长和投放位置）；只选择本轮提供且之前没有调用过的工具。同一输入得到同一输出，用于本地开发与测试。
  */
 import { AssistantToolName } from '@knowframe/shared'
 
@@ -114,6 +114,59 @@ function planDraftPatch(question: string): MockPlannedToolCall[] {
   ]
 }
 
+const MOCK_DIRECTIONS = [
+  {
+    id: 'D1',
+    title: '痛点开场',
+    hook: '开头直接展示用户最常遇到的问题',
+    structure: ['展示痛点', '产品登场解决问题', '结果对比与行动引导'],
+    sellingPoints: ['解决痛点'],
+    shotCount: 3,
+  },
+  {
+    id: 'D2',
+    title: '产品特写',
+    hook: '开头用产品细节特写吸引注意',
+    structure: ['细节特写', '使用场景', '行动引导'],
+    sellingPoints: ['外观细节', '使用场景'],
+    shotCount: 3,
+  },
+]
+
+const MOCK_PLACEMENTS: ReadonlyArray<[RegExp, string]> = [
+  [/shorts/, 'youtube-shorts'],
+  [/reels/, 'instagram-reels'],
+  [/tiktok|抖音/, 'tiktok-feed'],
+]
+
+/** 新建脚本会话：提到方向或创意时提出创意方向，否则把这句话整理进要点 */
+function planVideoBrief(question: string): MockPlannedToolCall[] {
+  if (/方向|创意/.test(question)) {
+    return [
+      {
+        name: AssistantToolName.PROPOSE_CREATIVE_DIRECTIONS,
+        args: { rationale: '按已整理的要点给出两个差异明显的方向', directions: MOCK_DIRECTIONS },
+      },
+    ]
+  }
+  const text = question.toLowerCase()
+  const duration = /(\d{1,4})\s*(s|秒)/.exec(text)?.[1]
+  const placement = MOCK_PLACEMENTS.find(([pattern]) => pattern.test(text))?.[1]
+  return [
+    {
+      name: AssistantToolName.PROPOSE_VIDEO_BRIEF,
+      args: {
+        rationale: '整理用户刚才提供的信息',
+        set: {
+          inputText: Array.from(question).slice(0, 2000).join(''),
+          ...(duration ? { durationSec: Math.min(1800, Math.max(2, Number(duration))) } : {}),
+          ...(placement ? { placement } : {}),
+        },
+      },
+    },
+  ]
+}
+
 /** 写操作：需要明确的动作词，涉及具体对象时取消息中的第一个 uuid */
 function planWrites(question: string): MockPlannedToolCall[] {
   const text = question.toLowerCase()
@@ -139,7 +192,7 @@ function planWrites(question: string): MockPlannedToolCall[] {
       args: { id, decision: text.includes('驳回') ? 'reject' : 'approve' },
     })
   }
-  return calls.concat(planDraftPatch(question))
+  return calls.concat(planDraftPatch(question), planVideoBrief(question))
 }
 
 /** 返回本步要调用的工具；为空表示应直接给出最终回答 */

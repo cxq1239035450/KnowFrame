@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务创建服务
- * @description 校验企业画像、行业引用与选用的角色卡（经素材库服务校验存在且未归档，保存名称快照），解析创作模板、外贸选项与镜头生成设置（生成方式、引导方式、模型），识别并保存产品原图；写入生成任务后，先把可选的首帧图经参考图服务存为任务首帧（首帧起拍模式必须提供），再交给流水线推进到脚本步骤，保证写脚本时已能看到首帧。只返回新任务 id，详情由调用方查询。
+ * @description 校验企业画像、行业引用与选用的角色卡（经素材库服务校验存在且未归档，保存名称快照），解析创作模板、外贸选项与镜头生成设置（生成方式、引导方式、模型），保存对话创建时确认的创意要点，识别并保存产品原图；写入生成任务后，先把可选的首帧图经参考图服务存为任务首帧（首帧起拍模式必须提供），再交给流水线推进到脚本步骤，保证写脚本时已能看到首帧。只返回新任务 id，详情由调用方查询。
  */
 import { randomUUID } from 'crypto'
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common'
@@ -127,6 +127,7 @@ export class VideoGenerationCreateService {
       failedStage: null,
       error: null,
       inputText,
+      creativeBrief: input.creativeBrief || null,
       imageKey,
       imageContentType,
       durationSec: input.durationSec,
@@ -169,6 +170,7 @@ export class VideoGenerationCreateService {
       citations: [],
       personaCitation: null,
       trendCitation: null,
+      reviewLessons: [],
       scriptReviewStatus: null,
       scriptReviewScorecard: null,
       scriptReviewError: null,
@@ -189,6 +191,7 @@ export class VideoGenerationCreateService {
       clipSplitMode: generation.clipSplitMode,
       clipGuideMode,
       hasFirstFrame: Boolean(firstFrame),
+      hasCreativeBrief: Boolean(generation.creativeBrief),
     })
     if (firstFrame)
       await this.referenceImages.upload(id, VideoReferenceRole.FIRST_FRAME, firstFrame)

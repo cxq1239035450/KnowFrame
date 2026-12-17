@@ -1,0 +1,81 @@
+/* 对话创建脚本的左右分栏、要点字段行、创意方向卡片与缺项列表，窄屏改为上下排列。 */
+.brief-chat-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  gap: 16px;
+  height: min(680px, calc(100vh - 260px));
+  min-height: 460px;
+}
+
+.brief-chat-panel {
+  min-height: 0;
+}
+
+.brief-chat-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.brief-chat-side {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.brief-group-title {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.brief-field-row {
+  padding: 4px 6px;
+}
+
+.brief-field-label {
+  flex: 0 0 76px;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.brief-missing-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.brief-direction {
+  border: 1px solid;
+  padding: 10px 12px;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
+}
+
+.brief-direction:focus-visible {
+  outline: 2px solid #255ee8;
+  outline-offset: 2px;
+}
+
+.brief-direction-steps {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.brief-create-footer {
+  position: sticky;
+  bottom: 0;
+  padding-top: 8px;
+}
+
+@media (max-width: 900px) {
+  .brief-chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .brief-chat-thread {
+    max-height: 50vh;
+  }
+}

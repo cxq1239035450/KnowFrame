@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具注册表
- * @description 汇总 31 个对话工具，按会话作用范围提供给模型的工具定义（首页会话 24 个；视频生成任务的创作助手会话只有 6 个视频草稿只读工具、草稿修改提案与知识库检索，任务 id 取自会话，调用范围外的工具直接拒绝；入参 JSON Schema 由 shared 中的 Zod schema 生成），并按风险分级调用：先用工具入参 schema 校验模型给出的参数，read 与 L1 直接执行，proposal 预演后把提案登记在调用记录上（状态 proposed，不写入草稿），L2 只做预检并登记为待确认单（带风险提示），由用户确认后再通过 executeConfirmed 执行。业务异常、参数错误统一转换为给模型看的可读错误与 failed 记录，不向外抛出。只调用各业务模块导出的服务。
+ * @description 汇总 34 个对话工具，按会话作用范围提供给模型的工具定义（首页会话 24 个；视频生成任务的创作助手会话只有 6 个视频草稿只读工具、草稿修改提案与知识库检索，任务 id 取自会话；新建脚本会话只有查看创建选项、整理脚本要点、提出创意方向、知识库检索、受众画像与爆款内容列表，会话 id 取自作用范围；调用范围外的工具直接拒绝；入参 JSON Schema 由 shared 中的 Zod schema 生成），并按风险分级调用：先用工具入参 schema 校验模型给出的参数，read 与 L1 直接执行，proposal 预演后把草稿修改提案登记在调用记录上（状态 proposed，不写入草稿；脚本要点与创意方向不带提案，直接写入要点卡片，记录为 executed），L2 只做预检并登记为待确认单（带风险提示），由用户确认后再通过 executeConfirmed 执行。业务异常、参数错误统一转换为给模型看的可读错误与 failed 记录，不向外抛出。只调用各业务模块导出的服务。
  */
 import { Injectable } from '@nestjs/common'
 import { z, ZodError } from 'zod'
@@ -29,9 +29,11 @@ import { IntelTopicService } from '@modules/intel/topics/intel-topic.service'
 import { KnowledgeCandidateReviewService } from '@modules/knowledge/candidates/knowledge-candidate-review.service'
 import { KnowledgeSearchService } from '@modules/knowledge/search/knowledge-search.service'
 import { VideoPublicationService } from '@modules/video/publish/video-publication.service'
+import { VideoBriefOptionsService } from '@modules/video/studio/video-brief-options.service'
 import { VideoDraftAssistantService } from '@modules/video/studio/video-draft-assistant.service'
 import { VideoGenerationService } from '@modules/video/studio/video-generation.service'
 import { toErrorMessage } from '@utils/queue-job.util'
+import { AssistantVideoBriefService } from '../assistant/video-brief.service'
 import type {
   HomeToolContext,
   HomeToolDefinition,
@@ -41,6 +43,7 @@ import type {
 import { createIntelTools } from './intel.tools'
 import { createKnowledgeTools } from './knowledge.tools'
 import { serializeToolResult } from './tool-result'
+import { createVideoBriefTools } from './video-brief.tools'
 import { createVideoDraftTools } from './video-draft.tools'
 import { createVideoTools } from './video.tools'
 
@@ -60,10 +63,11 @@ export interface ToolInvocationResult {
   content: string
 }
 
-/** 会话作用范围：首页会话，或某个视频生成任务的创作助手会话 */
+/** 会话作用范围：首页会话、某个视频生成任务的创作助手会话，或新建脚本会话 */
 export type AssistantToolScope =
   | { kind: typeof AssistantConversationScope.GLOBAL }
   | { kind: typeof AssistantConversationScope.VIDEO_GENERATION; generationId: string }
+  | { kind: typeof AssistantConversationScope.VIDEO_BRIEF; conversationId: string }
 
 export const GLOBAL_TOOL_SCOPE: AssistantToolScope = { kind: AssistantConversationScope.GLOBAL }
 
@@ -121,12 +125,15 @@ export class HomeToolRegistry {
     generations: VideoGenerationService,
     publications: VideoPublicationService,
     drafts: VideoDraftAssistantService,
+    briefOptions: VideoBriefOptionsService,
+    briefs: AssistantVideoBriefService,
   ) {
     this.tools = {
       ...createIntelTools({ topics, items, socialVideos, personas, collections }),
       ...createKnowledgeTools({ search, candidates }),
       ...createVideoTools({ generations, publications }),
       ...createVideoDraftTools({ drafts }),
+      ...createVideoBriefTools({ briefs, options: briefOptions, topics }),
     }
   }
 
@@ -169,7 +176,9 @@ export class HomeToolRegistry {
     const context: HomeToolContext =
       scope.kind === AssistantConversationScope.VIDEO_GENERATION
         ? { generationId: scope.generationId }
-        : {}
+        : scope.kind === AssistantConversationScope.VIDEO_BRIEF
+          ? { conversationId: scope.conversationId }
+          : {}
     let raw: Record<string, unknown> = {}
     let args: Record<string, unknown>
     try {
@@ -190,7 +199,8 @@ export class HomeToolRegistry {
 
     try {
       const outcome = await this.definitionOf(name).execute(args as never, context)
-      const proposed = ASSISTANT_TOOL_TIERS[name] === AssistantToolTier.PROPOSAL
+      const proposed =
+        ASSISTANT_TOOL_TIERS[name] === AssistantToolTier.PROPOSAL && outcome.proposal !== undefined
       return {
         call: this.record(
           name,

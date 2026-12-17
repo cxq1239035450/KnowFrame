@@ -1,6 +1,6 @@
 /**
  * @file 素材库服务
- * @description 工作空间素材库的上传（图片、背景音乐）、按类型列表筛选、修改与归档、读取媒体，以及供视频模块使用的手动存入（参考图、三视图）、取用为参考图、取用为配乐、读取审核说明和读取角色卡（创建任务时校验选用的角色并取名称快照，写脚本时读取角色设定与绑定用的主图；角色卡存入的设定图也经这里存入）。同一工作空间内按内容 sha256 去重，重复存入返回已有素材（已归档的恢复）。背景音乐按文件签名识别格式，时长经媒体探测接入层读取，探测失败时记为未知、不阻止上传。不依赖其他业务模块：调用方只交来文件字节与来源说明，取用时拿到存储位置自行读取。
+ * @description 工作空间素材库的上传（图片、背景音乐）、按类型列表筛选、修改与归档、读取媒体，以及供视频模块使用的手动存入（参考图、三视图）、取用为参考图、取用为配乐、读取审核说明和读取角色卡（列出可选用的角色名称供对话创建脚本时挑选，创建任务时校验选用的角色并取名称快照，写脚本时读取角色设定与绑定用的主图；角色卡存入的设定图也经这里存入）。同一工作空间内按内容 sha256 去重，重复存入返回已有素材（已归档的恢复）。背景音乐按文件签名识别格式，时长经媒体探测接入层读取，探测失败时记为未知、不阻止上传。不依赖其他业务模块：调用方只交来文件字节与来源说明，取用时拿到存储位置自行读取。
  */
 import { randomUUID } from 'crypto'
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common'
@@ -360,6 +360,16 @@ export class AssetLibraryService {
         { name: row.name, authenticity: row.authenticity, description: row.description },
       ]),
     )
+  }
+
+  /** 可选用（未归档）的角色 id 与名称，最近更新的在前 */
+  async listActiveCharacters(limit: number): Promise<PickedCharacter[]> {
+    const rows = await this.characterRepository.find({
+      where: { status: CharacterStatus.ACTIVE },
+      order: { updatedAt: 'DESC', id: 'DESC' },
+      take: limit,
+    })
+    return rows.map(row => ({ id: row.id, name: row.name }))
   }
 
   /** 按选择顺序校验角色存在且未归档，返回名称快照 */

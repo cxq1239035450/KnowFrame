@@ -1,10 +1,10 @@
 /**
  * @file 首页助手会话服务
- * @description 首页 Agent 对话的会话列表（只含首页会话）、详情、删除，打开视频生成任务的创作助手会话（同一任务只有一个），发送消息、重新回答、记录旧版建议操作的确认执行结果，确认或取消回答中的 L2 待确认单，以及记录草稿修改提案的处理结果：发送时写入用户消息与一条 running 的回答占位，再按确定性 jobId 投递 assistant 队列，由 worker 异步回答；同一会话同时只能有一条回答在执行，队列中已没有对应任务的回答视为中断，发送新消息时把它标记为失败，也可以重新回答。
+ * @description 首页 Agent 对话的会话列表（只含首页会话）、详情、删除，打开视频生成任务的创作助手会话（同一任务只有一个），新建脚本会话的新建、保存脚本要点（回答执行中时拒绝，避免与工具写入互相覆盖）与任务创建后转为该任务的创作助手会话（只能从新建脚本会话转换一次，任务须属于当前企业且还没有创作助手会话），发送消息（新建脚本会话可附带要点卡片的当前内容，先保存再投递回答；其他会话不接受要点）、重新回答、记录旧版建议操作的确认执行结果，确认或取消回答中的 L2 待确认单，以及记录草稿修改提案的处理结果：发送时写入用户消息与一条 running 的回答占位，再按确定性 jobId 投递 assistant 队列，由 worker 异步回答；同一会话同时只能有一条回答在执行，队列中已没有对应任务的回答视为中断，发送新消息时把它标记为失败，也可以重新回答。
  */
 import { randomUUID } from 'crypto'
 import { InjectQueue } from '@nestjs/bullmq'
-import { Injectable, Logger } from '@nestjs/common'
+import { HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
 import { Repository } from 'typeorm'
@@ -18,12 +18,17 @@ import {
   type AssistantConversationListQuery,
   AssistantConversationScope,
   type ConfirmAssistantToolCallRequest,
+  type ConvertAssistantConversationScopeRequest,
+  type CreateVideoBriefConversationRequest,
+  EMPTY_VIDEO_BRIEF_STATE,
+  ErrorCode,
   AssistantMessageRole,
   AssistantMessageStatus,
   type PageResult,
   type RecordAssistantActionExecutionRequest,
   type RecordAssistantProposalRequest,
   type SendAssistantMessageRequest,
+  type VideoBriefState,
 } from '@knowframe/shared'
 import { workspaceJob } from '@common/workspace/workspace-job'
 import { DEFAULT_JOB_OPTIONS } from '@configs/queue.config'
@@ -37,6 +42,7 @@ import { AssistantConversationEntity } from '../entities/assistant-conversation.
 import { AssistantMessageEntity } from '../entities/assistant-message.entity'
 import { AssistantProposalService } from './assistant-proposal.service'
 import { AssistantToolConfirmService } from './assistant-tool-confirm.service'
+import { AssistantVideoBriefService } from './video-brief.service'
 import { type AssistantReplyJobData, assistantReplyJobId } from './assistant.jobs'
 import {
   IDLE_RUNTIME,
@@ -46,10 +52,22 @@ import {
   toAssistantMessageView,
 } from './assistant.mapper'
 
-/** 已由 SendAssistantMessageRequestSchema 校验并补齐默认值 */
-type SendInput = Required<SendAssistantMessageRequest>
+/** 已由 SendAssistantMessageRequestSchema 校验并补齐默认值；brief 只有新建脚本会话才会带上 */
+type SendInput = Required<Omit<SendAssistantMessageRequest, 'brief'>> & {
+  brief?: VideoBriefState
+}
 
 const INTERRUPTED_ERROR = '回答已中断，请重新回答'
+
+/** 新建脚本会话在发送第一条消息前的标题 */
+export const VIDEO_BRIEF_DEFAULT_TITLE = '新建脚本'
+
+const briefNotAccepted = (): BusinessException =>
+  new BusinessException(
+    ErrorCode.VALIDATION_FAILED,
+    '只有新建脚本会话可以附带脚本要点',
+    HttpStatus.BAD_REQUEST,
+  )
 
 /** 会话标题：取第一条消息的第一行，压缩空白后截断 */
 export function toConversationTitle(content: string): string {
@@ -76,6 +94,7 @@ export class AssistantService {
     private readonly toolConfirm: AssistantToolConfirmService,
     private readonly drafts: VideoDraftAssistantService,
     private readonly proposals: AssistantProposalService,
+    private readonly briefs: AssistantVideoBriefService,
   ) {}
 
   /** 首页会话列表；创作助手会话只在对应任务里打开，不出现在这里 */
@@ -129,8 +148,73 @@ export class AssistantService {
     return this.get(conversation.id)
   }
 
+  /** 新建一个新建脚本会话（没有消息），可带入表单中已填的要点 */
+  async createForVideoBrief(
+    input: CreateVideoBriefConversationRequest,
+  ): Promise<AssistantConversationDetail> {
+    const conversation = this.conversationRepository.create({
+      id: randomUUID(),
+      title: VIDEO_BRIEF_DEFAULT_TITLE,
+      scopeKind: AssistantConversationScope.VIDEO_BRIEF,
+      scopeId: null,
+      brief: input.brief ?? EMPTY_VIDEO_BRIEF_STATE,
+      lastMessageAt: new Date(),
+    })
+    await this.conversationRepository.insert(conversation)
+    this.logger.log({ msg: '已创建新建脚本会话', conversationId: conversation.id })
+    return this.get(conversation.id)
+  }
+
+  /** 保存用户在要点卡片上的修改；回答执行中时返回 409，避免与工具写入互相覆盖 */
+  async updateBrief(id: string, brief: VideoBriefState): Promise<AssistantConversation> {
+    const conversation = await this.findConversationOrFail(id)
+    if (conversation.scopeKind !== AssistantConversationScope.VIDEO_BRIEF)
+      throw BusinessException.invalidState('只有新建脚本会话可以修改脚本要点')
+    await this.assertNoRunningReply(id, '助手正在回答，请等回答完成后再修改要点')
+    await this.briefs.save(id, brief)
+    return toAssistantConversationView(await this.findConversationOrFail(id))
+  }
+
+  /**
+   * 任务创建后把新建脚本会话转为该任务的创作助手会话，消息全部保留；要点留在会话上备查，之后不再返回。
+   * 只能从新建脚本会话转换一次；任务须属于当前企业，且还没有创作助手会话。
+   */
+  async convertScope(
+    id: string,
+    input: ConvertAssistantConversationScopeRequest,
+  ): Promise<AssistantConversation> {
+    const conversation = await this.findConversationOrFail(id)
+    if (conversation.scopeKind !== AssistantConversationScope.VIDEO_BRIEF)
+      throw BusinessException.invalidState('只有新建脚本会话可以转为任务会话，且只能转换一次')
+    await this.assertNoRunningReply(id, '助手正在回答，请等回答完成后再创建任务会话')
+    await this.drafts.titleOf(input.scopeId)
+    const target = { scopeKind: input.scope, scopeId: input.scopeId }
+    if (await this.conversationRepository.findOne({ where: target }))
+      throw BusinessException.invalidState('该任务已经有创作助手会话')
+    let affected: number | undefined
+    try {
+      const result = await this.conversationRepository.update(
+        { id, scopeKind: AssistantConversationScope.VIDEO_BRIEF },
+        target,
+      )
+      affected = result.affected
+    } catch (error) {
+      if (isUniqueViolation(error)) throw BusinessException.invalidState('该任务已经有创作助手会话')
+      throw error
+    }
+    if (!affected)
+      throw BusinessException.invalidState('只有新建脚本会话可以转为任务会话，且只能转换一次')
+    this.logger.log({
+      msg: '新建脚本会话已转为创作助手会话',
+      conversationId: id,
+      generationId: input.scopeId,
+    })
+    return toAssistantConversationView(await this.findConversationOrFail(id))
+  }
+
   /** 新建会话并发送第一条消息 */
   async create(input: SendInput): Promise<AssistantConversationDetail> {
+    if (input.brief) throw briefNotAccepted()
     const conversation = this.conversationRepository.create({
       id: randomUUID(),
       title: toConversationTitle(input.content),
@@ -146,7 +230,9 @@ export class AssistantService {
 
   /** 在会话中发送一条消息；上一条回答仍在执行时返回 409 */
   async send(conversationId: string, input: SendInput): Promise<AssistantConversationDetail> {
-    await this.findConversationOrFail(conversationId)
+    const conversation = await this.findConversationOrFail(conversationId)
+    const isBrief = conversation.scopeKind === AssistantConversationScope.VIDEO_BRIEF
+    if (input.brief && !isBrief) throw briefNotAccepted()
     const messages = await this.messagesOf(conversationId)
     for (const message of messages) {
       if (message.status !== AssistantMessageStatus.RUNNING) continue
@@ -157,6 +243,15 @@ export class AssistantService {
         { id: message.id, attempt: message.attempt, status: AssistantMessageStatus.RUNNING },
         { status: AssistantMessageStatus.FAILED, error: INTERRUPTED_ERROR },
       )
+    }
+    if (isBrief) {
+      if (input.brief) await this.briefs.save(conversationId, input.brief)
+      if (!messages.length) {
+        await this.conversationRepository.update(
+          { id: conversationId },
+          { title: toConversationTitle(input.content) },
+        )
+      }
     }
     await this.appendTurn(conversationId, input, messages.at(-1)?.createdAt)
     return this.get(conversationId)
@@ -330,6 +425,15 @@ export class AssistantService {
     await this.messageRepository.insert(reply)
     await this.touch(conversationId)
     await this.enqueue(reply.id, reply.attempt)
+  }
+
+  private async assertNoRunningReply(conversationId: string, message: string): Promise<void> {
+    const messages = await this.messageRepository.find({
+      where: { conversationId, status: AssistantMessageStatus.RUNNING },
+    })
+    for (const item of messages) {
+      if ((await this.runtimeOf(item)).running) throw BusinessException.invalidState(message)
+    }
   }
 
   private async enqueue(messageId: string, attempt: number): Promise<void> {

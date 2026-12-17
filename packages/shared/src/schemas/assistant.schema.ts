@@ -55,6 +55,7 @@ import {
 import { PaginationQuerySchema } from './common.schema'
 import { TimeZoneSchema } from './dashboard.schema'
 import { hashtagList } from './intel-social.schema'
+import { VideoBriefStateSchema } from './video-brief.schema'
 import { VideoDraftProposalSchema } from './video-draft-patch.schema'
 
 const actionLabelField = () => z.string().trim().min(1).max(ASSISTANT_ACTION_LABEL_MAX_CHARS)
@@ -252,6 +253,8 @@ export const AssistantConversationSchema = z.object({
   scope: z.enum(AssistantConversationScope).optional(),
   /** 作用范围对应的对象 id，如视频生成任务 id；global 为 null */
   scopeId: z.uuid().nullable().optional(),
+  /** 新建脚本会话的脚本要点；其他作用范围为 null 或不返回 */
+  brief: VideoBriefStateSchema.nullable().optional(),
   lastMessageAt: z.iso.datetime(),
   createdAt: z.iso.datetime(),
 })
@@ -277,6 +280,8 @@ export const SendAssistantMessageRequestSchema = z.object({
   content: z.string().trim().min(1, '请输入问题').max(ASSISTANT_MESSAGE_MAX_CHARS),
   /** 用户时区，Agent 按它理解“今天”“近 7 天” */
   timeZone: TimeZoneSchema.default('UTC'),
+  /** 新建脚本会话发送时附带要点卡片的当前内容，服务端以它为准；其他作用范围不接受 */
+  brief: VideoBriefStateSchema.optional(),
 })
 export type SendAssistantMessageRequest = z.input<typeof SendAssistantMessageRequestSchema>
 

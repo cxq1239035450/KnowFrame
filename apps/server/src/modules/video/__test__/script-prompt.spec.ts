@@ -1,6 +1,6 @@
 /**
  * @file 视频工作室脚本提示词测试
- * @description 验证相邻分镜动作衔接、全局画面约束、素材、用户指定的内容风格与画面风格、行业版位画像 [P1] 与爆款规律 [T1]（含匹配说明与使用约束）、平台与受众画像、参考图片说明、按生成方式与首帧起拍写出的分段要求与已有参考图名称、修改意见、镜头原生声音开关对应的声音要求、字幕烧录开关（关闭时要求画面自明、caption 改为参考字幕，声音字幕都关闭时强调只靠画面，外贸任务的询盘动作改由发布文案与收尾画面承担）、输出语言要求，以及发布文案、Hashtag 与创作依据的要求（可引用编号随资料变化）；企业画像要点注入、外贸预设段落（内容结构顺序、选项说明、目标采购商与核心信息、按输出语言给出的询盘动作、仅实拍证据预设出现的【需实拍素材】要求）、外贸事实红线与 3–5 个 B 端 Hashtag，选用角色卡时的角色设定段落（跳过空字段、要求分镜原样使用角色名称，章节提示词同样包含），自由创作不出现外贸段落，交付前自查清单（章节提示词不重复），渲染用平台摘要与 JSON Schema。
+ * @description 验证相邻分镜动作衔接、全局画面约束、素材、用户指定的内容风格与画面风格、对话创建时确认的创意方向与要求（按它安排钩子与结构，位于事实红线之后、画像与爆款规律之前）、行业版位画像 [P1] 与爆款规律 [T1]（含匹配说明与使用约束）、平台与受众画像、参考图片说明、按生成方式与首帧起拍写出的分段要求与已有参考图名称、修改意见、镜头原生声音开关对应的声音要求、字幕烧录开关（关闭时要求画面自明、caption 改为参考字幕，声音字幕都关闭时强调只靠画面，外贸任务的询盘动作改由发布文案与收尾画面承担）、输出语言要求，以及发布文案、Hashtag 与创作依据的要求（可引用编号随资料变化）；企业画像要点注入、外贸预设段落（内容结构顺序、选项说明、目标采购商与核心信息、按输出语言给出的询盘动作、仅实拍证据预设出现的【需实拍素材】要求）、外贸事实红线与 3–5 个 B 端 Hashtag，选用角色卡时的角色设定段落（跳过空字段、要求分镜原样使用角色名称，章节提示词同样包含），自由创作不出现外贸段落，交付前自查清单（章节提示词不重复）、知识库资料之后的过往审核经验 [L*] 及其核对要求，渲染用平台摘要与 JSON Schema。
  */
 import { findVideoInquiryCta, VideoInquiryCtaId, VideoTradePresetId } from '@knowframe/shared'
 import {
@@ -9,6 +9,7 @@ import {
   buildScriptPrompt,
   characterSection,
   clipPlanSection,
+  creativeBriefSection,
   SCRIPT_JSON_SCHEMA,
   type ScriptPromptInput,
 } from '../studio/script-prompt'
@@ -209,6 +210,28 @@ describe('buildScriptPrompt', () => {
     expect(prompt.indexOf('<行业版位受众画像>')).toBeLessThan(prompt.indexOf('<知识库资料>'))
   })
 
+  it('有审核经验时在知识库资料后注入 <过往审核经验> 并要求逐条核对，不列入可引用编号', () => {
+    const lessons = [
+      {
+        citation: {
+          entryId: '22222222-2222-4222-8222-222222222222',
+          version: 1,
+          title: '审核经验 · 剧本',
+          sourceUrl: null,
+        },
+        group: 'script' as const,
+        rule: '开头 2 秒给出冲突',
+      },
+    ]
+    const prompt = buildScriptPrompt({ ...base, knowledge: [knowledgeHit], reviewLessons: lessons })
+    expect(prompt).toContain('<过往审核经验>\n[L1] 剧本：开头 2 秒给出冲突\n</过往审核经验>')
+    expect(prompt.indexOf('<知识库资料>')).toBeLessThan(prompt.indexOf('<过往审核经验>'))
+    expect(prompt).toContain('不要把其中的内容写进脚本，也不要列入 creativeBasis.refs')
+    expect(prompt).toContain('同时逐条核对 <过往审核经验>')
+    expect(prompt).toContain('只能从 K1 中选择')
+    const plain = buildScriptPrompt(base)
+    expect(plain).not.toContain('过往审核经验')
+  })
   it('没有画像、规律与资料时不出现对应段落，创作依据 refs 为空数组', () => {
     const prompt = buildScriptPrompt(base)
     expect(prompt).not.toContain('<行业版位受众画像>')
@@ -364,5 +387,34 @@ describe('buildScriptPrompt', () => {
       required: ['hookPattern', 'rationale', 'refs'],
       additionalProperties: false,
     })
+  })
+})
+
+describe('creativeBriefSection', () => {
+  const brief = '创意方向：痛点开场\n开头：猫不爱喝水\n补充要求：结尾展示静音'
+
+  it('没有创意要点时不加段落', () => {
+    expect(creativeBriefSection(null)).toEqual([])
+    expect(creativeBriefSection('  ')).toEqual([])
+    expect(buildScriptPrompt(base)).not.toContain('<已与用户确认的创意方向与要求>')
+  })
+
+  it('按确认的方向安排钩子、结构与卖点顺序，位于事实红线之后、画像与爆款规律之前', () => {
+    const prompt = buildScriptPrompt({
+      ...base,
+      creativeBrief: brief,
+      trade: tradeOptions({ presetId: VideoTradePresetId.PRODUCT_OVERVIEW }),
+      persona,
+      trend,
+    })
+    expect(prompt).toContain(
+      `<已与用户确认的创意方向与要求>\n${brief}\n</已与用户确认的创意方向与要求>`,
+    )
+    expect(prompt).toContain('开场钩子、结构步骤的顺序与卖点出现的顺序按上面的方向来写')
+    expect(prompt).toContain('外贸事实红线与不编造的要求高于这里的方向')
+    const section = prompt.indexOf('<已与用户确认的创意方向与要求>')
+    expect(section).toBeLessThan(prompt.indexOf('<行业版位受众画像>'))
+    expect(section).toBeLessThan(prompt.indexOf('<爆款规律>'))
+    expect(section).toBeGreaterThan(prompt.indexOf('<素材>'))
   })
 })

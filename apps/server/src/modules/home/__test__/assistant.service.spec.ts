@@ -33,6 +33,7 @@ import { AssistantProposalService } from '../assistant/assistant-proposal.servic
 import { AssistantToolConfirmService } from '../assistant/assistant-tool-confirm.service'
 import { AssistantProcessor } from '../assistant/assistant.processor'
 import { AssistantService, toConversationTitle } from '../assistant/assistant.service'
+import { AssistantVideoBriefService } from '../assistant/video-brief.service'
 import type { AssistantConversationEntity } from '../entities/assistant-conversation.entity'
 import type { AssistantMessageEntity } from '../entities/assistant-message.entity'
 import { HomeToolRegistry } from '../tools/home-tool.registry'
@@ -173,6 +174,8 @@ describe('首页助手', () => {
       business.generations as never,
       business.publications as never,
       business.drafts as never,
+      {} as never,
+      new AssistantVideoBriefService(conversations as never),
     )
     toolConfirm = new AssistantToolConfirmService(messages as never, registry)
     proposals = new AssistantProposalService(messages as never)
@@ -183,6 +186,7 @@ describe('首页助手', () => {
       toolConfirm,
       business.drafts as never,
       proposals,
+      new AssistantVideoBriefService(conversations as never),
     )
     agent = new MockAgentAdapter()
     llm = new MockLlmAdapter()

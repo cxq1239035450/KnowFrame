@@ -1,6 +1,6 @@
 /**
  * @file 脚本任务的角色选择
- * @description 新建脚本任务时从角色库选择最多 3 个出镜角色：下拉项直观展示缩略图、图片就绪状态标签（已确认设定图 / 仅参考图 / 无图片 / 生成中）与外观摘要；支持按名称远程检索，并可直接在当前页面打开内嵌角色抽屉新建角色（自动勾选）或为已有角色补图，避免路由跳转导致视频表单草稿丢失。需放在 Form 内使用。
+ * @description 新建脚本任务时从角色库选择最多 3 个出镜角色：下拉项直观展示缩略图、图片就绪状态标签（已确认设定图 / 仅参考图 / 无图片 / 生成中）与外观摘要；支持按名称远程检索，并可直接在当前页面打开内嵌角色抽屉新建角色（自动勾选）或为已有角色补图，避免路由跳转导致视频表单草稿丢失。CharacterField 需放在 Form 内使用，选择控件 CharacterSelectControl 也可单独受控使用（如对话创建的要点卡片）。
  */
 import { EditOutlined, PlusOutlined, UserOutlined } from '@ant-design/icons'
 import { type Character, VIDEO_MAX_CHARACTERS } from '@knowframe/shared'
@@ -20,7 +20,7 @@ interface CharacterSelectControlProps {
   onChange?: (next: string[]) => void
 }
 
-function CharacterSelectControl({
+export function CharacterSelectControl({
   id,
   value,
   onChange,

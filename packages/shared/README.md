@@ -4,6 +4,8 @@
 
 ## 内容
 
+[Agent 调用记录](../../apps/server/src/modules/agent-trace/README.md) 使用 `src/enums/agent-call.enum.ts` 和 `src/schemas/agent-call.schema.ts` 统一能力、执行状态、归因事件以及列表与详情契约。查询不接受企业 ID，企业归属由服务端工作空间决定。
+
 | 目录 | 内容 |
 | --- | --- |
 | `src/schemas` | 按业务划分的 Zod schema：`common`（分页、统一响应）、`intel` / `intel-social`（热点资讯、爆款内容、画像、爆款规律）、`knowledge` / `knowledge-candidate`（知识条目与入库审批）、`video-analysis`、`video-studio`、`video-publication`、`video-review-lesson`（生成前审核建议处理标记与审核经验整理）、`video`（作品交付物，供作品归档）、`bot-review`（bot 评分表） |
@@ -29,7 +31,7 @@
 - `findVideoResourceMentions` 从左到右按原文匹配名称。同一起点优先匹配较长名称，结果互不重叠，`from` 和 `to` 是 UTF-16 偏移量，范围为左闭右开。前端高亮与服务端生成配图说明共用这一规则。手动编辑和定向优化运镜后，`syncShotResources` 会按新正文分配资源，未引用的名称保留一份供下次插入。
 - `VideoClipSplitMode` 支持 `smart`、`per_shot` 和 `single`。智能分组共用 `videoClipSegments(shots, mode)`，结合时长、正文、已引用的场景与人物道具图片划分连续片段。`VideoShot.startNewGroup` 为可选布尔值，智能分组时为真表示从该镜头另起一段。
 - `VideoClipPlanSchema` 是只读镜头预估。每项给出镜头下标、素材秒数、已有素材 ID 与 `create / reuse / resume / redo / failed / unknown` 之一。整段使用 -1，逐镜从 0 开始。合并多镜时，预估条目及 `VideoClip` 的 `shotIndex` 和可选 `shotEndIndex` 分别为首末镜下标，包含末镜。计划范围不能重叠。
-- 生成前审核评分表带 `rubricVersion`（`SCRIPT_REVIEW_RUBRIC_VERSION`，修改评分标准时提高），旧审核可省略。`VideoReviewSuggestionStatesSchema`（`{ reviewedAt, statuses }`）记录一轮审核中各建议的处理标记，键为 `issue-<评分表原始序号>`、`dim-<维度>` 或 `summary`，只存 `done` / `ignored`；任务详情的 `scriptReviewSuggestions` 在审核更新后为 `null`。审核经验整理的记录、概况与阈值常量（`VIDEO_REVIEW_LESSON_*`）见 `video-review-lesson.schema.ts` 与 `video-review-lesson.constants.ts`；知识条目类型新增 `review-lesson`，入库候选来源新增 `video-review`。
+- 生成前审核评分表带 `rubricVersion`（`SCRIPT_REVIEW_RUBRIC_VERSION`，修改评分标准时提高），旧审核可省略。`VideoReviewSuggestionStatesSchema`（`{ reviewedAt, statuses }`）记录一轮审核中各建议的处理标记，键为 `issue-<评分表原始序号>`、`dim-<维度>` 或 `summary`，只存 `done` / `ignored`；任务详情的 `scriptReviewSuggestions` 在审核更新后为 `null`。审核经验整理的记录、概况与阈值常量（`VIDEO_REVIEW_LESSON_*`）见 `video-review-lesson.schema.ts` 与 `video-review-lesson.constants.ts`；知识条目类型新增 `review-lesson`，入库候选来源新增 `video-review`。生成任务的 `reviewLessons`（`VideoReviewLessonRefSchema`：引用、分组、规则，按 `[L1]`… 顺序，最多 `VIDEO_REVIEW_LESSON_PROMPT_MAX` 条）记录写脚本时采用的已审批经验；定向优化请求可带 `suggestionKeys`（`VideoReviewSuggestionKeysSchema`，不重复，最多 `VIDEO_REVIEW_SUGGESTION_KEYS_MAX` 条），提交时一并标为已处理。
 - `RenderVideoRequestSchema` 的 `regenerateClipIds` 指定手工重做的已有素材，`approvedNewShotIndices` 限制本次允许新提交的片段，合并多镜时只传该段首镜下标。空数组只复用或恢复，省略则兼容旧版。生成前审核不接受这两个字段。
 
 ## 企业工作空间
@@ -53,3 +55,27 @@
 ## 分段和画面设定
 
 VideoEntryGuideSchema 校验段首末帧引导或指定图片 ID。智能分组遇到引导即分段。VideoEditSchema 支持可选 captionPosition。video-direction.ts 负责在全局提示词中保留用户拍摄约束。
+
+## 对话创建脚本
+
+新建脚本弹窗的「对话创建」方式用到的契约，设计见 [docs/video-brief-chat.md](../../docs/video-brief-chat.md)。
+
+- `schemas/video-brief.schema.ts`
+  - `VideoBriefFieldsSchema`：脚本要点，与新建生成任务表单同一套参数，全部可选（不含图片文件与企业画像）；另有 `creativeBrief` 表示对话中确认的补充要求（不含所选创意方向）。未填的字段创建时取表单默认值。
+  - `VideoCreativeDirectionSchema`：创意方向，编号 `D1`–`D9`，含标题、开头钩子、2–8 个结构步骤、至多 6 个卖点顺序与预估镜头数。
+  - `VideoBriefStateSchema`：要点状态，含字段值 `fields`、字段来源 `sources`、至多 3 个创意方向 `directions`、已选方向 `selectedDirectionId`，以及 `hasImage` / `hasFirstFrame`（图片文件只留在浏览器，这里只记录是否已附图）。`EMPTY_VIDEO_BRIEF_STATE` 为空状态。
+  - 工具入参：`GetVideoBriefOptionsToolArgsSchema`（无参数）、`ProposeVideoBriefToolArgsSchema`（`set` 只写需要改动的字段，附 `rationale`）、`ProposeCreativeDirectionsToolArgsSchema`（2–3 个方向，附 `rationale`）。只用可转换为 JSON Schema 的基础类型。
+  - 请求：`CreateVideoBriefConversationRequestSchema`（新建新建脚本会话，可选 `brief` 带入表单已填内容）、`UpdateVideoBriefRequestSchema`（保存要点卡片上的修改，不触发回答）、`ConvertAssistantConversationScopeRequestSchema`（`scope` 只能为 `video_generation`，`scopeId` 为任务 id）。
+- `video-brief.ts`（纯函数，前后端共用）
+  - `applyVideoBriefPatch(state, set, source)`：合并要点修改并记录来源，返回新状态与改动的字段；改为自由创作时同时清除外贸字段。
+  - `findMissingVideoBriefItems(state)`：创建前缺少的内容（文案或产品原图至少一项、首帧模式需要首帧图、外贸产品需要外贸预设），空数组表示可以创建。
+  - `describeCreativeDirection(direction)`：把创意方向写成多行文字。
+  - `composeCreativeBrief(state)`：选定的创意方向在前、补充要求在后，截断到 `VIDEO_MAX_CREATIVE_BRIEF`；都没有时返回 `undefined`。
+  - `toVideoBriefCreateFields(state)`：转为新建生成任务的字段，省略空值，由 schema 取默认值。
+  - `validateVideoBrief(state)`：按 `CreateVideoGenerationRequestSchema` 校验并合并缺少的内容，返回 `{ ok: true, request }` 或 `{ ok: false, issues }`。
+- `constants/video-brief.constants.ts`：`VIDEO_MAX_CREATIVE_BRIEF`（2000）、`VIDEO_BRIEF_MAX_DIRECTIONS`（3）、创意方向各部分的长度与数量上限、`VIDEO_BRIEF_RATIONALE_MAX`，以及要点卡片与 Agent 提示词共用的字段中文名 `VIDEO_BRIEF_FIELD_LABELS`。
+- `enums/video-brief.enum.ts`：`VideoBriefFieldSource`（`chat` 对话提取、`user` 手动填写、`default` 默认值）。Agent 只在用户要求时改动用户手填的字段。
+- `AssistantConversationScope.VIDEO_BRIEF`（`video_brief`）：新建脚本会话，只整理脚本要点与创意方向，任务创建后单向转为该任务的 `video_generation` 会话。
+- 新增 3 个对话工具：`get_video_brief_options`（只读，查看创建选项与本企业的行业、角色卡 id）、`propose_video_brief`（提案级，整理脚本要点）、`propose_creative_directions`（提案级，提出创意方向）。两个提案工具直接写入会话上的要点卡片，不创建任务。`ASSISTANT_VIDEO_BRIEF_TOOLS` 列出这 3 个工具，首页会话不提供；`ASSISTANT_SCOPE_TOOLS[video_brief]` 为这 3 个工具加 `search_knowledge`、`list_audience_personas`、`list_social_videos`。
+- `AssistantConversation.brief`：新建脚本会话的要点状态，其他作用范围为 `null` 或不返回。`SendAssistantMessageRequest.brief`：新建脚本会话发送消息时附带要点卡片的当前内容，服务端以它为准；其他作用范围不接受。
+- `CreateVideoGenerationRequest.creativeBrief`（最多 2000 字，可省略）与 `VideoGeneration.creativeBrief`（可为 `null`）：对话创建时确认的创意方向与补充要求，写进脚本提示词，重写脚本时保留。

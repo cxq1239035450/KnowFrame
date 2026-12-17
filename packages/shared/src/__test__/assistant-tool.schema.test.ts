@@ -36,8 +36,8 @@ const SAMPLE_UUID = '11111111-1111-4111-8111-111111111111'
 const NAMES = Object.values(AssistantToolName)
 
 describe('对话工具映射', () => {
-  it('31 个工具都有分级、功能页、名称与入参 schema', () => {
-    expect(NAMES).toHaveLength(31)
+  it('34 个工具都有分级、功能页、名称与入参 schema', () => {
+    expect(NAMES).toHaveLength(34)
     for (const name of NAMES) {
       expect(ASSISTANT_TOOL_TIERS[name]).toBeDefined()
       expect(Object.values(AppSection)).toContain(ASSISTANT_TOOL_SECTIONS[name])

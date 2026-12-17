@@ -1,6 +1,6 @@
 /**
  * @file 首页对话工具注册表测试
- * @description 验证按作用范围提供工具（首页 24 个、创作助手 8 个）且都有说明与 type=object 的入参 JSON Schema；视频草稿工具只查询会话绑定的任务，范围外的工具不执行也不记录；修改提案登记为 proposed 并带上提案（模型结果不含图片 id），预演失败记录为 failed；未知工具名只回传错误不记录轨迹；业务异常转换为 failed 记录与可读错误；L2 预检的风险提示（渲染总是付费生成镜头并说明规格、原生声音开关与字幕烧录开关、渲染前 Bot 校验缺失或未通过、发布不可撤回）与待确认卡片内容（修改发布文案列出新旧文案，维护采集配置列出要写入的字段，发起爆款采集按行业配置补齐后列出关键词、版位与市场），预检参数不合法时不登记；工具结果裁剪后不超过上限。
+ * @description 验证按作用范围提供工具（首页 24 个、创作助手 8 个、新建脚本 6 个）且都有说明与 type=object 的入参 JSON Schema；视频草稿工具只查询会话绑定的任务，范围外的工具不执行也不记录；修改提案登记为 proposed 并带上提案（模型结果不含图片 id），预演失败记录为 failed；未知工具名只回传错误不记录轨迹；业务异常转换为 failed 记录与可读错误；L2 预检的风险提示（渲染总是付费生成镜头并说明规格、原生声音开关与字幕烧录开关、渲染前 Bot 校验缺失或未通过、发布不可撤回）与待确认卡片内容（修改发布文案列出新旧文案，维护采集配置列出要写入的字段，发起爆款采集按行业配置补齐后列出关键词、版位与市场），预检参数不合法时不登记；工具结果裁剪后不超过上限。
  */
 import {
   ASSISTANT_SCOPE_TOOLS,
@@ -38,6 +38,8 @@ function buildRegistry(overrides: Record<string, Record<string, jest.Mock>> = {}
     generations: {},
     publications: {},
     drafts: {},
+    briefOptions: {},
+    briefs: {},
     ...overrides,
   }
   return new HomeToolRegistry(
@@ -51,6 +53,8 @@ function buildRegistry(overrides: Record<string, Record<string, jest.Mock>> = {}
     deps.generations as never,
     deps.publications as never,
     deps.drafts as never,
+    deps.briefOptions as never,
+    deps.briefs as never,
   )
 }
 
@@ -66,17 +70,21 @@ const generation = (scorecard: unknown) =>
   }) as never
 
 describe('HomeToolRegistry', () => {
-  it('按作用范围提供工具：首页 24 个，创作助手 8 个，都有说明与 type=object 的入参 JSON Schema', () => {
+  it('按作用范围提供工具：首页 24 个，创作助手 8 个，新建脚本 6 个，都有说明与 type=object 的入参 JSON Schema', () => {
     const registry = buildRegistry()
     const global = registry.definitions()
     const video = registry.forScope(VIDEO_SCOPE).definitions()
+    const brief = registry
+      .forScope({ kind: AssistantConversationScope.VIDEO_BRIEF, conversationId: GENERATION_ID })
+      .definitions()
     expect(global.map(item => item.name)).toEqual(ASSISTANT_SCOPE_TOOLS.global)
     expect(global).toHaveLength(24)
     expect(video.map(item => item.name)).toEqual(ASSISTANT_SCOPE_TOOLS.video_generation)
-    expect(new Set([...global, ...video].map(item => item.name))).toEqual(
+    expect(brief.map(item => item.name)).toEqual(ASSISTANT_SCOPE_TOOLS.video_brief)
+    expect(new Set([...global, ...video, ...brief].map(item => item.name))).toEqual(
       new Set(Object.values(AssistantToolName)),
     )
-    for (const definition of [...global, ...video]) {
+    for (const definition of [...global, ...video, ...brief]) {
       expect(definition.description).toMatch(/^［(read|proposal|L1|L2)］/)
       expect(definition.parameters).toMatchObject({ type: 'object' })
     }
