@@ -65,6 +65,7 @@
 | `enterprise` | `knowledge`（仅入库审批服务 `KnowledgeCandidateService`；对外只导出企业画像查询服务 `EnterpriseProfileQueryService`，供采集批次与视频分析结合画像） |
 | `asset` | 无（同时负责角色卡与角色设定图生成，设定图处理器只注册在 `asset-worker.module.ts`；对外只导出素材库服务 `AssetLibraryService`；只接受调用方交来的图片与来源说明，不反向读取生成任务） |
 | `home` | `intel`、`knowledge`、`video`（看板使用各模块的首页概览服务 `*OverviewService`；对话工具只使用各模块导出的业务服务，写操作按风险分级：L1 低风险任务在用户明确指令下执行，L2 审批入库、渲染、发布只生成待确认单，用户确认后才执行；不对外导出服务） |
+| `agent-trace` | 无（仅在 API 进程注册 Agent 调用记录与归因反馈的只读分页查询；写入能力位于 `common/agent-trace` 基础设施层并由 API 与 worker 共用，不对外导出业务服务） |
 
 - 模块之间只能使用对方 Nest Module `exports` 的 Service 和对方公开的事件定义（`*.events.ts`），禁止 import 对方的 entity、repository 或内部文件。
 - 写入知识库只能经过入库审批：业务模块提交候选，由 Agent 评估、人工在审批页通过（或在首页对话中确认 L2 审批待确认单）后才由 `knowledge` 写入条目。
@@ -94,7 +95,7 @@ integrations/
 - 接口用 `interface` 定义，注入 token 用 `Symbol`，命名为 `<能力>_PORT`，例如 `AGENT_PORT`。
 - 业务模块只通过 `@Inject(AGENT_PORT)` 注入接口类型，不得引用任何具体适配器类。
 - 接口的入参和返回值使用项目自己的类型，不暴露厂商 SDK 的类型。
-- 每个接口必须提供 `mock` 适配器；在没有配置外部服务时默认使用 mock，保证本地可运行、测试可离线。mock 的输出必须是确定性的（同一输入同一输出）。
+- 常规能力必须提供 `mock` 适配器；在没有配置外部服务时默认使用 mock，保证本地可运行、测试可离线，且 mock 的输出必须是确定性的（同一输入同一输出）。高成本付费生成能力 `video-gen` 例外：未配置 `VIDEO_GEN_PROVIDER` 时采用显式 `disabled` 降级实现（抛出不可重试的 `IntegrationError` 并在界面明确提示未配置），避免假视频污染素材哈希复用与计费核对链路。
 - 适配器通过环境变量选择，例如 `AGENT_PROVIDER=mock|mastra`，可选值在 `configs/env.config.ts` 中声明并在启动时校验。
 - 适配器负责：超时控制、外部错误转换为 `IntegrationError`（标明是否可重试）、外部返回数据的 Zod 校验。
 - 新增一个接入能力或适配器时，同步更新 `integrations/README.md` 和 `.env.example`。
@@ -230,7 +231,7 @@ src/
 src/
 ├── app/            # 根组件、路由、布局
 ├── pages/          # 路由页面，只做组合，可以组合多个 feature
-├── features/       # 按业务划分：home、intel、enterprise、knowledge、knowledge-approvals、task-center、video-analysis、video-studio、asset-library、character-library
+├── features/       # 按业务划分：home、intel、enterprise、knowledge、knowledge-approvals、agent-calls、task-center、video-analysis、video-studio、asset-library、character-library
 │   └── intel/
 │       ├── api/intel.api.ts   # 请求函数与 Query hooks
 │       ├── components/
