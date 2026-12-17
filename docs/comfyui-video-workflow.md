@@ -151,7 +151,7 @@
 - **提示词**：HappyWan 没有反向提示词、种子和提示词扩写，`negativePrompt` 以 `Avoid: …` 追加在提示词末尾。参考生视频用“图1”“图2”指代参考图，图N 对应输入口 `image_NN`。
 - **时长与画幅**：时长 2–45 秒（`-1` 为模型自动决定，KnowFrame 不用），一个镜头不需要再拆段；`ratio` 直接填生成任务的 `9:16` / `16:9` / `1:1`。首帧模式下非 `adaptive` 画幅与首帧比例不一致时的处理方式尚未实测。
 - **图片**：先 `POST /upload/image` 上传，边长 256–5760 px，宽高比 0.4–2.5，不超过 10 MB。本地图片由插件上传到私有 OSS 后以签名链接传给百炼。
-- **声音**：节点 `audio` 默认开启；KnowFrame 按生成任务的 `clipAudio` 传值（默认关闭）。开启时素材带原生环境音与动作声，镜头合成保留原声；关闭时成片为静音轨。`audio: true` 才写入素材快照，关闭时旧素材哈希不变、继续复用。
+- **声音**：节点 `audio` 默认开启；KnowFrame 按生成任务的 `clipAudio` 传值（新任务默认开启，可手动关闭）。开启时素材带原生环境音与动作声，镜头合成保留原声；关闭时成片为静音轨。`audio: true` 才写入素材快照，关闭时旧素材哈希不变、继续复用。
 - **字幕**：生成任务的 `captionsEnabled`（默认开启）决定成片是否烧录字幕。字幕只在合成阶段烧录，不进入镜头提示词与素材哈希，切换开关时已有素材全部复用、不重新计费；脚本的负面提示词始终包含 `on-screen text, subtitles, captions, watermark`，避免素材画面自带文字。
 - **镜头衔接**：`return_last_frame=true` 时节点从 `last_frame_url` 输出尾帧图片链接，调用方下载并上传后可作为下一镜头的首帧；默认关闭，镜头之间按硬切处理。
 - **输出**：保存节点没有文件名前缀，MP4 固定存到 ComfyUI `output/video`。从 `/history/<promptId>` 的 `outputs["<保存节点>"].images[0]` 取 `filename` / `subfolder`，经 `/api/view?type=output` 下载后，由 KnowFrame 按 `video-studio/clips/<generationId>/attempt-<n>/shot-<k>.mp4` 存放。

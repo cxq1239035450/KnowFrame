@@ -14,6 +14,7 @@ export const VIDEO_DURATION_OPTIONS = [
   5, 8, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600,
 ] as const
 export const VIDEO_DEFAULT_DURATION_SEC = 10
+export const VIDEO_DEFAULT_CLIP_AUDIO = true
 export const VIDEO_DEFAULT_ASPECT_RATIO: VideoAspectRatio = VideoAspectRatio.PORTRAIT
 
 /** 各画幅的渲染像素 */

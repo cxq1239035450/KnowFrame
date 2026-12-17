@@ -47,7 +47,7 @@ describe('CreateVideoGenerationRequestSchema', () => {
         captionsEnabled: '',
       }),
     ).toEqual({
-      clipAudio: false,
+      clipAudio: true,
       captionsEnabled: true,
       inputText: undefined,
       contentStyle: undefined,
@@ -86,7 +86,7 @@ describe('CreateVideoGenerationRequestSchema', () => {
     expect(parse('false')).toBe(false)
     expect(parse('0')).toBe(false)
     expect(parse(false)).toBe(false)
-    expect(parse(undefined)).toBe(false)
+    expect(parse(undefined)).toBe(true)
     expect(CreateVideoGenerationRequestSchema.safeParse({ clipAudio: 'yes' }).success).toBe(false)
   })
 

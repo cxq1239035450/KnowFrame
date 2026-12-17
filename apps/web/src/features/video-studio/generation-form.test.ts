@@ -76,8 +76,13 @@ describe('buildGenerationFormData', () => {
     expect(form.has('enterpriseProfileId')).toBe(false)
     expect(form.has('mode')).toBe(false)
     expect(form.get('contentTemplate')).toBe(VideoContentTemplate.FREE)
-    expect(form.has('clipAudio')).toBe(false)
+    expect(form.get('clipAudio')).toBe('true')
     expect(form.has('captionsEnabled')).toBe(false)
+  })
+
+  it('手动关闭原声时明确发送 false', () => {
+    const form = buildGenerationFormData({ ...FREE_VALUES, clipAudio: false }, undefined)
+    expect(form.get('clipAudio')).toBe('false')
   })
 
   it('自由创作：填写内容风格与画面风格时随表单发送，空白风格不发送', () => {

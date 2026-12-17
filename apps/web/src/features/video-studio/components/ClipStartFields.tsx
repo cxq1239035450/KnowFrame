@@ -1,6 +1,6 @@
 /**
  * @file 创作表单的视频生成方式
- * @description 在提交脚本任务前选择引导方式（参考图保持一致 / 首帧起拍）、分段生成方式与可选模型；脚本按这些设置安排第一镜与分段。首帧起拍时展示必填的首帧图上传，首帧图与产品原图分开上传。
+ * @description 在提交脚本任务前选择引导方式（参考图保持一致 / 首帧起拍）、分段生成方式、原生声音与可选模型；脚本按这些设置安排第一镜与分段。首帧起拍时展示必填的首帧图上传，首帧图与产品原图分开上传。
  */
 import { VIDEO_SEGMENT_MAX_SEC, VideoClipGuideMode, VideoClipSplitMode } from '@knowframe/shared'
 import { Card, Flex, Form, Radio, Select, Typography } from 'antd'
@@ -13,6 +13,7 @@ import {
   CLIP_MODEL_OPTIONS,
   CLIP_SPLIT_MODE_META,
 } from '../video-clips'
+import { ClipAudioSwitch } from './ClipAudioSwitch'
 import { ImagePicker } from './ImagePicker'
 
 const GUIDE_OPTIONS = Object.values(VideoClipGuideMode).map(value => ({
@@ -113,6 +114,12 @@ export function ClipStartFields({
           />
         </Form.Item>
       </Flex>
+      <Form.Item name="clipAudio" valuePropName="checked" noStyle>
+        <ClipAudioSwitch
+          disabled={disabled}
+          hint="默认生成环境声和动作声。旁白与配乐可在剪辑时添加。"
+        />
+      </Form.Item>
     </Card>
   )
 }

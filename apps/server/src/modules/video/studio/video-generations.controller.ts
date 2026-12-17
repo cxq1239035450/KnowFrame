@@ -34,6 +34,7 @@ import {
   PublishMarket,
   type ProductionCheckResult,
   PublishPlacement,
+  VIDEO_DEFAULT_CLIP_AUDIO,
   VIDEO_MAX_IMAGE_BYTES,
   VIDEO_MAX_CORE_MESSAGE,
   VIDEO_MAX_STYLE,
@@ -135,7 +136,7 @@ export class VideoGenerationsController {
         },
         clipAudio: {
           type: 'boolean',
-          default: false,
+          default: VIDEO_DEFAULT_CLIP_AUDIO,
           description: '镜头是否生成原生环境声与动作声（无旁白与配乐）；生成视频时还可切换',
         },
         captionsEnabled: {

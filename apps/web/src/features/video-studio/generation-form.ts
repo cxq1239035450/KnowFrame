@@ -1,6 +1,6 @@
 /**
  * @file 生成表单取值与提交数据
- * @description 构造两种创作模式（默认自由创作，或外贸产品）的脚本请求并带上对应的创作模板、选用的角色与视频生成方式（引导方式、分段方式、模型），按行业和投放位置预填市场、语言及规格。产品原图走文件字段 image，首帧图只在首帧起拍时走文件字段 firstFrame。
+ * @description 构造两种创作模式（默认自由创作，或外贸产品）的脚本请求并带上对应的创作模板、选用的角色、视频生成方式（引导方式、分段方式、模型）与对话创建带入的声音、字幕和创意要点，按行业和投放位置预填市场、语言及规格。产品原图走文件字段 image，首帧图只在首帧起拍时走文件字段 firstFrame。
  */
 import {
   DEFAULT_OUTPUT_LANGUAGE,
@@ -11,6 +11,7 @@ import {
   type PublishPlacement,
   resolveVideoTradeOptions,
   VIDEO_DEFAULT_ASPECT_RATIO,
+  VIDEO_DEFAULT_CLIP_AUDIO,
   VIDEO_DEFAULT_DURATION_SEC,
   VideoClipGuideMode,
   type VideoClipModel,
@@ -86,6 +87,11 @@ export interface GenerationFormValues {
   clipSplitMode: VideoClipSplitMode
   /** 不选时沿用服务端默认模型 */
   clipModel?: VideoClipModel
+  /** 生成画面原声，默认开启，允许对话预填或手动关闭 */
+  clipAudio?: boolean
+  captionsEnabled?: boolean
+  /** 对话中选定的创意方向与补充要求 */
+  creativeBrief?: string
 }
 
 export interface ImageAttachment {
@@ -109,6 +115,7 @@ export const INITIAL_GENERATION_VALUES: GenerationFormValues = {
   ...getTradePresetDefaults(DEFAULT_PRESET_ID),
   durationSec: DEFAULT_SPEC?.durationSec ?? VIDEO_DEFAULT_DURATION_SEC,
   visualStyle: '',
+  clipAudio: VIDEO_DEFAULT_CLIP_AUDIO,
   clipGuideMode: VideoClipGuideMode.REFERENCE,
   clipSplitMode: VideoClipSplitMode.SMART,
 }
@@ -168,6 +175,12 @@ export function buildGenerationFormData(
   form.append('clipGuideMode', values.clipGuideMode)
   form.append('clipSplitMode', values.clipSplitMode)
   if (values.clipModel) form.append('clipModel', values.clipModel)
+  if (values.clipAudio !== undefined) form.append('clipAudio', String(values.clipAudio))
+  if (values.captionsEnabled !== undefined) {
+    form.append('captionsEnabled', String(values.captionsEnabled))
+  }
+  const creativeBrief = values.creativeBrief?.trim()
+  if (creativeBrief) form.append('creativeBrief', creativeBrief)
   if (image) form.append('image', image.blob, image.name)
   if (firstFrame && needsFirstFrame(values))
     form.append('firstFrame', firstFrame.blob, firstFrame.name)
