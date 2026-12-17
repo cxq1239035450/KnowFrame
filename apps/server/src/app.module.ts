@@ -1,7 +1,8 @@
 /**
  * @file 应用根模块
- * @description API 进程的根模块：注册基础设施、企业工作空间、限流、健康检查、六个业务模块（情报、知识库、视频、首页、企业画像、素材库），以及全局校验管道、响应拦截器、异常过滤器与中间件。
+ * @description API 进程的根模块，注册基础设施、企业工作空间、限流、健康检查、Agent 记录查询、六个业务模块以及全局校验管道、响应拦截器、异常过滤器与中间件。
  */
+import { AgentTraceModule } from '@modules/agent-trace/agent-trace.module'
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common'
 import { ConditionalModule, ConfigService } from '@nestjs/config'
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core'
@@ -37,6 +38,7 @@ import { WorkersModule } from './workers.module'
       ],
     }),
     HealthModule,
+    AgentTraceModule,
     IntelModule,
     KnowledgeModule,
     VideoModule,

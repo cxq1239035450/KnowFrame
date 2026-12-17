@@ -1,22 +1,28 @@
 /**
  * @file 入库审批服务
- * @description 当前企业的入库候选查询、统计、人工审批与重新评估。审批只能针对 pending 候选，没有归属企业的候选不能通过（归属在提交时确定，审批不可更改）：通过时先在事务与行锁之外生成向量，再在同一事务内锁定候选、复核状态与待写内容、按候选的幂等键写入条目与版本并记录审批结果（任一步失败整体回滚，候选保持 pending），驳回只记录结果；重复提交相同结论幂等返回，其他状态返回 409。重新评估只允许评估失败或评估中断（队列中已无当前轮次任务）的候选，先条件推进 assessAttempt 再下发评估任务。
+ * @description 当前企业的入库候选查询、统计、人工审批与重新评估。审批只能针对 pending 候选，没有归属企业的候选不能通过（归属在提交时确定，审批不可更改）：通过时先在事务与行锁之外生成向量，再在同一事务内锁定候选、复核状态与待写内容、按候选的幂等键写入条目与版本并记录审批结果（任一步失败整体回滚，候选保持 pending），驳回只记录结果；重复提交相同结论幂等返回，其他状态返回 409。重新评估只允许评估失败或评估中断（队列中已无当前轮次任务）的候选，先条件推进 assessAttempt 再下发评估任务。事务提交后关联真实评估轮次与原采集调用。
  */
 import { InjectQueue } from '@nestjs/bullmq'
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
 import { DataSource, Repository } from 'typeorm'
+import { z } from 'zod'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   type DecideKnowledgeCandidateRequest,
+  IntelCollector,
   type KnowledgeCandidate,
   KnowledgeCandidateDecision,
   type KnowledgeCandidateListQuery,
+  KnowledgeCandidateSource,
   type KnowledgeCandidateStats,
   KnowledgeCandidateStatus,
   KNOWLEDGE_PROFILE_REQUIRED_HINT,
   type PageResult,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { workspaceJob } from '@common/workspace/workspace-job'
 import { JobName, QueueName } from '@enums/queue.enum'
 import { BusinessException } from '@exceptions/business.exception'
@@ -32,6 +38,11 @@ import { toKnowledgeCandidateView } from '../knowledge.mapper'
 import { scopeToProfile } from '../knowledge-profile-scope'
 import type { KnowledgeAssessJobData } from '../knowledge.types'
 import { assessJobId } from './knowledge-candidate.service'
+
+const AgentCollectionSchema = z.object({
+  collectionId: z.uuid(),
+  collector: z.literal(IntelCollector.AGENT),
+})
 
 const DECISION_STATUS: Record<KnowledgeCandidateDecision, KnowledgeCandidateStatus> = {
   [KnowledgeCandidateDecision.APPROVE]: KnowledgeCandidateStatus.APPROVED,
@@ -78,6 +89,7 @@ export class KnowledgeCandidateReviewService {
     @InjectQueue(QueueName.KNOWLEDGE)
     private readonly queue: Queue<KnowledgeAssessJobData>,
     private readonly ingest: KnowledgeIngestService,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {}
 
   /** 待审批列表按提交先后排列（先到先审），其他列表按创建时间倒序 */
@@ -127,7 +139,11 @@ export class KnowledgeCandidateReviewService {
    * 审批候选。通过时先在事务与行锁之外生成向量（外部调用可能耗时较长），再在一个事务内锁定候选、
    * 复核状态与内容、写入条目与版本并更新候选状态：任一步失败整体回滚，候选保持 pending。
    */
-  async decide(id: string, request: DecideKnowledgeCandidateRequest): Promise<KnowledgeCandidate> {
+  async decide(
+    id: string,
+    request: DecideKnowledgeCandidateRequest,
+    options: { automatic?: boolean } = {},
+  ): Promise<KnowledgeCandidate> {
     const snapshot = await this.findOrFail(id)
     const approving = request.decision === KnowledgeCandidateDecision.APPROVE
     const pendingApproval = approving && snapshot.status === KnowledgeCandidateStatus.PENDING
@@ -183,6 +199,8 @@ export class KnowledgeCandidateReviewService {
       )
     }
     if (decidedNow) {
+      // 审批人名称由调用者填写，不能据此判断审批来源。
+      await this.recordDecision(final, options.automatic === true)
       this.logger.log({
         msg: '入库候选已审批',
         candidateId: id,
@@ -193,6 +211,36 @@ export class KnowledgeCandidateReviewService {
     }
     return this.get(id)
   }
+
+  private async recordDecision(
+    candidate: KnowledgeCandidateEntity,
+    automatic: boolean,
+  ): Promise<void> {
+    if (!this.trace) return
+    const kind =
+      candidate.decision === KnowledgeCandidateDecision.REJECT
+        ? AgentFeedbackKind.REJECTED
+        : automatic
+          ? AgentFeedbackKind.AUTO_APPROVED
+          : AgentFeedbackKind.APPROVED
+    const event = { kind, eventKey: `decision-${candidate.id}`, artifactId: candidate.id }
+    await this.trace.feedback(
+      {
+        operation: AgentOperation.ASSESS_KNOWLEDGE_CANDIDATE,
+        key: assessJobId(candidate.id, candidate.assessAttempt),
+      },
+      event,
+    )
+    // 同一份资料可能在多个批次出现，只追溯首个提交候选时明确标注的 Agent 来源。
+    if (candidate.source !== KnowledgeCandidateSource.INTEL) return
+    const origin = AgentCollectionSchema.safeParse(candidate.metadata)
+    if (!origin.success) return
+    await this.trace.feedback(
+      { operation: AgentOperation.COLLECT_INTEL, key: `${origin.data.collectionId}-collect` },
+      event,
+    )
+  }
+
   async retryAssessment(id: string): Promise<KnowledgeCandidate> {
     const candidate = await this.findOrFail(id)
     await this.assertRetryable(candidate)

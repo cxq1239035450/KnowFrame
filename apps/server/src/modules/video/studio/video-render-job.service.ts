@@ -1,12 +1,14 @@
 /**
  * @file 视频渲染任务执行服务
- * @description 执行 video-studio 队列中的镜头与合成步骤：生成前复核审核版本（用户提交时确认跳过审核的只核对分镜资源）与内容护栏后生成镜头，按生成分组保存素材选择与独立字幕，自动合成先保存剪辑快照再切换到合成阶段，中断恢复时只读已保存的剪辑；剪辑选了素材库背景音乐时经素材库服务取用并记一次使用，音乐已归档、不存在或文件丢失时改用自动生成的配乐并记录告警，不让合成失败；成片在同一生成任务内按内容哈希去重登记。
+ * @description 执行 video-studio 队列中的镜头与合成步骤：生成前复核审核版本（用户提交时确认跳过审核的只核对分镜资源）与内容护栏后生成镜头，按生成分组保存素材选择与独立字幕，自动合成先保存剪辑快照再切换到合成阶段，中断恢复时只读已保存的剪辑；剪辑选了素材库背景音乐时经素材库服务取用并记一次使用，音乐已归档、不存在或文件丢失时改用自动生成的配乐并记录告警，不让合成失败；成片在同一生成任务内按内容哈希去重登记。按合成时的草稿版本关联成片编号。
  */
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import { stat } from 'fs/promises'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   findVideoProductionGuardIssue,
   videoClipSegments,
   VideoCaptionPosition,
@@ -14,6 +16,7 @@ import {
   VideoGenerationStatus,
   VideoRenderSource,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { BusinessException } from '@exceptions/business.exception'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
 import { AssetLibraryService } from '@modules/asset/asset-library.service'
@@ -101,6 +104,7 @@ export class VideoRenderJobService {
     private readonly referenceImages: ReferenceImageService,
     private readonly state: VideoStudioJobStateService,
     private readonly assets: AssetLibraryService,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {}
 
   async run(data: StudioRenderJobData, jobId: string): Promise<StudioJobResult> {
@@ -195,6 +199,19 @@ export class VideoRenderJobService {
           failedStage: null,
         },
       )
+      if (update.affected) {
+        const revision = generation.draftRevision
+        await this.trace?.feedback(
+          { operation: AgentOperation.DRAFT_VIDEO_SCRIPT, subjectId: generation.id, revision },
+          {
+            kind: AgentFeedbackKind.COMPOSE,
+            eventKey: `compose-${data.attempt}-${render.id}`,
+            revision,
+            artifactId: render.id,
+            metrics: { clips: clips.length, durationSec: generation.durationSec },
+          },
+        )
+      }
       this.logger.log({
         msg: '视频渲染完成',
         generationId: generation.id,

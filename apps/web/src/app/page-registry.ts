@@ -4,6 +4,7 @@
  */
 import { type ComponentType, lazy } from 'react'
 import {
+  AGENT_CALLS_PATH,
   APPROVALS_PATH,
   ASSET_LIBRARY_PATH,
   CHARACTER_LIBRARY_PATH,
@@ -45,6 +46,8 @@ export const PAGE_LOADERS: Readonly<Record<string, PageLoader>> = {
   [KNOWLEDGE_PATH]: () => import('@/pages/KnowledgePage').then(m => ({ default: m.KnowledgePage })),
   [APPROVALS_PATH]: () =>
     import('@/pages/KnowledgeApprovalsPage').then(m => ({ default: m.KnowledgeApprovalsPage })),
+  [AGENT_CALLS_PATH]: () =>
+    import('@/pages/AgentCallsPage').then(m => ({ default: m.AgentCallsPage })),
 }
 
 export const loadNotFoundPage: PageLoader = () =>

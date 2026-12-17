@@ -92,6 +92,31 @@ describe('AssistantProposalService', () => {
     expect(stored.toolCalls[0]?.status).toBe(AssistantToolCallStatus.APPLIED)
   })
 
+  it('提案按消息尝试和实际工具步骤归因，用户重复提交只写一次', async () => {
+    const feedback = jest.fn()
+    service = new AssistantProposalService(messages as never, { feedback } as never)
+    const callId = 'm1-step-3-0'
+    seedReply('m1', [proposalCall(callId)])
+    messages.rows.get('m1')!.attempt = 2
+    const decision = {
+      decision: AssistantProposalDecision.APPLIED,
+      appliedOpIds: ['o2'],
+      draftRevision: 4,
+    }
+    await service.record('m1', callId, decision)
+    await service.record('m1', callId, decision)
+    expect(feedback).toHaveBeenCalledTimes(1)
+    expect(feedback).toHaveBeenCalledWith(
+      { operation: 'answerAssistant', key: 'm1-reply-2-step-3' },
+      {
+        kind: 'partially-applied',
+        revision: 4,
+        eventKey: callId,
+        metrics: { baseRevision: 3, appliedCount: 1, totalCount: 2 },
+      },
+    )
+  })
+
   it('部分应用与重复提交：相同决定幂等，不同决定拒绝', async () => {
     seedReply('m1', [proposalCall('t1')])
     const input = {

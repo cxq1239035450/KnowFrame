@@ -1,6 +1,6 @@
 # @knowframe/server — NestJS 后端
 
-提供 `/api/v1` REST API 和 OpenAPI 文档（`/api/docs`），承载全部业务逻辑。外部能力（Agent、bot 校验、大模型、TTS、视频生成、爬虫、存储、发布、Wiki）通过 `src/integrations` 中的接口接入，默认全部使用 mock 适配器。
+提供 `/api/v1` REST API 和 OpenAPI 文档（`/api/docs`），承载全部业务逻辑。11 项外部能力（Agent、bot 校验、大模型、TTS、视频生成、视频下载、媒体探测、爬虫、存储、发布、Wiki）通过 `src/integrations` 中的接口接入；除付费镜头生成 `video-gen` 未配置时禁用、`media-probe` 默认使用 `ffprobe` 外，其余接口未配置外部服务时默认使用确定性的 mock 适配器。
 
 长片生产按任务选择 1–3 路并发，每个工作空间的执行器约束仍然生效。自动剪辑复用原任务编号。Windows 安装中文语音包后可在 API 与 worker 配置 `TTS_PROVIDER=sapi`，默认 mock 不输出旁白。详见 [视频模块](./src/modules/video/README.md)。
 
@@ -14,18 +14,27 @@
 | `src/common` | `exceptions`、`filters`、`interceptors`、`middlewares`、`dtos`，以及 `modules/infra`（配置、TypeORM、BullMQ、事件）与 `modules/health` |
 | `src/configs` | 环境变量 Zod 校验、TypeORM 选项与 CLI 数据源、队列默认策略、Swagger |
 | `src/modules/intel` | ① 情报中心：热点资讯采集（清洗、去重、溯源标注）、行业采集配置与爆款内容采集、用户画像推断、爆款规律总结、按配置定时采集 |
-| `src/modules/knowledge` | ② 知识库：入库审批、入库、版本、语义检索 |
-| `src/modules/video` | ③ 生成视频：视频分析；视频工作室（脚本生成、HappyWan 镜头生成与 FFmpeg 合成、评分、发布与数据同步） |
-| `src/integrations` | 外部能力接口与适配器 |
+| `src/modules/knowledge` | ② 知识库：入库审批、入库、版本、语义检索、知识图谱 |
+| `src/modules/video` | ③ 生成视频：按限界上下文组合 `analysis`（视频分析）、`studio`（脚本、素材、分镜、双审、镜头与合成）与 `publish`（成片发布与数据同步）子模块 |
+| `src/modules/home` | ④ 首页：运营数据看板、后台任务动态、爆款自动拆解派发与 L1/L2 风险分级多会话 Agent 助手 |
+| `src/modules/enterprise` | ⑤ 企业画像：Agent 阅读官网生成画像、人工编辑、提交入库候选与生成采集配置建议 |
+| `src/modules/asset` | ⑥ 素材库与角色卡：图片素材与授权背景音乐管理、角色卡与角色设定图生成 |
+| [`src/modules/agent-trace`](./src/modules/agent-trace/README.md) | ⑦ 调用记录：企业内的 Agent 调用记录与归因只读查询；API 和 worker 使用 `src/common/agent-trace` 记录执行尝试及业务反馈 |
+| `src/integrations` | 11 项外部能力接口与适配器 |
 | `src/migrations` | TypeORM 迁移（含 pgvector 扩展与 HNSW 索引） |
 
 ## 模块依赖
 
 ```text
-intel ──► knowledge ◄── video
+home ──► intel ──► enterprise ──► knowledge
+ │         └────────────────────────▲
+ └─────► video ──► enterprise       │
+           ├───► asset              │
+           └────────────────────────┘
+（agent-trace、asset、knowledge 不依赖任何其他业务模块）
 ```
 
-intel 与 video 只使用 knowledge 导出的入库审批与检索服务，二者互不依赖。详见 `AGENTS.md` 第 4 节。
+模块间只允许单向使用对方 Nest Module `exports` 的服务与公开领域事件（`*.events.ts`），禁止跨模块引用实体或使用 `forwardRef`。详见 `AGENTS.md` 第 4 节。
 
 ## 运行
 

@@ -1,10 +1,11 @@
 /**
  * @file 视频生成前审核测试
- * @description 验证生成前审核使用当前视觉证据评分并记录审核版本、附上企业画像（读取失败时不附）、总分与结论由服务端计算、审核完成时间与评分规则版本由服务端写入并在回写成功后检查审核经验自动整理、仅供用户决策不自动改稿、不发布脚本落定事件，失败重试时不误用旧结果，以及停用前排队的脚本初审任务被跳过并还原审核状态。
+ * @description 验证生成前审核使用当前视觉证据评分并记录审核版本、附上企业画像（读取失败时不附）、总分与结论由服务端计算、审核完成时间与评分规则版本由服务端写入并在回写成功后检查审核经验自动整理、仅供用户决策不自动改稿、不发布脚本落定事件，失败重试时不误用旧结果，以及停用前排队的脚本初审任务被跳过并还原审核状态。核对成功、过期和重试时的脚本反馈。
  */
 import { Logger } from '@nestjs/common'
 import { UnrecoverableError } from 'bullmq'
 import {
+  AgentFeedbackKind,
   BotReviewStatus,
   SCORECARD_DIMENSIONS,
   SCRIPT_REVIEW_RUBRIC_VERSION,
@@ -89,6 +90,7 @@ const lowScorecard = (overrides: Partial<Scorecard> = {}): Scorecard => ({
 })
 
 describe('VideoScriptReviewService', () => {
+  let feedback: jest.Mock
   let generations: InMemoryRepository<VideoGenerationEntity>
   let reviewQueue: FakeQueue
   let reviewer: MockReviewerAdapter
@@ -99,6 +101,7 @@ describe('VideoScriptReviewService', () => {
   let triggerLessons: jest.Mock
 
   beforeEach(() => {
+    feedback = jest.fn()
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
     jest.spyOn(Logger.prototype, 'warn').mockImplementation()
     jest.spyOn(Logger.prototype, 'error').mockImplementation()
@@ -121,6 +124,7 @@ describe('VideoScriptReviewService', () => {
       createDraftHistory(generations),
       { resolveContentOrNull: resolveProfile } as never,
       { triggerIfDue: triggerLessons } as never,
+      { feedback } as never,
     )
     processor = new VideoReviewProcessor(service, {} as never, {} as never)
   })
@@ -158,7 +162,7 @@ describe('VideoScriptReviewService', () => {
 
   it('bot 按脚本维度评分，评分表写回并记录审核版本', async () => {
     const review = jest.spyOn(reviewer, 'review')
-    const row = generations.seed(scripted())
+    const row = generations.seed(scripted({ draftRevision: 7 }))
     const data = { generationId: row.id, reviewAttempt: 1 }
 
     await expect(processor.process(reviewJob(data))).resolves.toEqual({
@@ -181,6 +185,15 @@ describe('VideoScriptReviewService', () => {
     expect(saved?.scriptReviewStatus).toBe(BotReviewStatus.COMPLETED)
     expect(saved?.scriptReviewScorecard?.subject).toBe(ScorecardSubject.VIDEO_SCRIPT)
     expect(saved?.scriptReviewScorecard?.productionHash).toMatch(/^[a-f0-9]{64}$/)
+    expect(feedback).toHaveBeenCalledWith(
+      { operation: 'draftVideoScript', subjectId: row.id, revision: 7 },
+      expect.objectContaining({
+        kind: AgentFeedbackKind.REVIEW,
+        score: saved?.scriptReviewScorecard?.score,
+        fingerprint: saved?.scriptReviewScorecard?.productionHash,
+        revision: 7,
+      }),
+    )
     expect(saved?.scriptReviewUpdatedAt).toBeInstanceOf(Date)
     // 审核完成时间由服务端写入（mock bot 自报 1970 年），与状态更新时间一致
     expect(saved?.scriptReviewScorecard?.reviewedAt).toBe(
@@ -231,8 +244,10 @@ describe('VideoScriptReviewService', () => {
     )
     const data = { generationId: row.id, reviewAttempt: 1 }
     await expect(processor.process(reviewJob(data))).rejects.toThrow('批次失败')
+    expect(feedback).not.toHaveBeenCalled()
     expect(generations.rows.get(row.id)?.scriptReviewStatus).toBe(BotReviewStatus.RUNNING)
     await processor.process(reviewJob(data, { attemptsMade: 1 }))
+    expect(feedback).toHaveBeenCalledTimes(1)
     expect(review.mock.calls[1]![0].idempotencyKey).toBe(review.mock.calls[3]![0].idempotencyKey)
     expect(generations.rows.get(row.id)?.scriptReviewStatus).toBe(BotReviewStatus.COMPLETED)
   })
@@ -247,7 +262,20 @@ describe('VideoScriptReviewService', () => {
       ).resolves.toEqual({ id: row.id, skipped: true })
     }
     expect(review).not.toHaveBeenCalled()
+    expect(feedback).not.toHaveBeenCalled()
     expect(triggerLessons).not.toHaveBeenCalled()
+  })
+
+  it('Bot 返回时已是新轮次，旧评分既不写回也不归因', async () => {
+    const row = generations.seed(scripted({ draftRevision: 7 }))
+    const review = reviewer.review.bind(reviewer)
+    jest.spyOn(reviewer, 'review').mockImplementationOnce(input => {
+      row.scriptReviewAttempt += 1
+      return review(input)
+    })
+    await processor.process(reviewJob({ generationId: row.id, reviewAttempt: 1 }))
+    expect(row.scriptReviewScorecard).toBeNull()
+    expect(feedback).not.toHaveBeenCalled()
   })
 
   it('停用前排队的脚本初审任务不再执行，审核状态还原为未提交', async () => {

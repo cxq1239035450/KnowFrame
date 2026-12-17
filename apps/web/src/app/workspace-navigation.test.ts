@@ -8,6 +8,7 @@ import { workspaceDestination } from './workspace-navigation'
 it.each([
   ['/knowledge', '?tab=graph&profileId=old&kind=work', '/knowledge?tab=graph'],
   ['/knowledge-approvals', '?candidate=old&profile=previous', '/knowledge-approvals'],
+  ['/agent-calls', '?call=old&subjectId=previous', '/agent-calls'],
   ['/intel', '?tab=collections&collection=old', '/intel?tab=collections'],
   ['/video-publishing', '?tab=publish&publishRender=old', '/video-publishing?tab=publish'],
   ['/video-publishing', '?tab=videos&generation=old', '/video-publishing?tab=videos'],

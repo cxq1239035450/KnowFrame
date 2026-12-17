@@ -1,9 +1,11 @@
 /**
  * @file Agent 能力模块
- * @description 根据 AGENT_PROVIDER 选择适配器（mock 或 Mastra）并以 AGENT_PORT 导出；Mastra 下每项能力的 CLI 由对应的 MASTRA_*_ENGINE 覆盖，留空时沿用 MASTRA_ENGINE。
+ * @description 根据 AGENT_PROVIDER 选择 mock 或 Mastra，统一包装调用记录后导出 AGENT_PORT。各项 MASTRA_*_ENGINE 可覆盖默认 MASTRA_ENGINE。
  */
 import { Module } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
+import { traceAgent } from './trace-agent'
 import type { Env } from '@configs/env.config'
 import { AGENT_PORT, AgentCapability, type AgentPort } from './agent.port'
 import { MastraAgentAdapter, type MastraEngine } from './adapters/mastra.adapter'
@@ -49,10 +51,12 @@ export function resolveMastraEngines(
   ) as Record<AgentCapability, MastraEngine>
 }
 
+const RAW_AGENT_PORT = Symbol('RAW_AGENT_PORT')
+
 @Module({
   providers: [
     {
-      provide: AGENT_PORT,
+      provide: RAW_AGENT_PORT,
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>): AgentPort => {
         const provider = config.get('AGENT_PROVIDER', { infer: true })
@@ -77,6 +81,11 @@ export function resolveMastraEngines(
           }
         }
       },
+    },
+    {
+      provide: AGENT_PORT,
+      inject: [RAW_AGENT_PORT, AgentTraceService],
+      useFactory: traceAgent,
     },
   ],
   exports: [AGENT_PORT],

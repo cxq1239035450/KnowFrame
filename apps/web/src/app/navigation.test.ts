@@ -19,6 +19,15 @@ import {
 } from './navigation'
 
 describe('navigation', () => {
+  it('审核与知识菜单与快速访问都可打开 Agent 调用记录', () => {
+    expect(navTrail('/agent-calls').map(item => item.label)).toEqual([
+      '审核与知识',
+      'Agent 调用记录',
+    ])
+    expect(findShortcuts('Agent 调用').map(item => item.key)).toEqual(['/agent-calls'])
+    expect(pageTabLabel('/agent-calls?status=running')).toBe('Agent 调用记录')
+  })
+
   it('知识库与图谱共用一个页面，切换时保留企业和类型', () => {
     expect(pageTabLabel(KNOWLEDGE_GRAPH_URL)).toBe('知识图谱')
     expect(navKeyFor('/knowledge', '?tab=graph')).toBe(KNOWLEDGE_GRAPH_URL)

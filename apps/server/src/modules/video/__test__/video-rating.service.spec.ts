@@ -1,12 +1,17 @@
 /**
  * @file 成片与评分服务测试
- * @description 验证评分 upsert（新建与覆盖）、成片不存在时的 NOT_FOUND、评分汇总的数值与成片信息、成片列表的评分统计，以及上传成片（multer 临时文件）的格式校验、按内容去重与流式写入，成片媒体定位只返回 key 与大小。
+ * @description 验证评分 upsert（新建与覆盖）、成片不存在时的 NOT_FOUND、评分汇总的数值与成片信息、成片列表的评分统计，以及上传成片（multer 临时文件）的格式校验、按内容去重与流式写入，成片媒体定位只返回 key 与大小。验证成片评分按更新记录归因，上传成片除外。
  */
 import { runInWorkspace } from '@common/workspace/workspace-context'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { ErrorCode, VideoRatingSummarySchema, VideoRenderSource } from '@knowframe/shared'
+import {
+  AgentFeedbackKind,
+  ErrorCode,
+  VideoRatingSummarySchema,
+  VideoRenderSource,
+} from '@knowframe/shared'
 import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
 import { sha256 } from '@utils/hash.util'
 import type { VideoRatingEntity } from '../entities/video-rating.entity'
@@ -80,12 +85,16 @@ describe('VideoRatingService', () => {
   let storage: MockStorageAdapter
   let service: VideoRatingService
   let render: VideoRenderEntity
+  let feedback: jest.Mock
 
   beforeEach(() => {
+    feedback = jest.fn()
     renders = new InMemoryRepository<VideoRenderEntity>()
     ratings = new RatingRepository()
     storage = new MockStorageAdapter()
-    service = new VideoRatingService(renders as never, ratings as never, storage)
+    service = new VideoRatingService(renders as never, ratings as never, storage, {
+      feedback,
+    } as never)
     render = renders.seed({
       source: VideoRenderSource.GENERATED,
       generationId: null,
@@ -102,6 +111,7 @@ describe('VideoRatingService', () => {
   })
 
   it('同一评分人第一次提交为新建，再次提交覆盖已有评分', async () => {
+    render.generationId = UNKNOWN_ID
     const first = await service.upsertRating({
       renderId: render.id,
       raterId: 'alice',
@@ -132,6 +142,29 @@ describe('VideoRatingService', () => {
       comment: null,
     })
     expect(ratings.rows.size).toBe(1)
+    expect(feedback).toHaveBeenCalledTimes(2)
+    expect(feedback).toHaveBeenLastCalledWith(
+      { operation: 'draftVideoScript', artifactId: render.id },
+      {
+        kind: AgentFeedbackKind.RATING,
+        eventKey: expect.stringContaining(first.rating.id),
+        artifactId: render.id,
+        metrics: scores(3, 4),
+      },
+    )
+    expect(feedback.mock.calls[0]![1].eventKey).not.toBe(feedback.mock.calls[1]![1].eventKey)
+  })
+
+  it('上传成片的评分不归给脚本', async () => {
+    render.source = VideoRenderSource.UPLOADED
+    await service.upsertRating({
+      renderId: render.id,
+      raterId: 'alice',
+      scores: scores(4, 3),
+      tags: [],
+      comment: undefined,
+    })
+    expect(feedback).not.toHaveBeenCalled()
   })
 
   it('成片不存在时提交评分与按成片汇总都返回 NOT_FOUND', async () => {

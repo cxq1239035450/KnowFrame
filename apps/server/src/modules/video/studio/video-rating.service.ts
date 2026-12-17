@@ -1,12 +1,14 @@
 /**
  * @file 成片与评分服务
- * @description 视频工作室的成片列表、用户上传成片（multer 临时文件，按内容 sha256 在企业内去重后写入本企业的存储路径）、成片媒体定位（只确认存在与大小，内容由媒体交付服务流式写出），以及 5 维度评分的提交（同一评分人对同一成片 upsert）、查询与汇总。成片文件本体通过存储接口读写。
+ * @description 视频工作室的成片列表、用户上传成片（multer 临时文件，按内容 sha256 在企业内去重后写入本企业的存储路径）、成片媒体定位（只确认存在与大小，内容由媒体交付服务流式写出），以及 5 维度评分的提交（同一评分人对同一成片 upsert）、查询与汇总。成片文件本体通过存储接口读写。自生成片的五维评分按成片编号归因，不传递评分人和评语。
  */
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Optional } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Between, type FindOperator, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm'
 import { z } from 'zod'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   type PageResult,
   type PaginationQuery,
   type UploadVideoRenderRequest,
@@ -21,6 +23,7 @@ import {
   type VideoRender,
   VideoRenderSource,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { currentWorkspaceId } from '@common/workspace/workspace-context'
 import { BusinessException } from '@exceptions/business.exception'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
@@ -93,6 +96,7 @@ export class VideoRatingService {
     @InjectRepository(VideoRatingEntity)
     private readonly ratingRepository: Repository<VideoRatingEntity>,
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {}
 
   async listRenders(query: PaginationQuery): Promise<PageResult<VideoRender>> {
@@ -156,7 +160,7 @@ export class VideoRatingService {
   }
 
   async upsertRating(input: UpsertVideoRatingRequest): Promise<UpsertVideoRatingResult> {
-    await this.findRenderOrFail(input.renderId)
+    const render = await this.findRenderOrFail(input.renderId)
     const { scores } = input
     const raw: unknown = await this.ratingRepository.query(UPSERT_RATING_SQL, [
       input.renderId,
@@ -173,6 +177,17 @@ export class VideoRatingService {
     if (!row) throw new Error('写入评分未返回结果')
     const rating = await this.ratingRepository.findOne({ where: { id: row.id } })
     if (!rating) throw BusinessException.notFound('评分', row.id)
+    if (render.source === VideoRenderSource.GENERATED && render.generationId) {
+      await this.trace?.feedback(
+        { operation: AgentOperation.DRAFT_VIDEO_SCRIPT, artifactId: render.id },
+        {
+          kind: AgentFeedbackKind.RATING,
+          eventKey: `rating-${rating.id}-${rating.updatedAt.getTime()}`,
+          artifactId: render.id,
+          metrics: scoresOf(rating),
+        },
+      )
+    }
     return { rating: toVideoRatingView(rating), created: row.created }
   }
 

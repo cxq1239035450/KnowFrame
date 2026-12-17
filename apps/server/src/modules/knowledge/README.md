@@ -2,6 +2,12 @@
 
 知识库按企业存储资料与经验、维护版本并提供检索。外部资料（情报采集、视频分析）不直接入库，而是先成为**入库候选**，经 Agent 评估、人工审批通过后才写入知识库。
 
+## Agent 调用反馈
+
+审批事务提交后，按候选 ID 和实际评估轮次关联 `assessKnowledgeCandidate`，区分人工通过、驳回和自动审批通过。反馈仅附候选 ID，不包含姓名、审批备注与正文。重复处理同一决定或事务回滚均不新增反馈。
+
+热点资讯候选还需有确定的原批次 ID 和 Agent 采集标记，才将结果同时关联到原 `collectIntel` 调用。爬虫、采集方式缺失或其他来源不推断采集归属。反馈不改变入库规则。
+
 ## 结构
 
 | 位置                                                                       | 职责                                                                                                                                                                                                                                                                                                                                       |
@@ -12,7 +18,7 @@
 | `candidates/knowledge-candidate-assess.service.ts`                         | 评估任务（只在 worker 中提供）：Agent 评估 → 规范化校验 → 条件更新为 `pending`                                                                                                                                                                                                                                                             |
 | `candidates/knowledge-candidate-review.service.ts`                         | 入库审批：列表、统计、详情、人工审批（事务外生成向量，单个事务内加锁入库并更新状态）、重新评估                                                                                                                                                                                                                                             |
 | `knowledge-candidates.controller.ts`                                       | 入库审批接口（Swagger 标签“入库审批”）                                                                                                                                                                                                                                                                                                     |
-| `search/knowledge-search.service.ts`                                       | 语义检索（对外导出）：pgvector 余弦距离 + HNSW 索引，只检索各条目的当前版本（可按条目类型 `kinds` 限定），结果附引用依据；另提供 `findPlacementPersona` / `findTrendSummary`，按行业采集配置、版位、市场与语言挑选最匹配的已审批版位画像（`persona`）与最新爆款规律总结（`trend`），供视频脚本使用（本企业内优先同行业，其次未关联行业，排除其他行业） |
+| `search/knowledge-search.service.ts`                                       | 语义检索（对外导出）：pgvector 余弦距离 + HNSW 索引，只检索各条目的当前版本（可按条目类型 `kinds` 限定），结果附引用依据；另提供 `findPlacementPersona` / `findTrendSummary`，按行业采集配置、版位、市场与语言挑选最匹配的已审批版位画像（`persona`）与最新爆款规律总结（`trend`），供视频脚本使用（本企业内优先同行业，其次未关联行业，排除其他行业）；`findReviewLessons` 读取本企业已审批的审核经验（`review-lesson`，当前版本，最近入库的在前），规则取正文“规则：”一行，供视频写脚本与生成前审核 |
 | `wiki/knowledge-wiki-publish.service.ts`                                   | Wiki 发布：把审核通过的作品与复盘写成 Markdown 页面，路径 `<WIKI_ARCHIVE_PATH_PREFIX>/<任务 id>`，重复发布更新同一页面（当前没有调用方，保留）                                                                                                                                                                                             |
 | `wiki/knowledge-wiki.service.ts`                                           | 下发 Wiki 发布队列任务 `dispatchPublish`（当前没有调用方，保留）                                                                                                                                                                                                                                                                           |
 | `knowledge.processor.ts`                                                   | `knowledge` 队列处理器：Wiki 发布、候选评估（只在 worker 中注册）                                                                                                                                                                                                                                                                          |

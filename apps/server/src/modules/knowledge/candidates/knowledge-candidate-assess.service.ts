@@ -135,7 +135,7 @@ export class KnowledgeCandidateAssessService {
     const request = evaluateAutoApprove(assessment, candidate.scorecard, this.autoApprovePolicy)
     if (!request) return
     try {
-      await this.reviewService.decide(candidate.id, request)
+      await this.reviewService.decide(candidate.id, request, { automatic: true })
       this.logger.log({
         msg: '入库候选满足双分阈值，已自动入库',
         candidateId: candidate.id,

@@ -1,10 +1,12 @@
 /**
  * @file 入库审批服务测试
- * @description 验证审批只针对 pending 候选：通过时先在事务外生成向量，再在同一事务内锁定候选、写入知识库一次并记录审批结果；写入失败或内容在审批过程中变化时候选保持 pending；没有归属企业的候选不能通过（只能驳回）；驳回不入库，重复提交相同结论幂等，其他状态返回 409；以及按归属企业筛选、列表排序、状态统计与重新评估的条件。
+ * @description 验证审批只针对 pending 候选：通过时先在事务外生成向量，再在同一事务内锁定候选、写入知识库一次并记录审批结果；写入失败或内容在审批过程中变化时候选保持 pending；没有归属企业的候选不能通过（只能驳回）；驳回不入库，重复提交相同结论幂等，其他状态返回 409；以及按归属企业筛选、列表排序、状态统计与重新评估的条件。核对反馈时序、评估轮次和采集归因。
  */
 import {
+  AgentFeedbackKind,
   type DecideKnowledgeCandidateRequest,
   ErrorCode,
+  IntelCollector,
   KnowledgeCandidateDecision,
   KnowledgeCandidateSource,
   KnowledgeCandidateStatus,
@@ -13,6 +15,7 @@ import {
 import { runInWorkspace } from '@common/workspace/workspace-context'
 import { BusinessException } from '@exceptions/business.exception'
 import { FakeQueue, InMemoryRepository } from '@utils/__test__/in-memory.fakes'
+import { AUTO_APPROVE_DECIDED_BY } from '../candidates/knowledge-auto-decision'
 import {
   KnowledgeCandidateReviewService,
   toCandidateIngestInput,
@@ -43,6 +46,7 @@ describe('KnowledgeCandidateReviewService', () => {
   let manager: { findOne: jest.Mock; update: jest.Mock }
   let dataSource: { transaction: jest.Mock }
   let service: KnowledgeCandidateReviewService
+  const feedback = jest.fn()
 
   const pending = (overrides: Partial<KnowledgeCandidateEntity> = {}): KnowledgeCandidateEntity =>
     candidates.seed(
@@ -61,6 +65,7 @@ describe('KnowledgeCandidateReviewService', () => {
   }
 
   beforeEach(() => {
+    feedback.mockReset()
     candidates = new InMemoryRepository<KnowledgeCandidateEntity>()
     queue = new FakeQueue()
     events = []
@@ -97,10 +102,60 @@ describe('KnowledgeCandidateReviewService', () => {
       candidates as never,
       queue as never,
       ingest as never,
+      { feedback } as never,
     )
   })
 
   describe('decide', () => {
+    it('只在事务提交后给实际评估轮次和原采集各记一次反馈，不记录备注或审批人', async () => {
+      const collectionId = '00000000-0000-4000-8000-000000000088'
+      const key = `${collectionId}-collect`
+      const row = pending({
+        assessAttempt: 3,
+        metadata: { collectionId, collector: IntelCollector.AGENT },
+      })
+      feedback.mockImplementation(() => events.push('feedback'))
+      const request = req(APPROVE, 'alice', '审批备注')
+      await service.decide(row.id, request)
+      expect(events.slice(-3)).toEqual(['commit', 'feedback', 'feedback'])
+      await service.decide(row.id, request)
+      const event = {
+        kind: AgentFeedbackKind.APPROVED,
+        eventKey: `decision-${row.id}`,
+        artifactId: row.id,
+      }
+      expect(feedback.mock.calls).toEqual([
+        [{ operation: 'assessKnowledgeCandidate', key: `${row.id}-assess-3` }, event],
+        [{ operation: 'collectIntel', key }, event],
+      ])
+    })
+
+    it('不把自动审批当成人工确认，爬虫批次不记采集反馈', async () => {
+      const row = pending({
+        metadata: { collectionId: ENTRY_ID, collector: IntelCollector.CRAWLER },
+      })
+      await service.decide(row.id, req(APPROVE, AUTO_APPROVE_DECIDED_BY), { automatic: true })
+      expect(feedback).toHaveBeenCalledTimes(1)
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'assessKnowledgeCandidate', key: `${row.id}-assess-1` },
+        {
+          kind: AgentFeedbackKind.AUTO_APPROVED,
+          eventKey: `decision-${row.id}`,
+          artifactId: row.id,
+        },
+      )
+    })
+
+    it('手动填写审批人不能伪装成自动审批，缺少采集方式的候选不推断来源', async () => {
+      const row = pending({ metadata: { collectionId: ENTRY_ID } })
+      await service.decide(row.id, req(APPROVE, AUTO_APPROVE_DECIDED_BY))
+      expect(feedback).toHaveBeenCalledTimes(1)
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'assessKnowledgeCandidate', key: `${row.id}-assess-1` },
+        { kind: AgentFeedbackKind.APPROVED, eventKey: `decision-${row.id}`, artifactId: row.id },
+      )
+    })
+
     it('通过时按建议标题写入知识库，并记录审批结果与条目 id', async () => {
       const row = pending()
       const view = await service.decide(row.id, req(APPROVE, 'alice', '可用'))
@@ -154,6 +209,11 @@ describe('KnowledgeCandidateReviewService', () => {
     it('驳回只记录审批结果，不写入知识库', async () => {
       const row = pending()
       const view = await service.decide(row.id, req(REJECT, 'bob'))
+      expect(feedback).toHaveBeenCalledTimes(1)
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'assessKnowledgeCandidate', key: `${row.id}-assess-1` },
+        { kind: AgentFeedbackKind.REJECTED, eventKey: `decision-${row.id}`, artifactId: row.id },
+      )
       expect(ingest.embedCandidate).not.toHaveBeenCalled()
       expect(ingest.ingestCandidate).not.toHaveBeenCalled()
       expect(view).toMatchObject({
@@ -208,6 +268,7 @@ describe('KnowledgeCandidateReviewService', () => {
       await expect(service.decide(row.id, req(APPROVE))).rejects.toThrow('insert failed')
       expect(manager.update).not.toHaveBeenCalled()
       expect(events).not.toContain('commit')
+      expect(feedback).not.toHaveBeenCalled()
       expect(candidates.rows.get(row.id)).toMatchObject({
         status: KnowledgeCandidateStatus.PENDING,
         entryId: null,

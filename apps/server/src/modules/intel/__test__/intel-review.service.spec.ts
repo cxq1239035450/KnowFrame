@@ -1,11 +1,13 @@
 /**
  * @file 采集批次校验服务测试
- * @description 验证 bot 校验保存评分表、把新资料连同评分表提交为入库候选（沿用来源批次的企业，原企业不可用时跳过提交，批次照常完成、候选数为 0）并完成批次；过期轮次跳过；提交失败后重试不重复校验；最终失败时区分校验失败与提交失败。爆款内容批次不提交内容，而是为每个有内容的版位（沿用批次的配置、市场与语言）创建画像并投递推断任务，重试复用已创建的画像。
+ * @description 验证 bot 校验保存评分表、把新资料连同评分表提交为入库候选（沿用来源批次的企业，原企业不可用时跳过提交，批次照常完成、候选数为 0）并完成批次；过期轮次跳过；提交失败后重试不重复校验；最终失败时区分校验失败与提交失败。爆款内容批次不提交内容，而是为每个有内容的版位（沿用批次的配置、市场与语言）创建画像并投递推断任务，重试复用已创建的画像。按原批次和轮次验证 Agent 评分反馈。
  */
 import {
+  AgentFeedbackKind,
   AudiencePersonaStatus,
   BotReviewStatus,
   IntelCollectionStatus,
+  IntelCollector,
   KnowledgeCandidateSource,
   KnowledgeEntryKind,
   ScorecardSubject,
@@ -45,6 +47,7 @@ describe('IntelReviewService', () => {
   let candidates: { submit: jest.Mock }
   let enterpriseProfiles: { resolveKnowledgeOwner: jest.Mock }
   let service: IntelReviewService
+  const feedback = jest.fn()
 
   const reviewing = (overrides: Partial<IntelCollectionEntity> = {}): IntelCollectionEntity => {
     const collection = collections.seed(
@@ -62,6 +65,7 @@ describe('IntelReviewService', () => {
   }
 
   beforeEach(() => {
+    feedback.mockClear()
     collections = new InMemoryRepository<IntelCollectionEntity>()
     items = new InMemoryRepository<IntelItemEntity>()
     topics = new InMemoryRepository<IntelTopicEntity>()
@@ -100,6 +104,7 @@ describe('IntelReviewService', () => {
         enterpriseProfiles as never,
       ),
       enterpriseProfiles as never,
+      { feedback } as never,
     )
   })
 
@@ -148,6 +153,15 @@ describe('IntelReviewService', () => {
         }),
       )
       expect(candidates.submit).not.toHaveBeenCalled()
+      expect(feedback).toHaveBeenCalledWith(
+        { operation: 'collectSocialVideos', key: `${collection.id}-social` },
+        {
+          kind: AgentFeedbackKind.REVIEW,
+          eventKey: `${collection.id}-review-1`,
+          revision: 1,
+          score: collections.rows.get(collection.id)!.reviewScorecard!.score,
+        },
+      )
       expect(personas.all()).toHaveLength(3)
       expect(personas.all().every(p => p.status === AudiencePersonaStatus.GENERATING)).toBe(true)
       expect(personas.all().every(p => p.collectionId === collection.id && p.version === 1)).toBe(
@@ -221,6 +235,15 @@ describe('IntelReviewService', () => {
       candidateCount: 2,
     })
     expect(saved.reviewScorecard?.subject).toBe(ScorecardSubject.INTEL_COLLECTION)
+    expect(feedback).toHaveBeenCalledWith(
+      { operation: 'collectIntel', key: `${collection.id}-collect` },
+      {
+        kind: AgentFeedbackKind.REVIEW,
+        eventKey: `${collection.id}-review-1`,
+        revision: 1,
+        score: saved.reviewScorecard!.score,
+      },
+    )
     expect(result).toEqual({ collectionId: collection.id, candidateCount: 2, skipped: false })
 
     const inputs = candidates.submit.mock.calls[0]![0] as SubmitKnowledgeCandidateInput[]
@@ -237,9 +260,18 @@ describe('IntelReviewService', () => {
       metadata: {
         contentHash: 'hash-1',
         collectionId: collection.id,
+        collector: IntelCollector.AGENT,
         provenance: expect.objectContaining({ sourceUrl: 'https://example.com/1' }),
       },
     })
+  })
+
+  it('爬虫采集不记 Agent 批次反馈，也不为候选关联 Agent 采集调用', async () => {
+    const collection = reviewing({ collector: IntelCollector.CRAWLER })
+    await service.review({ collectionId: collection.id, attempt: 1 })
+    expect(feedback).not.toHaveBeenCalled()
+    const inputs = candidates.submit.mock.calls[0]![0] as SubmitKnowledgeCandidateInput[]
+    expect(inputs[0]!.metadata).toMatchObject({ collector: IntelCollector.CRAWLER })
   })
 
   it('候选归属批次指定的企业画像', async () => {
@@ -273,6 +305,7 @@ describe('IntelReviewService', () => {
     expect((await service.review({ collectionId: done.id, attempt: 1 })).skipped).toBe(true)
     expect(review).not.toHaveBeenCalled()
     expect(candidates.submit).not.toHaveBeenCalled()
+    expect(feedback).not.toHaveBeenCalled()
   })
 
   it('评分表已保存但提交候选失败时，重试只补做提交', async () => {
@@ -289,6 +322,7 @@ describe('IntelReviewService', () => {
     const review = jest.spyOn(reviewer, 'review')
     await service.review({ collectionId: collection.id, attempt: 1 })
     expect(review).not.toHaveBeenCalled()
+    expect(feedback).toHaveBeenCalledTimes(1)
     expect(collections.rows.get(collection.id)).toMatchObject({
       status: IntelCollectionStatus.COMPLETED,
       candidateCount: 2,

@@ -4,6 +4,7 @@
  */
 import { ConfigModule } from '@nestjs/config'
 import { Test } from '@nestjs/testing'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { FfmpegVideoRenderer } from '../media/ffmpeg.renderer'
 import { MockVideoRenderer } from '../media/mock.renderer'
 import { RemotionVideoRenderer } from '../media/remotion.renderer'
@@ -32,7 +33,9 @@ async function resolveRenderer(renderer: string): Promise<VideoRenderer> {
       }),
       VideoMediaModule,
     ],
-  }).compile()
+  })
+    .useMocker(token => (token === AgentTraceService ? { run: jest.fn() } : undefined))
+    .compile()
   return moduleRef.get<VideoRenderer>(VIDEO_RENDERER)
 }
 

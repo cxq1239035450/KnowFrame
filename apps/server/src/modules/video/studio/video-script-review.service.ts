@@ -1,14 +1,16 @@
 /**
  * @file 视频生成前审核服务
- * @description 生成前审核：保存草稿后提交 bot 校验，核对分镜资源、图片证据和实际配图编号（附写脚本时使用的企业画像，画像读取失败时不附），总分与结论由服务端按维度分与问题严重度计算；记录审核版本（productionHash）与用于说明失效原因的内容摘要（productionBasis），仅对当前轮次生效、只供用户决策，不自动改稿。脚本写好后不再自动审核；停用前已排队的脚本初审任务执行时只清空审核状态。审核完成时间与评分规则版本由服务端写入评分表；审核结果成功回写后检查是否达到审核经验自动整理的阈值。
+ * @description 生成前审核：保存草稿后提交 bot 校验，核对分镜资源、图片证据和实际配图编号（附写脚本时使用的企业画像，画像读取失败时不附；审核要求附写脚本时遵守的审核经验），总分与结论由服务端按维度分与问题严重度计算；记录审核版本（productionHash）与用于说明失效原因的内容摘要（productionBasis），仅对当前轮次生效、只供用户决策，不自动改稿。脚本写好后不再自动审核；停用前已排队的脚本初审任务执行时只清空审核状态。审核完成时间与评分规则版本由服务端写入评分表；审核结果成功回写后按草稿版本反馈给脚本调用，并检查是否达到审核经验自动整理的阈值。
  */
 import { InjectQueue } from '@nestjs/bullmq'
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import type { Queue } from 'bullmq'
 import { In, Repository } from 'typeorm'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   BotReviewStatus,
   type EnterpriseProfileContent,
   SCORECARD_DIMENSIONS,
@@ -16,6 +18,7 @@ import {
   ScorecardSubject,
   VideoDraftSource,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { workspaceJob } from '@common/workspace/workspace-job'
 import type { Env } from '@configs/env.config'
 import { JobName, QueueName } from '@enums/queue.enum'
@@ -79,6 +82,7 @@ export class VideoScriptReviewService {
     private readonly history: VideoDraftHistoryService,
     private readonly enterpriseProfiles: EnterpriseProfileQueryService,
     private readonly reviewLessons: VideoReviewLessonService,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {
     this.reviewTimeoutMs = config.get('RAKAZO_REVIEW_TIMEOUT_MS', { infer: true })
   }
@@ -176,6 +180,7 @@ export class VideoScriptReviewService {
     )
     if (!started.affected) return { id: generationId, skipped: true }
     if (!data.production) return this.discardLegacy(data)
+    const revision = generation.draftRevision
     const assets = await this.referenceImages.loadForRender(generation)
     assertShotResources(generation.shots, assets.referenceIds)
     // 重试期间可能替换了参考图，视觉分析和审核都只能复用同一版素材的结果。
@@ -228,6 +233,7 @@ export class VideoScriptReviewService {
         guidance: buildScriptReviewGuidance({
           trade: generation.tradeOptions,
           captionsEnabled: generation.captionsEnabled,
+          reviewLessons: generation.reviewLessons,
         }),
         dimensions: SCORECARD_DIMENSIONS[ScorecardSubject.VIDEO_SCRIPT],
         timeoutMs: this.reviewTimeoutMs,
@@ -257,7 +263,20 @@ export class VideoScriptReviewService {
         scriptReviewUpdatedAt: completedAt,
       },
     )
-    if (update.affected) await this.reviewLessons.triggerIfDue()
+    if (update.affected) {
+      await this.trace?.feedback(
+        { operation: AgentOperation.DRAFT_VIDEO_SCRIPT, subjectId: generationId, revision },
+        {
+          kind: AgentFeedbackKind.REVIEW,
+          eventKey: `review-${reviewAttempt}`,
+          revision,
+          score: scorecard.score,
+          fingerprint: hash,
+          metrics: { issues: scorecard.issues.length, reviewAttempt },
+        },
+      )
+      await this.reviewLessons.triggerIfDue()
+    }
     this.logger.log({
       msg: '生成前审核完成',
       generationId,

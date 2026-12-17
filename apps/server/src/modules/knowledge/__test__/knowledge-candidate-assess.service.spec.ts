@@ -131,11 +131,15 @@ describe('KnowledgeCandidateAssessService', () => {
 
       await service.assess({ candidateId: row.id, attempt: 1 })
 
-      expect(reviewService.decide).toHaveBeenCalledWith(row.id, {
-        decision: KnowledgeCandidateDecision.APPROVE,
-        decidedBy: AUTO_APPROVE_DECIDED_BY,
-        note: expect.stringContaining('95'),
-      })
+      expect(reviewService.decide).toHaveBeenCalledWith(
+        row.id,
+        {
+          decision: KnowledgeCandidateDecision.APPROVE,
+          decidedBy: AUTO_APPROVE_DECIDED_BY,
+          note: expect.stringContaining('95'),
+        },
+        { automatic: true },
+      )
     })
 
     it('任一分数不大于 90（含等于 90）或无 bot 评分表时不自动入库', async () => {

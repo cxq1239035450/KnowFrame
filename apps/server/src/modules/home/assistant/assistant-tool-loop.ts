@@ -5,11 +5,13 @@
 import {
   ASSISTANT_MAX_TOOL_CALLS,
   ASSISTANT_MAX_TOOL_STEPS,
+  AgentOperation,
   ASSISTANT_TOOL_TIERS,
   type AssistantToolCall,
   AssistantToolTier,
 } from '@knowframe/shared'
 import type { AgentPort } from '@integrations/agent/agent.port'
+import type { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import type { LlmChatMessage, LlmPort } from '@integrations/llm/llm.port'
 import {
   isAssistantToolName,
@@ -165,7 +167,13 @@ export async function runAgentToolLoop(
 
 /** llm 驱动：原生 Function Calling，把工具结果作为 tool 消息回传，直到模型不再请求工具 */
 export async function runLlmToolLoop(
-  deps: { llm: LlmPort; registry: ScopedToolRegistry },
+  deps: {
+    llm: LlmPort
+    registry: ScopedToolRegistry
+    trace?: AgentTraceService
+    provider?: string
+    engine?: string
+  },
   input: ToolLoopInput & { history: readonly LlmChatMessage[] },
 ): Promise<ToolLoopResult> {
   const calls: AssistantToolCall[] = []
@@ -177,11 +185,24 @@ export async function runLlmToolLoop(
   let durationMs = 0
   for (let step = 1; ; step++) {
     const allowTools = step <= ASSISTANT_MAX_TOOL_STEPS && calls.length < ASSISTANT_MAX_TOOL_CALLS
-    const turn = await deps.llm.chatWithTools({
+    const request = {
       messages,
       tools: allowTools ? deps.registry.definitions() : [],
       timeoutMs: input.timeoutMs,
-    })
+    }
+    const invoke = () => deps.llm.chatWithTools(request)
+    const recordedInput = { ...request, idempotencyKey: input.jobId + '-step-' + step }
+    const turn = deps.trace
+      ? await deps.trace.run(
+          {
+            operation: AgentOperation.ANSWER_ASSISTANT,
+            provider: deps.provider ?? 'llm',
+            engine: deps.engine ?? 'unknown',
+            input: recordedInput,
+          },
+          invoke,
+        )
+      : await invoke()
     durationMs += turn.durationMs
     if (!allowTools || turn.toolCalls.length === 0) {
       return {

@@ -1,16 +1,19 @@
 /**
  * @file 采集批次校验服务
- * @description 执行 intel 队列中的 bot 校验任务：只处理状态为 reviewing 且 reviewAttempt 与任务一致的批次；把本批次材料交给 bot 生成评分表并条件保存。热点资讯批次随后把每篇新资料连同评分表提交为入库候选（归属批次所属工作空间，原企业不存在时跳过提交、候选数为 0；由知识库模块评估与审批），记录候选数；爆款内容批次不提交内容本身，而是为批次中每个有内容的版位（按批次的行业采集配置、市场与语言）创建用户画像版本并投递推断任务（画像完成后再提交入库审批），记录画像数。最后把批次标记为 completed。评分表已保存但后续步骤失败时，重试只补做后续步骤。重试耗尽后由处理器调用 markFailed。
+ * @description 执行 intel 队列中的 bot 校验任务：只处理状态为 reviewing 且 reviewAttempt 与任务一致的批次；把本批次材料交给 bot 生成评分表并条件保存。热点资讯批次随后把每篇新资料连同评分表提交为入库候选（归属批次所属工作空间，原企业不存在时跳过提交、候选数为 0；由知识库模块评估与审批），记录候选数；爆款内容批次不提交内容本身，而是为批次中每个有内容的版位（按批次的行业采集配置、市场与语言）创建用户画像版本并投递推断任务（画像完成后再提交入库审批），记录画像数。最后把批次标记为 completed。评分表已保存但后续步骤失败时，重试只补做后续步骤。重试耗尽后由处理器调用 markFailed。评分表保存成功后记录 Agent 的校验反馈。
  */
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
 import {
+  AgentFeedbackKind,
+  AgentOperation,
   BotReviewStatus,
   IntelCollectionKind,
   IntelCollectionStatus,
+  IntelCollector,
   KnowledgeCandidateSource,
   KnowledgeEntryKind,
   KNOWLEDGE_PROFILE_REQUIRED_HINT,
@@ -18,6 +21,7 @@ import {
   type Scorecard,
   ScorecardSubject,
 } from '@knowframe/shared'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import type { Env } from '@configs/env.config'
 import { REVIEWER_PORT, type ReviewerPort } from '@integrations/reviewer/reviewer.port'
 import { EnterpriseProfileQueryService } from '@modules/enterprise/profiles/enterprise-profile-query.service'
@@ -32,7 +36,13 @@ import { IntelItemEntity } from '../entities/intel-item.entity'
 import { IntelSocialVideoEntity } from '../entities/intel-social-video.entity'
 import { IntelTopicEntity } from '../entities/intel-topic.entity'
 import { toIntelItemView } from '../intel.mapper'
-import { type IntelReviewJobData, type IntelReviewJobResult, reviewJobId } from '../intel.types'
+import {
+  collectJobId,
+  type IntelReviewJobData,
+  type IntelReviewJobResult,
+  reviewJobId,
+  socialCollectKey,
+} from '../intel.types'
 import { AudiencePersonaService } from '../personas/audience-persona.service'
 import { buildIntelReviewMaterial } from './intel-review-material'
 import { buildSocialReviewMaterial } from './social-review-material'
@@ -41,6 +51,7 @@ export function toCandidateInput(
   item: IntelItemEntity,
   scorecard: Scorecard,
   profileId: string,
+  collector: IntelCollector,
 ): SubmitKnowledgeCandidateInput {
   return {
     source: KnowledgeCandidateSource.INTEL,
@@ -56,6 +67,7 @@ export function toCandidateInput(
       provenance: toIntelItemView(item).provenance,
       contentHash: item.contentHash,
       collectionId: item.collectionId,
+      collector,
     },
     scorecard,
   }
@@ -80,6 +92,7 @@ export class IntelReviewService {
     private readonly topicRepository: Repository<IntelTopicEntity>,
     private readonly personas: AudiencePersonaService,
     private readonly enterpriseProfiles: EnterpriseProfileQueryService,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {
     this.timeoutMs = config.get('RAKAZO_REVIEW_TIMEOUT_MS', { infer: true })
   }
@@ -123,7 +136,7 @@ export class IntelReviewService {
     let created = 0
     if (profileId) {
       const submitted = await this.candidates.submit(
-        items.map(item => toCandidateInput(item, scorecard, profileId)),
+        items.map(item => toCandidateInput(item, scorecard, profileId, collection.collector)),
       )
       candidateIds = submitted.candidateIds
       created = submitted.created
@@ -293,6 +306,23 @@ export class IntelReviewService {
       durationMs: result.durationMs,
       applied: Boolean(saved.affected),
     })
-    return saved.affected ? result.scorecard : null
+    if (!saved.affected) return null
+    if (collection.collector === IntelCollector.AGENT) {
+      await this.trace?.feedback(
+        collection.kind === IntelCollectionKind.SOCIAL
+          ? {
+              operation: AgentOperation.COLLECT_SOCIAL_VIDEOS,
+              key: socialCollectKey(collection.id),
+            }
+          : { operation: AgentOperation.COLLECT_INTEL, key: collectJobId(collection) },
+        {
+          kind: AgentFeedbackKind.REVIEW,
+          eventKey: reviewJobId(collection.id, attempt),
+          revision: attempt,
+          score: result.scorecard.score,
+        },
+      )
+    }
+    return result.scorecard
   }
 }

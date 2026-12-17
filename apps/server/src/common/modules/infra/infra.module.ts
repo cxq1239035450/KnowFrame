@@ -1,11 +1,13 @@
 /**
  * @file 基础设施模块
- * @description 统一注册配置、工作空间目录与隔离数据源、BullMQ 与进程内事件总线；API 进程与 worker 进程共用，保证两边连接配置一致。
+ * @description 统一注册配置、工作空间目录与隔离数据源、Agent 记录写入、BullMQ 与进程内事件总线，供 API 与 worker 共用。
  */
 import { BullModule } from '@nestjs/bullmq'
-import { Global, Module } from '@nestjs/common'
+import { Global, Module, type OnModuleInit } from '@nestjs/common'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
 import { WorkspaceDataSource } from '@common/workspace/workspace-data-source'
 import { WorkspaceDirectoryService } from '@common/workspace/workspace-directory'
+import { configureWorkspaceMediaSecret } from '@common/workspace/workspace-media'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { TypeOrmModule } from '@nestjs/typeorm'
@@ -17,8 +19,8 @@ type AppConfig = ConfigService<Env, true>
 
 @Global()
 @Module({
-  providers: [WorkspaceDirectoryService],
-  exports: [WorkspaceDirectoryService],
+  providers: [WorkspaceDirectoryService, AgentTraceService],
+  exports: [WorkspaceDirectoryService, AgentTraceService],
   imports: [
     ConfigModule.forRoot(configModuleOptions),
     TypeOrmModule.forRootAsync({
@@ -53,4 +55,10 @@ type AppConfig = ConfigService<Env, true>
     EventEmitterModule.forRoot(),
   ],
 })
-export class InfraModule {}
+export class InfraModule implements OnModuleInit {
+  constructor(private readonly config: ConfigService<Env, true>) {}
+
+  onModuleInit(): void {
+    configureWorkspaceMediaSecret(this.config.get('WORKSPACE_MEDIA_SECRET', { infer: true }))
+  }
+}

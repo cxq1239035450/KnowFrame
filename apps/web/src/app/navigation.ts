@@ -18,6 +18,7 @@ export const CHARACTER_LIBRARY_PATH = '/characters'
 export const KNOWLEDGE_PATH = '/knowledge'
 export const KNOWLEDGE_GRAPH_URL = `${KNOWLEDGE_PATH}?tab=graph`
 export const APPROVALS_PATH = '/knowledge-approvals'
+export const AGENT_CALLS_PATH = '/agent-calls'
 
 const LEGACY_STUDIO_TABS: Readonly<Record<string, string>> = {
   videos: 'videos',
@@ -61,6 +62,7 @@ export const PAGES: readonly PageDefinition[] = [
   { path: CHARACTER_LIBRARY_PATH, title: '角色库' },
   { path: KNOWLEDGE_PATH, title: '知识库' },
   { path: APPROVALS_PATH, title: '入库审批' },
+  { path: AGENT_CALLS_PATH, title: 'Agent 调用记录' },
 ]
 
 /** 全屏工作台：进入时隐藏侧栏、顶部栏与页签，页面自带退出入口 */
@@ -141,6 +143,7 @@ export const NAV_TREE: readonly NavNode[] = [
       { key: APPROVALS_PATH, label: '入库审批' },
       { key: KNOWLEDGE_PATH, label: '知识库' },
       { key: KNOWLEDGE_GRAPH_URL, label: '知识图谱' },
+      { key: AGENT_CALLS_PATH, label: 'Agent 调用记录' },
     ],
   },
 ]

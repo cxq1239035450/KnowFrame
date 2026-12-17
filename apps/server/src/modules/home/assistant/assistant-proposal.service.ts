@@ -2,11 +2,15 @@
  * @file 创作助手草稿修改提案服务
  * @description 记录用户对草稿修改提案的处理结果（全部应用、部分应用或放弃；草稿本身已由页面通过视频草稿保存接口写入，这里只校验并记录应用了哪些修改项与保存后的草稿版本），以及让同一会话中未处理的旧提案失效（新回答登记了提案后，之前回答里仍为 proposed 的提案改为 superseded；同一条回答里多次提案时只保留最后一份）；并把最近的提案结果整理成提示词中的说明，让助手下一轮知道用户的选择。沿用消息的 toolCallsRevision 乐观锁，与待确认单确认互不覆盖。
  */
-import { HttpStatus, Injectable, Logger } from '@nestjs/common'
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common'
+import { AgentTraceService } from '@common/agent-trace/agent-trace.service'
+import { assistantReplyJobId } from './assistant.jobs'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import {
   type AssistantToolCall,
+  AgentFeedbackKind,
+  AgentOperation,
   AssistantMessageRole,
   AssistantMessageStatus,
   AssistantProposalDecision,
@@ -88,6 +92,7 @@ export class AssistantProposalService {
   constructor(
     @InjectRepository(AssistantMessageEntity)
     private readonly messageRepository: Repository<AssistantMessageEntity>,
+    @Optional() private readonly trace?: AgentTraceService,
   ) {}
 
   /** 记录处理结果；重复提交相同的决定幂等返回，已处理或已失效的提案不能再改 */
@@ -116,6 +121,7 @@ export class AssistantProposalService {
         )
       }
       if (await this.replaceCalls(message, [next])) {
+        await this.recordFeedback(message, next)
         this.logger.log({
           msg: '已记录修改提案结果',
           messageId,
@@ -129,6 +135,35 @@ export class AssistantProposalService {
       }
     }
     throw BusinessException.invalidState('提案正在被其他请求处理，请刷新后重试')
+  }
+
+  private async recordFeedback(
+    message: AssistantMessageEntity,
+    call: AssistantToolCall,
+  ): Promise<void> {
+    // 每轮可能有多个工具，仅按服务端分配的工具 ID 找到产生提案的那一步。
+    const step = call.id.match(/^(.*)-step-([1-9]\d*)-\d+$/)
+    if (!call.proposal || !step || step[1] !== message.id) return
+    const key = assistantReplyJobId(message.id, message.attempt) + '-step-' + step[2]
+    const kind =
+      call.status === AssistantToolCallStatus.APPLIED
+        ? AgentFeedbackKind.APPLIED
+        : call.status === AssistantToolCallStatus.PARTIALLY_APPLIED
+          ? AgentFeedbackKind.PARTIALLY_APPLIED
+          : AgentFeedbackKind.DISMISSED
+    await this.trace?.feedback(
+      { operation: AgentOperation.ANSWER_ASSISTANT, key },
+      {
+        eventKey: call.id,
+        kind,
+        revision: call.proposal.appliedRevision ?? call.proposal.baseRevision,
+        metrics: {
+          appliedCount: call.proposal.appliedOpIds?.length ?? 0,
+          totalCount: call.proposal.ops.length,
+          baseRevision: call.proposal.baseRevision,
+        },
+      },
+    )
   }
 
   /** 新回答登记了提案后，让同一会话中之前仍未处理的提案失效 */
