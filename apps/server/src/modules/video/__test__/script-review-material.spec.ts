@@ -12,6 +12,7 @@ import {
   buildScriptReviewMaterial,
   type ScriptReviewMaterialInput,
 } from '../studio/script-review-material'
+import { scriptSelfCheckLines } from '../studio/script-self-check'
 import { tradeOptions } from './video-trade.fixtures'
 
 const input: ScriptReviewMaterialInput = {
@@ -188,6 +189,8 @@ describe('buildScriptReviewMaterial', () => {
     expect(guidance).toContain('负面提示词排除 on-screen text、subtitles、captions 是正确设置')
     expect(guidance).toContain('各段单独编号')
     expect(guidance).toContain('不因此扣分或要求补拍')
+    expect(guidance).toContain('逐条核对是否违反')
+    for (const line of scriptSelfCheckLines()) expect(guidance).toContain(line)
     expect(guidance).toContain('9–10 可以直接生成')
     expect(guidance).toContain('0–2 无法生成')
     expect(guidance).toContain('同一根因只列一条')
